@@ -85,6 +85,7 @@ const WorkshopDetailsPage = async (props: { params: Promise<{ id: string }> }) =
           teacherName: ws.teacher?.name || ws.guestTeacher || "",
           displayTeacherName: ws.teacher?.name || ws.guestTeacher || t("unspecified"),
           price: Number(ws.totalPrice || 0),
+          totalPrice: Number(ws.totalPrice || 0),
           branchId: ws.branchId,
           branch: ws.Branch ? { id: ws.Branch.id, name: ws.Branch.name } : { id: ws.branchId, name: undefined },
           sessions: ws.sessions.map((s: any) => ({
@@ -141,6 +142,23 @@ const WorkshopDetailsPage = async (props: { params: Promise<{ id: string }> }) =
                       ]
                     : [];
 
+                // Derive authoritative totals from vouchers when present so UI never drifts
+                let computedTotalPaid = Number(p.totalPaid || 0);
+                let computedTotalRefunded = Number(p.totalRefunded || 0);
+                if (studentVouchers.length > 0) {
+                  let vPaid = 0;
+                  let vRefunded = 0;
+                  for (const v of studentVouchers) {
+                    if (v.isRefund) {
+                      if (!v.isVoided) vRefunded += Number(v.amount || 0);
+                    } else if (!v.isVoided || v.status === "REFUNDED") {
+                      vPaid += Number(v.amount || 0);
+                    }
+                  }
+                  computedTotalPaid = vPaid;
+                  computedTotalRefunded = vRefunded;
+                }
+
                 return {
                   id: p.id,
                   studentId: p.studentId,
@@ -148,8 +166,8 @@ const WorkshopDetailsPage = async (props: { params: Promise<{ id: string }> }) =
                   phone: p.Student?.phone || "-",
                   gender: p.gender || "MALE",
                   chairNumber: p.chairNumber ?? null,
-                  totalPaid: Number(p.totalPaid || 0),
-                  totalRefunded: Number(p.totalRefunded || 0),
+                  totalPaid: computedTotalPaid,
+                  totalRefunded: computedTotalRefunded,
                   status: p.status,
                   payments,
                   attendances: [],

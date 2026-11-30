@@ -71,6 +71,9 @@ import {
   resolvePayerCredit,
   isLessonApplicableToEnrollment,
   extractSameTeacherHeldFromTransfers,
+  resolveCurrentTransferInStartMs,
+  computeMaxAllowedSameTeacherHeld,
+  rewriteSameTeacherHeldNote,
 } from "./studentBilling";
 import { getFixedInscriptionFeeAction, getFormationInscriptionFeeAction, getActiveTrimester } from "./configurationActions";
 import { splitFullName, getLessonDateTime, getAlgiersDateInfo, getAlgiersWeekBounds, serializeForClient } from "./utils";
@@ -2744,6 +2747,8 @@ export const saveAttendance = async (
       return { success: false, error: true, message: "Aucune donnée de présence fournie / لم يتم تقديم أي بيانات حضور." };
     }
 
+    const syncAffectedDestClassIds = new Set<number>();
+
     await prisma.$transaction(
       async (tx) => {
         const existingRecords = await tx.attendance.findMany({
@@ -2765,6 +2770,8 @@ export const saveAttendance = async (
           status: string;
           justification: string | null;
         }> = [];
+
+        const statusChangedFromAbsentStudentIds: string[] = [];
 
         const visitorRecords = await tx.catchUpAttendance.findMany({
           where: { catchUpLessonId: lessonId },
@@ -2820,6 +2827,9 @@ export const saveAttendance = async (
 
           if (existingRecord) {
             if (existingRecord.status !== status || (existingRecord.justification || null) !== justification) {
+              if (existingRecord.status === "ABSENT" && status !== "ABSENT") {
+                statusChangedFromAbsentStudentIds.push(studentId);
+              }
               toUpdate.push({
                 id: existingRecord.id,
                 status,
@@ -2874,6 +2884,14 @@ export const saveAttendance = async (
               })
             )
           );
+        }
+
+        if (statusChangedFromAbsentStudentIds.length > 0 && targetClassIds.length > 0) {
+          const syncAdminId = session.userId || session.rawRole || "admin";
+          for (const sid of statusChangedFromAbsentStudentIds) {
+            const destIds = await syncOutgoingSameTeacherHeldTagsTx(tx, sid, targetClassIds, syncAdminId);
+            for (const dId of destIds) syncAffectedDestClassIds.add(dId);
+          }
         }
 
       // Handle book distribution checkboxes (FIFO drop assignment per §2.11)
@@ -3113,10 +3131,16 @@ export const saveAttendance = async (
       affectedClassIds.add(lg.classId);
     }
   }
+  for (const dId of syncAffectedDestClassIds) {
+    affectedClassIds.add(dId);
+  }
   for (const cId of affectedClassIds) {
     safeRevalidatePath(`/list/attendance/class/${cId}`);
     safeRevalidatePath(`/list/payments/class/${cId}`);
     safeRevalidatePath(`/list/formations/${cId}`);
+  }
+  if (syncAffectedDestClassIds.size > 0) {
+    safeRevalidatePath("/list/payroll");
   }
   if (affectedClassIds.size > 0) {
     safeRevalidatePath("/list/formations");
@@ -3248,7 +3272,26 @@ export const autoSaveLessonAttendanceAction = async (lessonId: number): Promise<
     });
     const existingRecordedStudentIds = new Set(existingRecords.map((r) => r.studentId));
 
-    const unrecordedStudentIds = activeStudentIds.filter((sid) => !existingRecordedStudentIds.has(sid));
+    const rawUnrecordedStudentIds = activeStudentIds.filter((sid) => !existingRecordedStudentIds.has(sid));
+
+    if (rawUnrecordedStudentIds.length === 0) {
+      return { success: true, error: false, message: "Tous les élèves sont déjà enregistrés", savedCount: 0 };
+    }
+
+    // Respect explicit admin deletions (deleteSingleAttendanceAction) so background auto-save
+    // never resurrects an attendance row that an admin intentionally deleted.
+    const explicitlyDeletedLogs = await prisma.auditLog.findMany({
+      where: {
+        entityType: "Attendance",
+        action: "ATTENDANCE_DELETED",
+        entityId: { in: rawUnrecordedStudentIds.map((sid) => `${lessonId}_${sid}`) },
+      },
+      select: { entityId: true },
+    });
+    const explicitlyDeletedSet = new Set(explicitlyDeletedLogs.map((l) => l.entityId));
+    const unrecordedStudentIds = rawUnrecordedStudentIds.filter(
+      (sid) => !explicitlyDeletedSet.has(`${lessonId}_${sid}`)
+    );
 
     if (unrecordedStudentIds.length === 0) {
       return { success: true, error: false, message: "Tous les élèves sont déjà enregistrés", savedCount: 0 };
@@ -3469,6 +3512,13 @@ export const autoSaveEndedLessonsAction = async (branchId?: number): Promise<{
               WHERE a."lessonId" = l.id
                 AND a."studentId" = e."studentId"
             )
+            AND NOT EXISTS (
+              SELECT 1
+              FROM "AuditLog" al
+              WHERE al."entityType" = 'Attendance'
+                AND al.action = 'ATTENDANCE_DELETED'
+                AND al."entityId" = (l.id::text || '_' || e."studentId")
+            )
         )
       ORDER BY l."startsAt" DESC
     `;
@@ -3583,6 +3633,13 @@ export const markSingleAttendanceAction = async (input: {
     }
 
     const adminId = session.userId || session.rawRole || "admin";
+    const markSourceClassIds = Array.from(
+      new Set([
+        ...(lessonInfo?.classId ? [lessonInfo.classId] : []),
+        ...(lessonInfo?.lessonGroups?.map((lg: any) => lg.classId) || []),
+      ])
+    );
+    let syncDestClassIds: number[] = [];
 
     await prisma.$transaction(async (tx) => {
       await tx.attendance.upsert({
@@ -3620,6 +3677,15 @@ export const markSingleAttendanceAction = async (input: {
           }),
         },
       });
+
+      if (input.status !== "ABSENT" && markSourceClassIds.length > 0) {
+        syncDestClassIds = await syncOutgoingSameTeacherHeldTagsTx(
+          tx,
+          input.studentId,
+          markSourceClassIds,
+          adminId
+        );
+      }
     });
 
     try {
@@ -3832,10 +3898,16 @@ export const markSingleAttendanceAction = async (input: {
         affectedClassIds.add(lg.classId);
       }
     }
+    for (const dId of syncDestClassIds) {
+      affectedClassIds.add(dId);
+    }
     for (const cId of affectedClassIds) {
       safeRevalidatePath(`/list/attendance/class/${cId}`);
       safeRevalidatePath(`/list/payments/class/${cId}`);
       safeRevalidatePath(`/list/formations/${cId}`);
+    }
+    if (syncDestClassIds.length > 0) {
+      safeRevalidatePath("/list/payroll");
     }
     if (affectedClassIds.size > 0) {
       safeRevalidatePath("/list/formations");
@@ -3861,6 +3933,215 @@ export const markSingleAttendanceAction = async (input: {
     };
   }
 };
+
+/**
+ * Re-synchronizes `[SAME_TEACHER_HELD:N]` tags on outgoing transfers from a student's
+ * enrollment(s) whenever an attendance record on the source class is deleted or updated
+ * away from `ABSENT` (e.g. excused as `NOT_DEFINED` or changed to `PRESENT`).
+ *
+ * Prevents double-charging the student when deleting/excusing a held absence frees a paid
+ * slot on the source enrollment while the destination enrollment still holds a stale tag.
+ */
+async function syncOutgoingSameTeacherHeldTagsTx(
+  tx: Prisma.TransactionClient,
+  studentId: string,
+  sourceClassIds: number[],
+  adminId: string
+): Promise<number[]> {
+  if (!studentId || sourceClassIds.length === 0) return [];
+
+  const enrollmentsWithHeldTransfers = await tx.enrollment.findMany({
+    where: {
+      studentId,
+      classId: { in: sourceClassIds },
+      transfersFrom: {
+        some: {
+          notes: { contains: "[SAME_TEACHER_HELD:" },
+        },
+      },
+    },
+    include: {
+      student: {
+        select: {
+          id: true,
+          payerStatus: true,
+          enrollments: { select: { classId: true, status: true } },
+        },
+      },
+      class: {
+        include: {
+          teacherClassRates: true,
+          teacher: {
+            include: {
+              TeacherPayRate: { orderBy: { effectiveFrom: "desc" }, take: 1 },
+            },
+          },
+        },
+      },
+      payerHistory: { orderBy: { effectiveFrom: "asc" } },
+      transfersFrom: {
+        include: {
+          toEnrollment: { select: { id: true, classId: true } },
+        },
+        orderBy: [{ transferredAt: "desc" }, { id: "desc" }],
+      },
+      transfersTo: {
+        include: {
+          fromEnrollment: {
+            include: { class: { select: { id: true, pricePerCycle: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  if (enrollmentsWithHeldTransfers.length === 0) return [];
+
+  const affectedDestClassIds = new Set<number>();
+
+  for (const enr of enrollmentsWithHeldTransfers) {
+    const currentTaggedTotal = extractSameTeacherHeldFromTransfers(enr.transfersFrom);
+    if (currentTaggedTotal <= 0) continue;
+
+    const [vouchers, rawLessons, catchUps] = await Promise.all([
+      tx.voucher.findMany({
+        where: {
+          studentId,
+          classId: enr.classId,
+          isVoided: false,
+          isRefund: false,
+          paymentType: "TUITION_4SESSION",
+        },
+        include: { refunds: true },
+        orderBy: { issuedAt: "asc" },
+      }),
+      tx.lesson.findMany({
+        where: {
+          OR: [
+            { classId: enr.classId },
+            { lessonGroups: { some: { classId: enr.classId } } },
+          ],
+          isFree: false,
+          attendances: { some: {} },
+        },
+        select: {
+          id: true,
+          classId: true,
+          startsAt: true,
+          isFree: true,
+          isTeacherAbsent: true,
+          lessonGroups: { select: { classId: true } },
+        },
+        orderBy: { startsAt: "asc" },
+      }),
+      tx.catchUpAttendance.findMany({
+        where: {
+          studentId,
+          missedLesson: {
+            OR: [
+              { classId: enr.classId },
+              { lessonGroups: { some: { classId: enr.classId } } },
+            ],
+          },
+        },
+        select: {
+          missedLessonId: true,
+          catchUpLessonId: true,
+          recordedAt: true,
+          recordedBy: true,
+          missedLesson: {
+            select: { id: true, startsAt: true, isFree: true, isTeacherAbsent: true, classId: true },
+          },
+        },
+      }),
+    ]);
+
+    const applicableLessons = rawLessons.filter((l) =>
+      isLessonApplicableToEnrollment(l, enr.classId, enr as any)
+    );
+    const lessonIds = applicableLessons.map((l) => l.id);
+    const attendances = await tx.attendance.findMany({
+      where: {
+        studentId,
+        isRevisionVisitor: false,
+        lessonId: { in: lessonIds.length > 0 ? lessonIds : [-1] },
+      },
+      select: { lessonId: true, status: true },
+    });
+
+    const teacherOverride = (enr.class.teacherClassRates as any[])?.find(
+      (tcr: any) => tcr.teacherId === enr.class.teacherId
+    )?.percentage;
+    const teacherPct =
+      teacherOverride != null
+        ? Number(teacherOverride)
+        : (enr.class.teacher as any)?.TeacherPayRate?.[0]?.percentageOfSessionFee != null
+        ? Number((enr.class.teacher as any).TeacherPayRate[0].percentageOfSessionFee)
+        : null;
+
+    const metrics = computeStudentCreditAndSessions({
+      pricePerCycle: Number(enr.class.pricePerCycle || 0),
+      isFormation: Boolean(enr.class.isFormation),
+      payerStatus: enr.payerStatus || enr.student?.payerStatus || "NORMAL",
+      discountType: (enr as any).discountType,
+      discountValue: (enr as any).discountValue,
+      payerHistory: (enr as any).payerHistory,
+      teacherPercentage: teacherPct,
+      tuitionVouchers: vouchers,
+      transfersIn: enr.transfersTo || [],
+      transfersOut: enr.transfersFrom || [],
+      creditResetOffset: Number(enr.creditResetOffset || 0),
+      attendances,
+      lessons: applicableLessons,
+      catchUps,
+      enrolledAt: enr.enrolledAt,
+      enrollmentStatus: enr.status,
+    });
+
+    const maxAllowed = computeMaxAllowedSameTeacherHeld({
+      openEndedHeldSessions: metrics.openEndedHeldSessions,
+      netRefundableSessions: metrics.netRefundableSessions,
+    });
+
+    let excess = currentTaggedTotal - maxAllowed;
+    if (excess <= 0) continue;
+
+    for (const trf of enr.transfersFrom) {
+      if (excess <= 0) break;
+      const trfHeld = extractSameTeacherHeldFromTransfers([trf]);
+      if (trfHeld <= 0) continue;
+
+      const reduction = Math.min(trfHeld, excess);
+      const nextHeld = trfHeld - reduction;
+      const nextNotes = rewriteSameTeacherHeldNote(trf.notes, nextHeld);
+
+      await tx.enrollmentTransfer.update({
+        where: { id: trf.id },
+        data: { notes: nextNotes },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "SYNC_SAME_TEACHER_HELD",
+          entityType: "EnrollmentTransfer",
+          entityId: String(trf.id),
+          userId: adminId,
+          userName: adminId,
+          oldValue: JSON.stringify({ sameTeacherHeld: trfHeld, notes: trf.notes }),
+          newValue: JSON.stringify({ sameTeacherHeld: nextHeld, notes: nextNotes }),
+          details: `Auto-synced stale SAME_TEACHER_HELD (${trfHeld} -> ${nextHeld}) after attendance update on class #${enr.classId}`,
+        },
+      });
+
+      if (trf.toEnrollment?.classId) {
+        affectedDestClassIds.add(trf.toEnrollment.classId);
+      }
+      excess -= reduction;
+    }
+  }
+
+  return Array.from(affectedDestClassIds);
+}
 
 export const deleteSingleAttendanceAction = async (input: {
   lessonId: number;
@@ -3904,6 +4185,13 @@ export const deleteSingleAttendanceAction = async (input: {
     }
 
     const adminId = session.userId || session.rawRole || "admin";
+    const deleteSourceClassIds = Array.from(
+      new Set([
+        ...(lessonInfo.classId ? [lessonInfo.classId] : []),
+        ...(lessonInfo.lessonGroups?.map((lg: any) => lg.classId) || []),
+      ])
+    );
+    let syncDestClassIds: number[] = [];
 
     await prisma.$transaction(async (tx) => {
       await tx.attendance.deleteMany({
@@ -3925,12 +4213,21 @@ export const deleteSingleAttendanceAction = async (input: {
           }),
         },
       });
+
+      if (deleteSourceClassIds.length > 0) {
+        syncDestClassIds = await syncOutgoingSameTeacherHeldTagsTx(
+          tx,
+          input.studentId,
+          deleteSourceClassIds,
+          adminId
+        );
+      }
     });
 
     if (lessonInfo) {
       safeRevalidatePath("/admin");
       safeRevalidatePath("/list/attendance");
-      const affectedClassIds = new Set<number>();
+      const affectedClassIds = new Set<number>(syncDestClassIds);
       if (lessonInfo.classId) affectedClassIds.add(lessonInfo.classId);
       if (lessonInfo.lessonGroups) {
         for (const lg of lessonInfo.lessonGroups) {
@@ -3941,6 +4238,9 @@ export const deleteSingleAttendanceAction = async (input: {
         safeRevalidatePath(`/list/attendance/class/${cId}`);
         safeRevalidatePath(`/list/payments/class/${cId}`);
         safeRevalidatePath(`/list/formations/${cId}`);
+      }
+      if (syncDestClassIds.length > 0) {
+        safeRevalidatePath("/list/payroll");
       }
       if (affectedClassIds.size > 0) {
         safeRevalidatePath("/list/formations");
@@ -9862,17 +10162,31 @@ export const transferEnrollmentCredit = async (
       }
 
       // Count held trailing absences to document if open-ended absences were transferred
-      const heldSessions = creditMetricsFrom.openEndedHeldSessions;
-      const unheldRemaining = Math.max(0, creditMetricsFrom.netSessions);
-      const transferredHeldSessions = Math.min(
-        heldSessions,
-        Math.max(0, finalTransferredSessions - unheldRemaining)
-      );
-
       const isSameTeacher = Boolean(
         fromClass.teacherId &&
           toClass.teacherId &&
           fromClass.teacherId === toClass.teacherId
+      );
+      const heldSessions = creditMetricsFrom.openEndedHeldSessions;
+      const previouslyTaggedHeld = extractSameTeacherHeldFromTransfers(fromEnrollment.transfersFrom);
+      const remainingUntaggedHeld = Math.max(0, heldSessions - previouslyTaggedHeld);
+      const unheldRemaining = Math.max(0, creditMetricsFrom.netSessions);
+      const rawTransferredHeld = Math.min(
+        remainingUntaggedHeld,
+        Math.max(0, finalTransferredSessions - unheldRemaining)
+      );
+      // When closing a same-teacher enrollment via full transfer while unpaid trailing absences
+      // exist (netSessions < 0), carry those unpaid held absences into the new group as well so
+      // they are neither stranded on the closed group nor lost from teacher payroll.
+      const unpaidHeldDeficit =
+        isSameTeacher &&
+        finalTransferredSessions >= availableSessionsFrom &&
+        creditMetricsFrom.netSessions < 0
+          ? Math.min(remainingUntaggedHeld - rawTransferredHeld, Math.abs(creditMetricsFrom.netSessions))
+          : 0;
+      const transferredHeldSessions = Math.min(
+        remainingUntaggedHeld,
+        rawTransferredHeld + unpaidHeldDeficit
       );
       const toTeacherOverride = (toClass.teacherClassRates as any[])?.find(
         (tcr: any) => tcr.teacherId === toClass.teacherId
@@ -9931,10 +10245,13 @@ export const transferEnrollmentCredit = async (
       });
 
       // Always mark fromEnrollment as TRANSFERRED on a full transfer (finalTransferredSessions >= availableSessionsFrom),
-      // or when transferring with 0 lessons (the student moves to the new group without transferring lessons).
-      // Only when transferring partial positive credits (0 < finalTransferredSessions < availableSessionsFrom) does fromEnrollment remain ACTIVE.
+      // when transferring with 0 lessons (moving groups without moving credits), or when switching to a brand-new
+      // group of the SAME teacher while transferring all regular unheld sessions (prevents concurrent active
+      // duplicate enrollments in two slots of the same teacher and repeated auto-absent marks).
       const shouldMarkTransferred =
-        finalTransferredSessions >= availableSessionsFrom || finalTransferredSessions === 0;
+        finalTransferredSessions >= availableSessionsFrom ||
+        finalTransferredSessions === 0 ||
+        (isSameTeacher && !isTargetAlreadyEnrolled && finalTransferredSessions >= unheldRemaining);
       if (shouldMarkTransferred) {
         await tx.enrollment.update({
           where: { id: fromEnrollment.id },
@@ -10518,12 +10835,9 @@ export const createRefund = async (
       ]);
 
       const offsetDest = Number(transfer.toEnrollment.creditResetOffset || 0);
-      const latestInDest = (transfer.toEnrollment.transfersTo || []).reduce(
-        (maxMs: number | null, t: any) => {
-          const ms = t?.transferredAt ? new Date(t.transferredAt).getTime() : NaN;
-          return !isNaN(ms) ? (maxMs === null ? ms : Math.max(maxMs, ms)) : maxMs;
-        },
-        null
+      const transferInStartDest = resolveCurrentTransferInStartMs(
+        transfer.toEnrollment.transfersTo,
+        transfer.toEnrollment.transfersFrom
       );
 
       const classifiedHistory = classifyStudentAttendanceHistory({
@@ -10532,7 +10846,7 @@ export const createRefund = async (
         catchUps: studentCatchUps,
         referenceDate: new Date(),
         creditResetOffset: offsetDest,
-        postTransferStartAfter: latestInDest ? new Date(latestInDest) : null,
+        postTransferStartAfter: transferInStartDest ? new Date(transferInStartDest) : null,
         enrolledAt: transfer.toEnrollment.enrolledAt,
       });
 
@@ -11000,12 +11314,9 @@ export const createRefund = async (
       }
 
       const offset = Number(enrollment?.creditResetOffset || 0);
-      const latestIn = (enrollment?.transfersTo || []).reduce(
-        (maxMs: number | null, t: any) => {
-          const ms = t?.transferredAt ? new Date(t.transferredAt).getTime() : NaN;
-          return !isNaN(ms) ? (maxMs === null ? ms : Math.max(maxMs, ms)) : maxMs;
-        },
-        null
+      const transferInStart = resolveCurrentTransferInStartMs(
+        enrollment?.transfersTo,
+        enrollment?.transfersFrom
       );
 
       const classifiedHistory = classifyStudentAttendanceHistory({
@@ -11014,7 +11325,7 @@ export const createRefund = async (
         catchUps: studentCatchUps,
         referenceDate: new Date(),
         creditResetOffset: offset,
-        postTransferStartAfter: latestIn ? new Date(latestIn) : null,
+        postTransferStartAfter: transferInStart ? new Date(transferInStart) : null,
         payerHistory: (enrollment as any)?.payerHistory,
         enrolledAt: enrollment?.enrolledAt,
       });

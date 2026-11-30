@@ -14,7 +14,7 @@ import { formatAlgiersDate } from "@/lib/algiersDate";
 import { useTranslations, useLocale } from "next-intl";
 import { usePermission } from "@/hooks/usePermission";
 import { Badge } from "@/components/ui/Badge";
-import { CreditCard } from "lucide-react";
+import { CreditCard, PlusCircle } from "lucide-react";
 
 type FullParticipant = WorkshopParticipant & {
   Student?: { name: string; phone: string | null } | null;
@@ -44,9 +44,10 @@ type FullParticipant = WorkshopParticipant & {
 
 type PaymentModalData = {
   type: "create" | "update";
-  participant: FullParticipant;
+  participant: FullParticipant | null;
   payment?: any;
   amountOwedByParticipant?: number;
+  allowParticipantSwitch?: boolean;
 };
 
 const WorkshopRoster = ({
@@ -55,7 +56,7 @@ const WorkshopRoster = ({
   canManageBranch = true,
   canRecordPayment = true,
 }: {
-  workshop: Workshop;
+  workshop: Workshop & { price?: number };
   participants: FullParticipant[];
   canManageBranch?: boolean;
   canRecordPayment?: boolean;
@@ -65,6 +66,8 @@ const WorkshopRoster = ({
   const { can, isLoaded } = usePermission();
   const canEditRoster = (canRecordPayment || !isLoaded || can("update", "workshops")) && canManageBranch;
   const canAddOrPay = canRecordPayment || !isLoaded || can("create", "workshops");
+
+  const workshopPrice = Number((workshop as any).totalPrice ?? (workshop as any).price ?? 0);
 
   const [isParticipantModalOpen, setIsParticipantModalOpen] = useState(false);
   const [participantModalData, setParticipantModalData] = useState<{
@@ -85,14 +88,34 @@ const WorkshopRoster = ({
     setIsParticipantModalOpen(true);
   };
 
-  const openPaymentModal = (type: "create" | "update", participant: FullParticipant, payment?: any) => {
+  const getParticipantBalance = (participant: FullParticipant) => {
     const totalPaid = Number(participant.totalPaid || 0);
     const totalRefunded = Number(participant.totalRefunded || 0);
-    const netPaid = totalPaid - totalRefunded;
-    const workshopPrice = Number(workshop.totalPrice || 0);
-    const amountOwed = workshopPrice > netPaid ? workshopPrice - netPaid : 0;
+    const netPaid = Math.max(0, totalPaid - totalRefunded);
+    const isRefundedStatus =
+      participant.status === "REFUNDED" || (totalRefunded > 0 && netPaid <= 0);
+    const isPaidInFull =
+      !isRefundedStatus && (workshopPrice <= 0 ? true : netPaid >= workshopPrice - 0.01);
+    const amountOwed = isPaidInFull
+      ? 0
+      : Math.max(0, Math.round((workshopPrice - netPaid) * 100) / 100);
+    return { totalPaid, totalRefunded, netPaid, isRefundedStatus, isPaidInFull, amountOwed };
+  };
 
-    setPaymentModalData({ type, participant, payment, amountOwedByParticipant: amountOwed });
+  const openPaymentModal = (
+    type: "create" | "update",
+    participant: FullParticipant | null,
+    payment?: any,
+    allowParticipantSwitch = false
+  ) => {
+    const amountOwed = participant ? getParticipantBalance(participant).amountOwed : 0;
+    setPaymentModalData({
+      type,
+      participant,
+      payment,
+      amountOwedByParticipant: amountOwed,
+      allowParticipantSwitch,
+    });
     setIsPaymentModalOpen(true);
   };
 
@@ -136,21 +159,45 @@ const WorkshopRoster = ({
     return weightA - weightB;
   });
 
+  const participantsOwingBalance = sortedParticipants.filter((p) => {
+    const { isPaidInFull, isRefundedStatus, amountOwed } = getParticipantBalance(p);
+    return !isPaidInFull && !isRefundedStatus && amountOwed > 0;
+  });
+
   return (
     <>
       <div className="bg-white p-6 rounded-lg shadow-sm border font-sans">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
           <h2 className="text-xl font-bold text-gray-800">
             {t("participantsTitle", { count: sortedParticipants.length })}
           </h2>
           {canAddOrPay && (
-            <button
-              onClick={() => openParticipantModal("create")}
-              className="w-8 h-8 flex items-center justify-center rounded-full bg-wsmYellow hover:opacity-90 transition-opacity"
-              title={t("addParticipant")}
-            >
-              <Image src="/create.png" alt="Add Participant" width={16} height={16} />
-            </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {participantsOwingBalance.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    openPaymentModal("create", participantsOwingBalance[0], undefined, true)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold bg-primary text-white rounded-lg hover:bg-primary/90 shadow-xs transition-colors cursor-pointer"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>
+                    {locale === "ar"
+                      ? `إضافة دفعة (${participantsOwingBalance.length})`
+                      : `Ajouter un paiement (${participantsOwingBalance.length})`}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => openParticipantModal("create")}
+                className="w-8 h-8 flex items-center justify-center rounded-full bg-wsmYellow hover:opacity-90 transition-opacity cursor-pointer"
+                title={t("addParticipant")}
+              >
+                <Image src="/create.png" alt="Add Participant" width={16} height={16} />
+              </button>
+            </div>
           )}
         </div>
 
@@ -175,13 +222,8 @@ const WorkshopRoster = ({
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white text-sm">
               {sortedParticipants.map((participant) => {
-                const netPaid = Math.max(0, Number(participant.totalPaid || 0) - Number(participant.totalRefunded || 0));
-                const workshopPrice = Number(workshop.totalPrice || 0);
-                const isRefundedStatus =
-                  participant.status === "REFUNDED" ||
-                  (Number(participant.totalRefunded || 0) > 0 && netPaid <= 0);
-                const isPaidInFull = !isRefundedStatus && netPaid >= workshopPrice;
-                const amountOwed = isPaidInFull ? 0 : Math.max(0, workshopPrice - netPaid);
+                const { netPaid, isRefundedStatus, isPaidInFull, amountOwed } =
+                  getParticipantBalance(participant);
                 const participantName = participant.Student?.name || participant.name || `${t("student")} #${participant.id}`;
                 const participantPhone = participant.Student?.phone || participant.phone || null;
                 const isGirl = participant.gender === "FEMALE";
@@ -250,16 +292,18 @@ const WorkshopRoster = ({
                             </Badge>
                             <span className="text-[11px] text-gray-500 font-medium">
                               {locale === "ar"
-                                ? `مدفوع: ${netPaid.toLocaleString("ar-DZ")} دج`
-                                : `Payé : ${netPaid.toLocaleString("fr-DZ")} DZD`}
+                                ? `مدفوع: ${netPaid.toLocaleString("ar-DZ")} / ${workshopPrice.toLocaleString("ar-DZ")} دج`
+                                : `Payé : ${netPaid.toLocaleString("fr-DZ")} / ${workshopPrice.toLocaleString("fr-DZ")} DZD`}
                             </span>
                           </div>
                         ) : (
-                          <Badge variant="danger" size="sm">
-                            {t("remainingBalance", {
-                              amount: amountOwed.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ"),
-                            })}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-0.5">
+                            <Badge variant="danger" size="sm">
+                              {locale === "ar"
+                                ? `غير مدفوع — المتبقي: ${amountOwed.toLocaleString("ar-DZ")} دج`
+                                : `Non payé — Reste : ${amountOwed.toLocaleString("fr-DZ")} DZD`}
+                            </Badge>
+                          </div>
                         )}
                       </td>
 
@@ -315,10 +359,10 @@ const WorkshopRoster = ({
                         <td colSpan={4} className="p-4">
                           <div className="text-sm space-y-3 bg-white p-4 rounded-lg border">
                             <div className="flex justify-between items-center py-1 flex-wrap gap-2">
-                              <span className="font-semibold text-gray-700">{t("totalPaid")}</span>
-                              <div className="flex items-center gap-3">
+                              <div className="flex items-center gap-3 flex-wrap">
+                                <span className="font-semibold text-gray-700">{t("totalPaid")}</span>
                                 <span className="font-bold text-green-700">
-                                  {netPaid.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} DZD
+                                  {netPaid.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} / {workshopPrice.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} DZD
                                 </span>
                                 {Number(participant.totalRefunded || 0) > 0 && (
                                   <span className="text-xs font-semibold text-red-600">
@@ -327,6 +371,22 @@ const WorkshopRoster = ({
                                   </span>
                                 )}
                               </div>
+                              {canAddOrPay && !isPaidInFull && !isRefundedStatus && (
+                                <button
+                                  type="button"
+                                  onClick={() => openPaymentModal("create", participant)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-bold bg-primary text-white rounded-full hover:bg-primary/90 shadow-2xs transition-colors cursor-pointer"
+                                >
+                                  <CreditCard className="w-3.5 h-3.5" />
+                                  <span>
+                                    {netPaid > 0
+                                      ? locale === "ar"
+                                        ? "تسديد المتبقي"
+                                        : "Régler le reste"
+                                      : t("recordPayment")}
+                                  </span>
+                                </button>
+                              )}
                             </div>
 
                             {participant.payments && participant.payments.length > 0 ? (
@@ -427,7 +487,7 @@ const WorkshopRoster = ({
                                                 },
                                                 workshop: {
                                                   title: workshop.title,
-                                                  totalPrice: workshop.totalPrice,
+                                                  totalPrice: workshopPrice,
                                                   branchName: (workshop as any).branch?.name,
                                                 },
                                               }}
@@ -500,22 +560,72 @@ const WorkshopRoster = ({
 
       {/* Add/Update Payment Modal */}
       {isPaymentModalOpen && paymentModalData && (
-        <div className="fixed inset-0 bg-black bg-opacity-60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg shadow-xl relative w-full max-w-sm">
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setIsPaymentModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl relative w-full max-w-md max-h-[92vh] overflow-y-auto border border-border"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
+              type="button"
               onClick={() => setIsPaymentModalOpen(false)}
-              className="absolute top-4 end-4 text-gray-400 hover:text-gray-600"
+              className="absolute top-4 end-4 text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 z-10 cursor-pointer"
             >
-              <Image src="/close.png" alt="close" width={16} height={16} />
+              <Image src="/close.png" alt="close" width={14} height={14} />
             </button>
-            <WorkshopPaymentForm
-              type={paymentModalData.type}
-              participant={paymentModalData.participant}
-              workshop={workshop}
-              data={paymentModalData.payment}
-              setOpen={setIsPaymentModalOpen}
-              amountOwedByParticipant={paymentModalData.amountOwedByParticipant}
-            />
+
+            {paymentModalData.type === "create" &&
+              paymentModalData.allowParticipantSwitch &&
+              participantsOwingBalance.length > 0 && (
+                <div className="px-5 pt-5 pb-0 space-y-1.5">
+                  <label className="block text-xs font-bold text-gray-700">
+                    {locale === "ar" ? "اختر التلميذ (المشاركين غير المسددين بالكامل)" : "Sélectionner l'élève (solde restant)"}
+                  </label>
+                  <select
+                    value={paymentModalData.participant?.id ?? ""}
+                    onChange={(e) => {
+                      const chosen = participantsOwingBalance.find(
+                        (p) => p.id === Number(e.target.value)
+                      );
+                      if (chosen) {
+                        setPaymentModalData({
+                          ...paymentModalData,
+                          participant: chosen,
+                          amountOwedByParticipant: getParticipantBalance(chosen).amountOwed,
+                        });
+                      }
+                    }}
+                    className="ring-[1.5px] ring-gray-300 p-2 rounded-lg text-sm w-full bg-white font-medium"
+                  >
+                    {participantsOwingBalance.map((p) => {
+                      const bal = getParticipantBalance(p);
+                      const pName = p.Student?.name || p.name || `${t("student")} #${p.id}`;
+                      return (
+                        <option key={p.id} value={p.id}>
+                          #{p.chairNumber} {pName} —{" "}
+                          {locale === "ar"
+                            ? `متبقي ${bal.amountOwed.toLocaleString("ar-DZ")} دج (مدفوع ${bal.netPaid.toLocaleString("ar-DZ")} دج)`
+                            : `Reste ${bal.amountOwed.toLocaleString("fr-DZ")} DZD (payé ${bal.netPaid.toLocaleString("fr-DZ")} DZD)`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+
+            {paymentModalData.participant && (
+              <WorkshopPaymentForm
+                key={`${paymentModalData.type}-${paymentModalData.participant.id}-${paymentModalData.payment?.id ?? "new"}`}
+                type={paymentModalData.type}
+                participant={paymentModalData.participant}
+                workshop={{ ...workshop, totalPrice: workshopPrice }}
+                data={paymentModalData.payment}
+                setOpen={setIsPaymentModalOpen}
+                amountOwedByParticipant={paymentModalData.amountOwedByParticipant}
+              />
+            )}
           </div>
         </div>
       )}

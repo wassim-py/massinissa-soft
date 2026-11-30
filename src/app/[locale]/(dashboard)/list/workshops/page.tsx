@@ -87,6 +87,7 @@ const WorkshopListPage = async (
       title: w.title,
       description: w.description || "",
       price: Number(w.totalPrice || 0),
+      totalPrice: Number(w.totalPrice || 0),
       teacherId: w.teacherId || "",
       teacherName: w.teacher?.name || w.guestTeacher || "",
       displayTeacherName: w.teacher?.name || w.guestTeacher || t("unspecified"),

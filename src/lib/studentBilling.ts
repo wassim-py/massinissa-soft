@@ -1955,6 +1955,114 @@ export function extractSameTeacherHeldFromTransfers(
 }
 
 /**
+ * Resolves the start timestamp (ms) of the current transfer-in membership stint:
+ * the earliest transfer-in timestamp strictly after the most recent prior transfer-out
+ * (or the earliest transfer-in overall when no prior transfer-out exists).
+ *
+ * Ensures incremental/follow-up transfers (e.g. transferring 2 sessions on Friday
+ * and 1 more on Saturday) do NOT advance the stint start past lessons the student
+ * already attended, while round-trip returns (A -> B -> A) still anchor on the return.
+ */
+export function resolveCurrentTransferInStartMs(
+  transfersIn?: Array<{ transferredAt?: Date | string | null }> | number | null,
+  transfersOut?: Array<{ transferredAt?: Date | string | null }> | number | null
+): number | null {
+  if (!Array.isArray(transfersIn) || transfersIn.length === 0) return null;
+
+  const inTimes: number[] = [];
+  for (const t of transfersIn) {
+    if (t?.transferredAt) {
+      const ms = new Date(t.transferredAt).getTime();
+      if (!isNaN(ms)) inTimes.push(ms);
+    }
+  }
+  if (inTimes.length === 0) return null;
+  inTimes.sort((a, b) => a - b);
+
+  const outTimes: number[] = [];
+  if (Array.isArray(transfersOut)) {
+    for (const t of transfersOut) {
+      if (t?.transferredAt) {
+        const ms = new Date(t.transferredAt).getTime();
+        if (!isNaN(ms)) outTimes.push(ms);
+      }
+    }
+  }
+  outTimes.sort((a, b) => a - b);
+
+  const latestIn = inTimes[inTimes.length - 1];
+  let lastPriorOut: number | null = null;
+  for (const outMs of outTimes) {
+    if (outMs < latestIn) {
+      lastPriorOut = outMs;
+    }
+  }
+
+  if (lastPriorOut === null) {
+    return inTimes[0];
+  }
+  const stintStart = inTimes.find((inMs) => inMs > lastPriorOut!);
+  return stintStart ?? latestIn;
+}
+
+/**
+ * Computes the maximum number of same-teacher held absences that can be carried over
+ * via `[SAME_TEACHER_HELD:N]` tags on outgoing transfers from a source enrollment
+ * without double-charging the student.
+ *
+ * Any positive `netRefundableSessions` remaining on the source enrollment means
+ * kept paid slots on the source are already covering that many held absences locally.
+ */
+export function computeMaxAllowedSameTeacherHeld({
+  openEndedHeldSessions,
+  netRefundableSessions,
+}: {
+  openEndedHeldSessions: number;
+  netRefundableSessions: number;
+}): number {
+  const held = Math.max(0, Math.floor(Number(openEndedHeldSessions || 0)));
+  const locallyCovered = Math.max(0, Math.floor(Number(netRefundableSessions || 0)));
+  return Math.max(0, held - locallyCovered);
+}
+
+/**
+ * Updates or removes `[SAME_TEACHER_HELD:N]` (and its localized held-absence tag)
+ * inside a transfer's notes string while preserving any manual admin remarks.
+ */
+export function rewriteSameTeacherHeldNote(
+  notes: string | null | undefined,
+  newHeldCount: number
+): string | null {
+  const raw = String(notes || "");
+  const count = Math.max(0, Math.floor(Number(newHeldCount || 0)));
+  const heldBannerRegex =
+    /\[تحويل يشمل \d+ حصة غياب مفتوح قابلة للاسترجاع \/ Transfert incluant \d+ absence\(s\) ouverte\(s\)\]/g;
+  const heldTagRegex = /\[SAME_TEACHER_HELD:\d+\]/g;
+
+  if (count <= 0) {
+    const cleaned = raw
+      .replace(heldBannerRegex, "")
+      .replace(heldTagRegex, "")
+      .replace(/\s{2,}/g, " ")
+      .trim();
+    return cleaned.length > 0 ? cleaned : null;
+  }
+
+  const newBanner = `[تحويل يشمل ${count} حصة غياب مفتوح قابلة للاسترجاع / Transfert incluant ${count} absence(s) ouverte(s)]`;
+  const newTag = `[SAME_TEACHER_HELD:${count}]`;
+  let updated = raw;
+  if (heldBannerRegex.test(updated)) {
+    updated = updated.replace(heldBannerRegex, newBanner);
+  }
+  if (heldTagRegex.test(updated)) {
+    updated = updated.replace(heldTagRegex, newTag);
+  } else {
+    updated = updated ? `${updated} ${newTag}` : `${newBanner} ${newTag}`;
+  }
+  return updated.replace(/\s{2,}/g, " ").trim();
+}
+
+/**
  * Determines if a lesson (especially a multi-group lesson) applies to a student's enrollment in a target class.
  *
  * Rules:
@@ -2648,24 +2756,8 @@ export function computeStudentCreditAndSessions({
     partialTransferRemainderDzd,
   } = slotSchedule;
 
-  let latestTransferInTime: number | null = null;
-  let sameTeacherHeldFromTransfers = 0;
-
-  if (Array.isArray(transfersIn)) {
-    for (const t of transfersIn) {
-      if (t?.transferredAt) {
-        const ms = new Date(t.transferredAt).getTime();
-        if (!isNaN(ms)) {
-          latestTransferInTime = latestTransferInTime === null ? ms : Math.max(latestTransferInTime, ms);
-        }
-      }
-      const notes = String(t?.notes || "");
-      const heldMatch = notes.match(/\[SAME_TEACHER_HELD:(\d+)\]/);
-      if (heldMatch && heldMatch[1]) {
-        sameTeacherHeldFromTransfers += parseInt(heldMatch[1], 10);
-      }
-    }
-  }
+  const currentTransferInStartMs = resolveCurrentTransferInStartMs(transfersIn, transfersOut);
+  const sameTeacherHeldFromTransfers = extractSameTeacherHeldFromTransfers(transfersIn);
 
   const inTimes: number[] = [];
   if (Array.isArray(transfersIn)) {
@@ -2728,7 +2820,7 @@ export function computeStudentCreditAndSessions({
   });
 
   const postTransferThresholdMs =
-    latestTransferInTime !== null ? latestTransferInTime - 2 * 60 * 60 * 1000 : null;
+    currentTransferInStartMs !== null ? currentTransferInStartMs - 2 * 60 * 60 * 1000 : null;
 
   const enrolledAtMs = enrolledAt ? new Date(enrolledAt).getTime() : null;
   const hasValidEnrolledAt = enrolledAtMs !== null && !isNaN(enrolledAtMs);
@@ -2887,8 +2979,8 @@ export function computeStudentCreditAndSessions({
           catchUps,
           creditResetOffset: offset,
           postTransferStartAfter:
-            !hasAllowedPreTransferPresence && latestTransferInTime
-              ? new Date(latestTransferInTime)
+            !hasAllowedPreTransferPresence && currentTransferInStartMs
+              ? new Date(currentTransferInStartMs)
               : null,
           payerHistory,
           enrolledAt,
@@ -3016,9 +3108,9 @@ export function computeStudentCreditAndSessions({
       }
     });
 
+    const cashFundedForCycle = currentTierVoucherCash + crossPriceTransferAmount;
     const totalCurrentTierFunded =
-      currentTierVoucherCash +
-      crossPriceTransferAmount +
+      cashFundedForCycle +
       samePriceTransferredSessions * effectiveLessonPrice;
 
     const isCycleMultiple = (val: number): boolean => {
@@ -3030,13 +3122,16 @@ export function computeStudentCreditAndSessions({
     const currentTierConsumed = Math.max(0, effectiveAttendedSessions - historicalSlotCount);
 
     if (tOut === 0) {
-      if (totalCurrentTierFunded > 0 && !isCycleMultiple(totalCurrentTierFunded)) {
+      // Same-price transferred sessions are already paid whole sessions from the source group
+      // and must not trigger phantom partial-cycle remainders or offset a separate partial voucher.
+      if (cashFundedForCycle > 0 && !isCycleMultiple(cashFundedForCycle)) {
+        const cashTierConsumed = Math.max(0, currentTierConsumed - samePriceTransferredSessions);
         const remainingMoneyCredit =
-          totalCurrentTierFunded - currentTierConsumed * effectiveLessonPrice;
+          cashFundedForCycle - cashTierConsumed * effectiveLessonPrice;
         if (remainingMoneyCredit >= effectiveCycleFee - 1 && isCycleMultiple(remainingMoneyCredit)) {
           cycleRemainingFee = 0;
         } else {
-          const mod = totalCurrentTierFunded % effectiveCycleFee;
+          const mod = cashFundedForCycle % effectiveCycleFee;
           cycleRemainingFee = Math.max(0, Math.round(effectiveCycleFee - mod));
         }
       }

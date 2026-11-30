@@ -7,6 +7,7 @@ import {
   classifyStudentAttendanceHistory,
   isLessonApplicableToEnrollment,
   extractSameTeacherHeldFromTransfers,
+  resolveCurrentTransferInStartMs,
   buildPaidSessionSlotSchedule,
   computeStudentSessionFee,
   resolvePayerPeriodAtDate,
@@ -1211,10 +1212,13 @@ export async function computeTeacherPayrollFromData(params: {
       const validTransfersInAtEnd = (enrollment?.transfersTo || []).filter(
         (t: any) => !t.transferredAt || new Date(t.transferredAt) <= endDate
       );
-      const latestTransferInTimeAtEnd =
-        validTransfersInAtEnd.length > 0
-          ? Math.max(...validTransfersInAtEnd.map((t: any) => new Date(t.transferredAt).getTime()))
-          : null;
+      const validTransfersOutAtEnd = (enrollment?.transfersFrom || []).filter(
+        (t: any) => !t.transferredAt || new Date(t.transferredAt) <= endDate
+      );
+      const transferInStartAtEnd = resolveCurrentTransferInStartMs(
+        validTransfersInAtEnd,
+        validTransfersOutAtEnd
+      );
 
       // Classification as of endDate
       const classifiedAtEnd = classifyStudentAttendanceHistory({
@@ -1223,7 +1227,7 @@ export async function computeTeacherPayrollFromData(params: {
         catchUps: studentCatchUps,
         referenceDate: endDate,
         creditResetOffset,
-        postTransferStartAfter: latestTransferInTimeAtEnd ? new Date(latestTransferInTimeAtEnd) : null,
+        postTransferStartAfter: transferInStartAtEnd ? new Date(transferInStartAtEnd) : null,
         payerHistory,
         enrolledAt: enrollment?.enrolledAt,
         revisionLessonStartsAt: studentRevisionStartsAt,
@@ -1235,7 +1239,7 @@ export async function computeTeacherPayrollFromData(params: {
 
       const sameTeacherHeldAtEnd = extractSameTeacherHeldFromTransfers(validTransfersInAtEnd);
       const postTransferStartBoundAtEnd =
-        latestTransferInTimeAtEnd !== null ? latestTransferInTimeAtEnd - 2 * 60 * 60 * 1000 : null;
+        transferInStartAtEnd !== null ? transferInStartAtEnd - 2 * 60 * 60 * 1000 : null;
       const hasPostTransferPresenceAtEnd =
         postTransferStartBoundAtEnd !== null &&
         classifiedAtEnd.some(
@@ -1293,10 +1297,13 @@ export async function computeTeacherPayrollFromData(params: {
       const validTransfersInAtStart = (enrollment?.transfersTo || []).filter(
         (t: any) => !t.transferredAt || new Date(t.transferredAt) < startDate
       );
-      const latestTransferInTimeAtStart =
-        validTransfersInAtStart.length > 0
-          ? Math.max(...validTransfersInAtStart.map((t: any) => new Date(t.transferredAt).getTime()))
-          : null;
+      const validTransfersOutAtStart = (enrollment?.transfersFrom || []).filter(
+        (t: any) => !t.transferredAt || new Date(t.transferredAt) < startDate
+      );
+      const transferInStartAtStart = resolveCurrentTransferInStartMs(
+        validTransfersInAtStart,
+        validTransfersOutAtStart
+      );
 
       if (priorLessons.length > 0 || validTransfersInAtStart.length > 0) {
         const classifiedAtStart = classifyStudentAttendanceHistory({
@@ -1309,7 +1316,7 @@ export async function computeTeacherPayrollFromData(params: {
           ),
           referenceDate: startDate,
           creditResetOffset,
-          postTransferStartAfter: latestTransferInTimeAtStart ? new Date(latestTransferInTimeAtStart) : null,
+          postTransferStartAfter: transferInStartAtStart ? new Date(transferInStartAtStart) : null,
           payerHistory,
           enrolledAt: enrollment?.enrolledAt,
           revisionLessonStartsAt: studentRevisionStartsAt.filter((d) => d < startDate),
@@ -1321,7 +1328,7 @@ export async function computeTeacherPayrollFromData(params: {
 
         const sameTeacherHeldAtStart = extractSameTeacherHeldFromTransfers(validTransfersInAtStart);
         const postTransferStartBoundAtStart =
-          latestTransferInTimeAtStart !== null ? latestTransferInTimeAtStart - 2 * 60 * 60 * 1000 : null;
+          transferInStartAtStart !== null ? transferInStartAtStart - 2 * 60 * 60 * 1000 : null;
         const hasPostTransferPresenceAtStart =
           postTransferStartBoundAtStart !== null &&
           classifiedAtStart.some(
