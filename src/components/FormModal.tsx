@@ -235,12 +235,32 @@ const FormModal = ({
   const hasPreSuppliedRelated =
     Boolean(relatedData && typeof relatedData === "object" && Object.keys(relatedData).length > 0);
   const needsLazyLoad = type !== "delete" && !hasPreSuppliedRelated;
+  const isCacheableTableWide =
+    type === "create" || table === "subject" || table === "parent" || table === "announcement";
+  const cacheKey = `${table}:${type}`;
 
   const [lazyLoading, setLazyLoading] = useState(false);
   const [resolvedRelatedData, setResolvedRelatedData] = useState<any>(
     hasPreSuppliedRelated ? relatedData : undefined
   );
   const [resolvedData, setResolvedData] = useState<any>(data);
+
+  const handleOpenModal = () => {
+    if (needsLazyLoad) {
+      if (isCacheableTableWide) {
+        const cached = formRelatedDataCache.get(cacheKey);
+        if (cached && cached.expiresAt > Date.now()) {
+          setResolvedRelatedData(cached.relatedData);
+          setLazyLoading(false);
+          setOpen(true);
+          return;
+        }
+      }
+      setResolvedRelatedData(undefined);
+      setLazyLoading(true);
+    }
+    setOpen(true);
+  };
 
   useEffect(() => {
     if (hasPreSuppliedRelated) {
@@ -255,9 +275,6 @@ const FormModal = ({
   useEffect(() => {
     if (!open || !needsLazyLoad) return;
 
-    const isCacheableTableWide =
-      type === "create" || table === "subject" || table === "parent" || table === "announcement";
-    const cacheKey = `${table}:${type}`;
     if (isCacheableTableWide) {
       const cached = formRelatedDataCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
@@ -277,13 +294,14 @@ const FormModal = ({
     })
       .then((res) => {
         if (cancelled) return;
-        setResolvedRelatedData(res.relatedData || {});
+        const nextRelated = res.relatedData || {};
+        setResolvedRelatedData(nextRelated);
         if (res.data !== undefined) {
           setResolvedData(res.data);
         }
-        if (isCacheableTableWide) {
+        if (isCacheableTableWide && Object.keys(nextRelated).length > 0) {
           formRelatedDataCache.set(cacheKey, {
-            relatedData: res.relatedData || {},
+            relatedData: nextRelated,
             expiresAt: Date.now() + FORM_RELATED_CACHE_TTL_MS,
           });
         }
@@ -300,7 +318,7 @@ const FormModal = ({
     return () => {
       cancelled = true;
     };
-  }, [open, needsLazyLoad, table, type, id, data]);
+  }, [open, needsLazyLoad, isCacheableTableWide, cacheKey, table, type, id, data]);
 
   if (isLoaded && !can(type, table)) {
     return null;
@@ -320,7 +338,7 @@ const FormModal = ({
           variant="primary"
           size="icon"
           title={tModals("create")}
-          onClick={() => setOpen(true)}
+          onClick={handleOpenModal}
         >
           <Image src="/create.png" alt="" width={14} height={14} className="brightness-0 invert" />
         </Button>
@@ -329,7 +347,7 @@ const FormModal = ({
           variant="soft"
           size="icon-sm"
           title={tModals("update")}
-          onClick={() => setOpen(true)}
+          onClick={handleOpenModal}
         >
           <Image src="/update.png" alt="" width={14} height={14} />
         </Button>
@@ -362,7 +380,7 @@ const FormModal = ({
                 setOpen={setOpen}
               />
             ) : (type === "create" || type === "update") && FormComponent ? (
-              lazyLoading && !resolvedRelatedData ? (
+              needsLazyLoad && (lazyLoading || resolvedRelatedData === undefined) ? (
                 <div className="p-8 flex flex-col items-center justify-center gap-3 text-sm text-muted">
                   <div className="w-7 h-7 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
                   <span>{tCommon("loading")}</span>

@@ -48,6 +48,7 @@ import {
 import { parseToAlgiersDate, formatAlgiersDate } from "./algiersDate";
 import prisma from "./prisma";
 import { Prisma } from "@prisma/client";
+import { invalidateReferenceTag, REF_CACHE_TAGS } from "./cachedReferenceData";
 import { v2 as cloudinary } from "cloudinary";
 import type * as ExcelJSType from "exceljs";
 import { cookies } from "next/headers";
@@ -216,8 +217,13 @@ export const createSubject = async (
       return { success: false, error: true, message: "فقط المالك يمكنه إنشاء مادة جديدة." };
     }
 
+    const trimmedName = (data.name || "").trim();
+    if (!trimmedName) {
+      return { success: false, error: true, message: "اسم المادة مطلوب!" };
+    }
+
     const res = await prisma.$queryRaw<Array<{ id: number }>>`
-      INSERT INTO "Language" (name) VALUES (${data.name})
+      INSERT INTO "Language" (name) VALUES (${trimmedName})
       RETURNING id
     `;
     const newId = res[0]?.id;
@@ -235,6 +241,7 @@ export const createSubject = async (
       });
     }
 
+    invalidateReferenceTag(REF_CACHE_TAGS.languages);
     safeRevalidatePath("/list/subjects");
     return { success: true, error: false, message: "تم انشاء المادة بنجاح." };
   } catch (err) {
@@ -253,16 +260,24 @@ export const updateSubject = async (
       return { success: false, error: true, message: "فقط المالك يمكنه تعديل المادة." };
     }
 
-    if (!data.id) return { success: false, error: true, message: "لا يوجد معرف للمادة." };
+    const subjectId = Number(data.id);
+    if (!Number.isInteger(subjectId) || subjectId <= 0) {
+      return { success: false, error: true, message: "لا يوجد معرف للمادة." };
+    }
+    const trimmedName = (data.name || "").trim();
+    if (!trimmedName) {
+      return { success: false, error: true, message: "اسم المادة مطلوب!" };
+    }
+
     await prisma.$executeRaw`
-      UPDATE "Language" SET name = ${data.name} WHERE id = ${data.id}
+      UPDATE "Language" SET name = ${trimmedName} WHERE id = ${subjectId}
     `;
 
     if (data.teachers) {
       await prisma.setting.upsert({
-        where: { id: `subject_teachers_${data.id}` },
+        where: { id: `subject_teachers_${subjectId}` },
         create: {
-          id: `subject_teachers_${data.id}`,
+          id: `subject_teachers_${subjectId}`,
           value: JSON.stringify(data.teachers),
         },
         update: {
@@ -271,6 +286,7 @@ export const updateSubject = async (
       });
     }
 
+    invalidateReferenceTag(REF_CACHE_TAGS.languages);
     safeRevalidatePath("/list/subjects");
     return { success: true, error: false, message: "تم تحديث المادة بنجاح." };
   } catch (err) {
@@ -299,6 +315,7 @@ export const deleteSubject = async (
       });
     }
 
+    invalidateReferenceTag(REF_CACHE_TAGS.languages);
     safeRevalidatePath("/list/subjects");
     return { success: true, error: false, message: "تم حذف المادة بنجاح." };
   } catch (err) {

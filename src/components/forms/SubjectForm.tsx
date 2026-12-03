@@ -25,11 +25,13 @@ const SubjectForm = ({
   data,
   setOpen,
   relatedData,
+  onSuccess,
 }: {
   type: "create" | "update";
   data?: any;
   setOpen: Dispatch<SetStateAction<boolean>>;
   relatedData?: any;
+  onSuccess?: (result?: any) => void;
 }) => {
   const router = useRouter();
   const t = useTranslations("subjects");
@@ -72,16 +74,24 @@ const SubjectForm = ({
   const [isTeachersOpen, setIsTeachersOpen] = useState(false);
   const teachersDropdownRef = useRef<HTMLDivElement>(null);
   const [searchTerm, setSearchTerm] = useState("");
+  const onSuccessRef = useRef(onSuccess);
+  useEffect(() => {
+    onSuccessRef.current = onSuccess;
+  }, [onSuccess]);
 
   useEffect(() => {
     if (state.success) {
       toast.success(
         state.message || `Subject has been ${type}d successfully!`
       );
-      setOpen(false);
-      startTransition(() => {
-        router.refresh();
-      });
+      if (onSuccessRef.current) {
+        onSuccessRef.current();
+      } else {
+        setOpen(false);
+        startTransition(() => {
+          router.refresh();
+        });
+      }
     }
     if (state.error && state.message) {
       toast.error(state.message);
@@ -103,7 +113,9 @@ const SubjectForm = ({
     };
   }, []);
 
-  const { teachers } = relatedData;
+  const teachers = Array.isArray(relatedData?.teachers)
+    ? relatedData.teachers
+    : [];
 
   const filteredTeachers = teachers.filter(
     (teacher: { name: string; surname: string }) =>

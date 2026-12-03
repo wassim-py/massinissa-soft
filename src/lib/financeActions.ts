@@ -463,13 +463,14 @@ export async function recordStaffPayrollAction(data: {
       const staffMemberId = Number(data.staffMemberId);
       const month = Number(data.month);
       const year = Number(data.year);
-      const [staff, existing] = await Promise.all([
-        tx.staffMember.findUnique({ where: { id: staffMemberId }, select: { name: true } }),
-        tx.staffPayroll.findUnique({
-          where: { staffMemberId_month_year: { staffMemberId, month, year } },
-          select: { caisseNoireTxId: true },
-        }),
-      ]);
+      const staff = await tx.staffMember.findUnique({
+        where: { id: staffMemberId },
+        select: { name: true },
+      });
+      const existing = await tx.staffPayroll.findUnique({
+        where: { staffMemberId_month_year: { staffMemberId, month, year } },
+        select: { caisseNoireTxId: true },
+      });
 
       const cnTxId = await syncOutcomeWithCaisseNoire(tx, {
         existingTxId: existing?.caisseNoireTxId,
