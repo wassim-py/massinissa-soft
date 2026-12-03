@@ -4559,6 +4559,7 @@ export async function searchCatchUpCandidatesAction(
                   where: {
                     id: { not: currentLessonId },
                     isFree: false,
+                    isTeacherAbsent: false,
                   },
                   select: {
                     id: true,
@@ -4567,6 +4568,7 @@ export async function searchCatchUpCandidatesAction(
                     isExtra: true,
                     isCatchUp: true,
                     isFree: true,
+                    isTeacherAbsent: true,
                     recurrenceStartAt: true,
                     recurrenceEndAt: true,
                     isSingleOccurrence: true,
@@ -4654,6 +4656,7 @@ export async function searchCatchUpCandidatesAction(
                   isExtra: true,
                   isCatchUp: true,
                   isFree: true,
+                  isTeacherAbsent: true,
                   recurrenceStartAt: true,
                   recurrenceEndAt: true,
                   isSingleOccurrence: true,
@@ -4758,6 +4761,8 @@ export async function searchCatchUpCandidatesAction(
       s.attendances.forEach((a) => {
         if (
           (a.status === "ABSENT" || a.status === "NOT_DEFINED") &&
+          !a.lesson.isFree &&
+          !a.lesson.isTeacherAbsent &&
           !alreadyCaughtUpLessonIds.has(a.lessonId) &&
           a.lessonId !== currentLessonId &&
           !seenLessonIds.has(a.lessonId)
@@ -4789,22 +4794,29 @@ export async function searchCatchUpCandidatesAction(
         remainingCredits: number | null;
       }> = [];
 
+      const currentLessonStartMs = new Date(currentLesson.startsAt).getTime();
+
       (s.enrollments || []).forEach((enr) => {
         const cls = enr.class;
         const enrThresholdMs = enr.enrolledAt
           ? new Date(enr.enrolledAt).getTime() - 2 * 60 * 60 * 1000
           : null;
-        const hasPriorRevInCls =
-          enrThresholdMs !== null &&
-          (s.attendances || []).some(
-            (a: any) =>
-              a.isRevisionVisitor &&
-              (a.lesson.class.id === cls.id ||
-                a.lesson.lessonGroups?.some((lg: any) => lg.classId === cls.id)) &&
-              new Date(a.lesson.startsAt).getTime() < enrThresholdMs
-          );
         (cls.lessons || []).forEach((l) => {
-          if (hasPriorRevInCls && enrThresholdMs !== null && new Date(l.startsAt).getTime() < enrThresholdMs) {
+          if (l.isFree || (l as any).isTeacherAbsent) {
+            return;
+          }
+          const lessonStartMs = new Date(l.startsAt).getTime();
+          // Never suggest unrecorded lessons that occurred before the student enrolled in this group
+          if (enrThresholdMs !== null && lessonStartMs < enrThresholdMs) {
+            return;
+          }
+          if (
+            !isLessonApplicableToEnrollment(
+              { ...l, classId: cls.id },
+              cls.id,
+              enr as any
+            )
+          ) {
             return;
           }
           if (
@@ -4817,19 +4829,30 @@ export async function searchCatchUpCandidatesAction(
             if (att?.status === "PRESENT") return;
 
             seenLessonIds.add(l.id);
-            eligibleUpcomingLessons.push({
+            const isActuallyUpcoming = lessonStartMs >= currentLessonStartMs;
+            const entry = {
               attendanceId: att?.id || null,
               lessonId: l.id,
               classId: cls.id,
               className: cls.name,
               teacherName: cls.teacher?.name || "",
               startsAt: l.startsAt,
-              isUpcoming: true,
+              isUpcoming: isActuallyUpcoming,
               remainingCredits: classCreditsMap.get(cls.id) ?? null,
-            });
+            };
+            if (isActuallyUpcoming) {
+              eligibleUpcomingLessons.push(entry);
+            } else {
+              eligiblePastLessons.push(entry);
+            }
           }
         });
       });
+
+      // Sort past absences / unrecorded past lessons most-recent first
+      eligiblePastLessons.sort(
+        (a, b) => new Date(b.startsAt).getTime() - new Date(a.startsAt).getTime()
+      );
 
       // Sort upcoming lessons so the closest future lesson (e.g. next Monday) is first
       eligibleUpcomingLessons.sort(
@@ -5024,6 +5047,19 @@ export async function recordCatchUpAttendanceAction(data: {
         error: true,
         message: "التلميذ مسجل كحاضر في هذه الحصة، ولا يمكن تسجيل استدراك لها.",
       };
+    }
+
+    // Prevent linking a catch-up to an unrecorded lesson dated before the student enrolled in this group
+    if (!existingAttendance && enrollment.enrolledAt) {
+      const enrThresholdMs = new Date(enrollment.enrolledAt).getTime() - 2 * 60 * 60 * 1000;
+      if (new Date(missedLesson.startsAt).getTime() < enrThresholdMs) {
+        return {
+          success: false,
+          error: true,
+          message:
+            "لا يمكن تسجيل استدراك لحصة سابقة لتاريخ تسجيل التلميذ في الفوج / Impossible de rattraper une séance antérieure à la date d'inscription de l'élève.",
+        };
+      }
     }
 
     // Automatically detect if this is an anticipatory (before absence) or post-absence (after absence) catch-up

@@ -7,7 +7,7 @@ CONTENU DU DOSSIER / FOLDER CONTENTS:
 --------------------------------------------------------------------------------
 1. INSTALLER_ET_DEMARRER_PONT_K50.bat :
    -> Installateur complet en 1 clic.
-   -> Demande le site/branche (1: ECOLE, 2: ANNEX, 3: AMPHI).
+   -> Demande le site/branche (1: ECOLE, 2: ANNEX, 3: AMPHI, 4: Local4).
    -> Demande les IPs (192.168.50.201 ou plusieurs séparées par virgule: 192.168.50.201,192.168.50.202).
    -> Configure le pare-feu, la carte réseau et le démarrage automatique silencieux de Windows.
    -> Télécharge automatiquement zk-bridge.js depuis GitHub si vous n'avez pas tout le projet !
@@ -38,6 +38,7 @@ CONFIGURATION DES BRANCHES / SITES :
 Branche 1 = ECOLE
 Branche 2 = ANNEX
 Branche 3 = AMPHI
+Branche 4 = Local4
 
 
 CONFIGURATION MULTI-LECTEURS (SWITCH RÉSEAU) :

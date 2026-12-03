@@ -263,7 +263,7 @@ if (
         res.on("end", () => {
           try {
             const data = JSON.parse(body);
-            const bNames = { 1: "ECOLE", 2: "ANNEX", 3: "AMPHI" };
+            const bNames = { 1: "ECOLE", 2: "ANNEX", 3: "AMPHI", 4: "Local4" };
             origConsoleLog(`[OK] Service local zk-bridge ACTIF sur http://127.0.0.1:${BRIDGE_PORT}`);
             origConsoleLog(`     Branche configuree  : ${data.branchId} (${bNames[data.branchId] || "Branche"})`);
             origConsoleLog(`     Lecteurs configures : ${data.deviceIp}`);
@@ -344,9 +344,12 @@ if (
     origConsoleLog("    [1] ECOLE (Branche Principale)");
     origConsoleLog("    [2] ANNEX");
     origConsoleLog("    [3] AMPHI");
+    origConsoleLog("    [4] Local4");
     origConsoleLog("======================================================================");
-    const bAns = (await ask(`Entrez 1, 2 ou 3 [Par defaut: ${existingBranch}]: `)).trim();
-    const finalBranch = ["1", "2", "3"].includes(bAns) ? Number(bAns) : existingBranch;
+    const bAns = (await ask(`Entrez 1, 2, 3 ou 4 [Par defaut: ${existingBranch}]: `)).trim();
+    const parsedAns = Number(bAns);
+    const finalBranch =
+      bAns !== "" && Number.isInteger(parsedAns) && parsedAns > 0 ? parsedAns : existingBranch;
 
     const defaultIps =
       existingIps.length >= 7
@@ -2457,7 +2460,7 @@ server.on("error", (err) => {
 });
 
 server.listen(BRIDGE_PORT, "127.0.0.1", () => {
-  const BRANCH_NAMES = { 1: "ECOLE", 2: "ANNEX", 3: "AMPHI" };
+  const BRANCH_NAMES = { 1: "ECOLE", 2: "ANNEX", 3: "AMPHI", 4: "Local4" };
   const branchName = BRANCH_NAMES[state.branchId] || `Branch #${state.branchId}`;
   console.log("==============================================================");
   console.log("  MASSINISSA ACADEMY — ZKTECO K50 PRO LOCAL BRIDGE (v4.2)");
