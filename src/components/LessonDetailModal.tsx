@@ -181,14 +181,9 @@ const LessonDetailModal = ({
                         <DoorOpen className="w-4 h-4" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-bold text-emerald-950">
-                            {t("classroomFreeTitle")}
-                          </span>
-                          <span className="bg-emerald-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
-                            {t("classroomFreeBadge")}
-                          </span>
-                        </div>
+                        <span className="text-xs font-bold text-emerald-950 block">
+                          {t("classroomFreeTitle")}
+                        </span>
                         <p className="text-[11px] text-emerald-900/90 mt-0.5 leading-snug">
                           {t("classroomFreeDesc", {
                             room: roomDisplayName,

@@ -86,8 +86,10 @@ import {
 } from "./classStatus";
 import {
   evaluateClassroomConflict,
-  type ClassroomLessonCandidate,
+  evaluateTeacherConflict,
+  type LessonConflictCandidate,
   type ClassroomConflictResult,
+  type TeacherConflictResult,
 } from "./lessonConflicts";
 import {
   resolveOrCreateLessonForDate,
@@ -1547,6 +1549,62 @@ export const deleteParent = async (
 // LESSON ACTIONS
 // =================================================================
 
+async function findTeacherConflictInDb(params: {
+  teacherId: string;
+  startsAt: Date;
+  endsAt: Date;
+  isOneOff: boolean;
+  excludedIds: number[];
+}): Promise<TeacherConflictResult> {
+  const safeExcludedIds =
+    params.excludedIds && params.excludedIds.length > 0
+      ? params.excludedIds
+      : [-1];
+  const targetDateStr = getAlgiersDateInfo(params.startsAt).dateStr;
+
+  const candidateLessons = await prisma.$queryRaw<LessonConflictCandidate[]>`
+    WITH teacher_classes AS (
+      SELECT DISTINCT l."classId"
+      FROM "Lesson" l
+      LEFT JOIN "Class" c ON c.id = l."classId"
+      WHERE l."teacherId" = ${String(params.teacherId)}
+        AND l.id NOT IN (${Prisma.join(safeExcludedIds)})
+        AND (c."isCompleted" = false OR c."isCompleted" IS NULL)
+        AND (c."isPaused" = false OR c."isPaused" IS NULL)
+    )
+    SELECT l.id, l."classId", c.name as "className", l."teacherId", l."classroomId",
+           l."startsAt", l."endsAt",
+           l."isExtra", l."isCatchUp", l."isFree",
+           l."isTeacherAbsent", l."recurrenceStartAt", l."recurrenceEndAt",
+           l."isSingleOccurrence", l."overridesDate", l."overridesSlotKey"
+    FROM "Lesson" l
+    LEFT JOIN "Class" c ON c.id = l."classId"
+    WHERE l.id NOT IN (${Prisma.join(safeExcludedIds)})
+      AND (c."isCompleted" = false OR c."isCompleted" IS NULL)
+      AND (c."isPaused" = false OR c."isPaused" IS NULL)
+      AND (
+        l."teacherId" = ${String(params.teacherId)}
+        OR (
+          l."classId" IN (SELECT "classId" FROM teacher_classes)
+          AND (
+            l."isSingleOccurrence" = true
+            OR (l."isExtra" = false AND l."isCatchUp" = false AND l."isFree" = false)
+          )
+        )
+        OR (l."isSingleOccurrence" = true AND l."overridesDate" = ${targetDateStr})
+      )
+  `;
+
+  return evaluateTeacherConflict({
+    teacherId: String(params.teacherId),
+    startsAt: params.startsAt,
+    endsAt: params.endsAt,
+    isOneOff: params.isOneOff,
+    excludedIds: safeExcludedIds,
+    existingLessons: candidateLessons,
+  });
+}
+
 async function findClassroomConflictInDb(params: {
   classroomId: number;
   startsAt: Date;
@@ -1560,7 +1618,7 @@ async function findClassroomConflictInDb(params: {
       : [-1];
   const targetDateStr = getAlgiersDateInfo(params.startsAt).dateStr;
 
-  const candidateLessons = await prisma.$queryRaw<ClassroomLessonCandidate[]>`
+  const candidateLessons = await prisma.$queryRaw<LessonConflictCandidate[]>`
     WITH room_classes AS (
       SELECT DISTINCT l."classId"
       FROM "Lesson" l
@@ -1667,25 +1725,25 @@ export const checkForConflicts = async ({
         )`;
 
     // 1. Teacher conflict check:
-    // Full start-end time range comparison. Flag overlapping-but-offset lessons:
-    // - Overlaps if startsAt < otherEndsAt AND endsAt > otherStartsAt
-    // - Also checks same day of week across active (non-retired, non-single-occurrence) recurring lessons
+    // Resolves recurring series onto the target date so that:
+    // - Marking a teacher absent (`isTeacherAbsent = true`) on a specific date makes the teacher
+    //   available for scheduling on that date (even when sibling rows from other weeks are non-absent).
+    // - Other weeks of a recurring lesson remain protected when the teacher is only absent on one date.
     if (teacherId) {
-      const teacherConflict = await prisma.$queryRaw<any[]>`
-        SELECT l.id FROM "Lesson" l
-        LEFT JOIN "Class" c ON c.id = l."classId"
-        WHERE l."teacherId" = ${teacherId}
-          AND l.id NOT IN (${Prisma.join(excludedIds)})
-          AND (c."isCompleted" = false OR c."isCompleted" IS NULL)
-          AND (c."isPaused" = false OR c."isPaused" IS NULL)
-          AND (
-            (l."startsAt" < ${endsAt} AND l."endsAt" > ${startsAt})
-            OR
-            ${recurringConflictSql}
-          )
-        LIMIT 1
-      `;
-      if (teacherConflict.length > 0) {
+      const teacherConflictResult = await findTeacherConflictInDb({
+        teacherId,
+        startsAt,
+        endsAt,
+        isOneOff: isOneOffCheck,
+        excludedIds,
+      });
+      if (teacherConflictResult.hasConflict) {
+        if (
+          teacherConflictResult.reason === "OCCUPIED_OTHER_WEEKS" &&
+          teacherConflictResult.absentDateStr
+        ) {
+          return `Conflit d'emploi du temps : cet enseignant n'est disponible que le ${teacherConflictResult.absentDateStr} (séance marquée absente) et reste occupé les autres semaines. Pour le programmer ce jour-là, choisissez une séance ponctuelle (Extra, Rattrapage ou Gratuite) / تعارض في الجدول: هذا الأستاذ متاح فقط يوم ${teacherConflictResult.absentDateStr} (حصة مسجلة كغياب) ومشغول باقي الأسابيع. لبرمجته في هذا اليوم، يرجى اختيار حصة خاصة (إضافية، استدراكية أو مجانية).`;
+        }
         return "Conflit d'emploi du temps : cet enseignant a déjà une séance à cet horaire / تعارض في الجدول: هذا الأستاذ لديه حصة مجدولة بالفعل في هذا الوقت.";
       }
     }
@@ -2679,29 +2737,50 @@ export const toggleTeacherLessonAbsenceAction = async (input: {
       return { success: false, error: true, message: "Séance introuvable / الحصة غير موجودة." };
     }
 
-    // When restoring teacher presence (isTeacherAbsent: true -> false), verify that the freed
-    // classroom has not been booked by another active lesson during this exact time slot.
-    if (!input.isTeacherAbsent && lesson.isTeacherAbsent && lesson.classroomId) {
+    // When restoring teacher presence (isTeacherAbsent: true -> false), verify that neither
+    // the teacher nor the classroom has been booked for another active lesson during this slot.
+    if (!input.isTeacherAbsent && lesson.isTeacherAbsent) {
       const siblingIds = await findSiblingRecurringLessonIds(lesson.id);
       const restoreExcludedIds = Array.from(new Set([lesson.id, ...siblingIds]));
-      const restoreConflict = await findClassroomConflictInDb({
-        classroomId: lesson.classroomId,
-        startsAt: lesson.startsAt,
-        endsAt: lesson.endsAt,
-        isOneOff: true,
-        excludedIds: restoreExcludedIds,
-      });
 
-      if (restoreConflict.hasConflict) {
-        const roomName = lesson.classroom?.name || "المحددة";
-        const conflictClass = restoreConflict.conflictingLesson?.className;
-        const frSuffix = conflictClass ? ` (${conflictClass})` : "";
-        const arSuffix = conflictClass ? ` (${conflictClass})` : "";
-        return {
-          success: false,
-          error: true,
-          message: `Impossible de rétablir la présence : la salle "${roomName}" a été réservée pour une autre séance à cet horaire${frSuffix} / لا يمكن إلغاء غياب الأستاذ: تم حجز القاعة "${roomName}" لحصة أخرى في هذا الوقت${arSuffix}.`,
-        };
+      if (lesson.teacherId) {
+        const teacherRestoreConflict = await findTeacherConflictInDb({
+          teacherId: lesson.teacherId,
+          startsAt: lesson.startsAt,
+          endsAt: lesson.endsAt,
+          isOneOff: true,
+          excludedIds: restoreExcludedIds,
+        });
+        if (teacherRestoreConflict.hasConflict) {
+          const conflictClass = teacherRestoreConflict.conflictingLesson?.className;
+          const suffix = conflictClass ? ` (${conflictClass})` : "";
+          return {
+            success: false,
+            error: true,
+            message: `Impossible de rétablir la présence : cet enseignant a déjà une autre séance programmée à cet horaire${suffix} / لا يمكن إلغاء غياب الأستاذ: هذا الأستاذ لديه حصة أخرى مبرمجة في هذا الوقت${suffix}.`,
+          };
+        }
+      }
+
+      if (lesson.classroomId) {
+        const restoreConflict = await findClassroomConflictInDb({
+          classroomId: lesson.classroomId,
+          startsAt: lesson.startsAt,
+          endsAt: lesson.endsAt,
+          isOneOff: true,
+          excludedIds: restoreExcludedIds,
+        });
+
+        if (restoreConflict.hasConflict) {
+          const roomName = lesson.classroom?.name || "المحددة";
+          const conflictClass = restoreConflict.conflictingLesson?.className;
+          const suffix = conflictClass ? ` (${conflictClass})` : "";
+          return {
+            success: false,
+            error: true,
+            message: `Impossible de rétablir la présence : la salle "${roomName}" a été réservée pour une autre séance à cet horaire${suffix} / لا يمكن إلغاء غياب الأستاذ: تم حجز القاعة "${roomName}" لحصة أخرى في هذا الوقت${suffix}.`,
+          };
+        }
       }
     }
 

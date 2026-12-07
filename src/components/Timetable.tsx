@@ -13,7 +13,7 @@ import {
   computeFreeIntervalsForAbsentLesson,
   type TimeInterval,
 } from "@/lib/lessonConflicts";
-import { Clock, User, School, Building2, ClipboardList, UserX, DoorOpen } from "lucide-react";
+import { Clock, User, School, Building2, ClipboardList, UserX } from "lucide-react";
 
 const LessonForm = dynamic(() => import("./forms/LessonForm"));
 
@@ -699,18 +699,6 @@ const Timetable = ({
                             <span>{t("teacherAbsentBadge")}</span>
                           </span>
                         )}
-                        {lesson.isTeacherAbsent && (lesson.classroom?.id || lesson.classroomId) && (
-                          getFreeIntervalsForLesson(lesson).length > 0 ? (
-                            <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1">
-                              <DoorOpen className="w-3 h-3" />
-                              <span>{t("classroomFreeBadge")}</span>
-                            </span>
-                          ) : (
-                            <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                              {t("classroomRebookedBadge")}
-                            </span>
-                          )
-                        )}
                         {lesson.isWorkshop && (
                           <span className="bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">
                             {t("workshopBadge")}
@@ -884,18 +872,6 @@ const Timetable = ({
                                     <UserX className="w-3 h-3" />
                                     <span>{t("teacherAbsentBadge")}</span>
                                   </span>
-                                )}
-                                {lesson.isTeacherAbsent && (lesson.classroom?.id || lesson.classroomId) && (
-                                  getFreeIntervalsForLesson(lesson).length > 0 ? (
-                                    <span className="bg-emerald-600 text-white font-bold text-[10px] px-1.5 py-0.5 rounded shadow-xs flex items-center gap-1">
-                                      <DoorOpen className="w-3 h-3" />
-                                      <span>{t("classroomFreeBadge")}</span>
-                                    </span>
-                                  ) : (
-                                    <span className="bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px] px-1.5 py-0.5 rounded">
-                                      {t("classroomRebookedBadge")}
-                                    </span>
-                                  )
                                 )}
                                 {lesson.isWorkshop && (
                                   <span className="bg-rose-600 text-white font-bold text-[10px] px-1.5 py-0.5 rounded shadow-xs">
