@@ -1,11 +1,21 @@
 "use client";
 
 import { Lesson, Class, Teacher, Classroom } from "@prisma/client";
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, startTransition } from "react";
+import dynamic from "next/dynamic";
+import Image from "next/image";
 import LessonDetailModal from "./LessonDetailModal";
 import Link from "next/link";
 import { useTranslations, useLocale } from "next-intl";
-import { Clock, User, School, Building2, ClipboardList, UserX } from "lucide-react";
+import { useRouter } from "@/i18n/navigation";
+import { getFormRelatedDataAction } from "@/lib/formRelatedDataAction";
+import {
+  computeFreeIntervalsForAbsentLesson,
+  type TimeInterval,
+} from "@/lib/lessonConflicts";
+import { Clock, User, School, Building2, ClipboardList, UserX, DoorOpen } from "lucide-react";
+
+const LessonForm = dynamic(() => import("./forms/LessonForm"));
 
 export type Day = "SATURDAY" | "SUNDAY" | "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY";
 
@@ -125,6 +135,7 @@ const Timetable = ({
   userBranchIds,
   isOwner,
   currentUserId,
+  classroomOccupancyLessons,
 }: {
   lessons: TimetableLesson[];
   actions: { [key: number]: React.JSX.Element };
@@ -136,10 +147,29 @@ const Timetable = ({
   userBranchIds?: number[];
   isOwner?: boolean;
   currentUserId?: string;
+  classroomOccupancyLessons?: Array<{
+    id: number;
+    classroomId?: number | null;
+    startsAt: Date | string;
+    endsAt: Date | string;
+    instanceDate?: string;
+    isTeacherAbsent?: boolean | null;
+  }>;
 }) => {
   const t = useTranslations("lessons");
+  const tCommon = useTranslations("common");
+  const tModals = useTranslations("modals");
   const locale = useLocale();
+  const router = useRouter();
   const [absenceOverrides, setAbsenceOverrides] = useState<Record<string, boolean>>({});
+  const [selectedLessonActionId, setSelectedLessonActionId] = useState<number | null>(null);
+  const [emptyRoomDraft, setEmptyRoomDraft] = useState<any | null>(null);
+  const [quickScheduleRelatedData, setQuickScheduleRelatedData] = useState<any | null>(null);
+  const [quickScheduleLoading, setQuickScheduleLoading] = useState(false);
+
+  useEffect(() => {
+    setAbsenceOverrides({});
+  }, [lessons]);
 
   const getDayDateStr = (day: Day): string => {
     if (dayDates && dayDates[day]) {
@@ -188,14 +218,82 @@ const Timetable = ({
     });
   }, [lessons, absenceOverrides, dayDates, currentWeekRange]);
 
-  const handleLessonUpdated = (lessonId: number, isTeacherAbsent: boolean, dateStr?: string) => {
-    const key = `${lessonId}_${dateStr || selectedLesson?.instanceDate || ""}`;
-    setAbsenceOverrides((prev) => ({ ...prev, [key]: isTeacherAbsent }));
+  const handleLessonUpdated = (
+    lessonId: number,
+    isTeacherAbsent: boolean,
+    dateStr?: string,
+    originalLessonId?: number
+  ) => {
+    const resolvedDate = dateStr || selectedLesson?.instanceDate || "";
+    setAbsenceOverrides((prev) => {
+      const next = { ...prev, [`${lessonId}_${resolvedDate}`]: isTeacherAbsent };
+      if (originalLessonId && originalLessonId !== lessonId) {
+        next[`${originalLessonId}_${resolvedDate}`] = isTeacherAbsent;
+      }
+      if (selectedLessonActionId && selectedLessonActionId !== lessonId) {
+        next[`${selectedLessonActionId}_${resolvedDate}`] = isTeacherAbsent;
+      }
+      return next;
+    });
     setSelectedLesson((prev) =>
-      prev && (prev.id === lessonId || prev.instanceDate === dateStr)
+      prev && (prev.id === lessonId || prev.id === originalLessonId || prev.instanceDate === dateStr)
         ? { ...prev, id: lessonId, isTeacherAbsent }
         : prev
     );
+    startTransition(() => {
+      router.refresh();
+    });
+  };
+
+  const occupancyLessons = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        id: number;
+        classroomId?: number | null;
+        startsAt: Date | string;
+        endsAt: Date | string;
+        instanceDate?: string;
+        isTeacherAbsent?: boolean | null;
+      }
+    >();
+    if (Array.isArray(classroomOccupancyLessons)) {
+      for (const item of classroomOccupancyLessons) {
+        const dStr = item.instanceDate || getAlgiersDateString(item.startsAt);
+        map.set(`${item.id}_${dStr}`, { ...item, instanceDate: dStr });
+      }
+    }
+    for (const item of enrichedLessons) {
+      const dStr = item.instanceDate || getAlgiersDateString(item.startsAt);
+      map.set(`${item.id}_${dStr}`, {
+        id: item.id,
+        classroomId: item.classroomId ?? item.classroom?.id ?? null,
+        startsAt: item.startsAt,
+        endsAt: item.endsAt,
+        instanceDate: dStr,
+        isTeacherAbsent: item.isTeacherAbsent,
+      });
+    }
+    return Array.from(map.values());
+  }, [classroomOccupancyLessons, enrichedLessons]);
+
+  const getFreeIntervalsForLesson = (
+    lesson: TimetableLesson,
+    assumeAbsent = false
+  ): TimeInterval[] => {
+    const classroomId = lesson.classroomId ?? lesson.classroom?.id ?? null;
+    if (!classroomId) return [];
+    return computeFreeIntervalsForAbsentLesson({
+      absentLesson: {
+        id: lesson.id,
+        classroomId,
+        startsAt: lesson.startsAt,
+        endsAt: lesson.endsAt,
+        instanceDate: lesson.instanceDate,
+        isTeacherAbsent: assumeAbsent ? true : lesson.isTeacherAbsent,
+      },
+      otherLessons: occupancyLessons,
+    });
   };
 
   const getDayTranslation = (day: Day) => {
@@ -291,11 +389,72 @@ const Timetable = ({
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setSelectedLesson(null);
+    setSelectedLessonActionId(null);
   };
 
   const handleLessonClick = (lesson: TimetableLesson) => {
     setSelectedLesson(lesson);
+    setSelectedLessonActionId(lesson.id);
     setIsModalOpen(true);
+  };
+
+  const handleScheduleInEmptyRoom = (lesson: TimetableLesson, freeInterval: TimeInterval) => {
+    const lessonDay = getLessonDay(lesson);
+    const dateStr =
+      lesson.instanceDate ||
+      getDayDateStr(lessonDay) ||
+      getAlgiersDateString(lesson.startsAt);
+    const roomId = lesson.classroom?.id || lesson.classroomId;
+    const roomBranchId = (lesson.classroom as any)?.branchId || lesson.branchId;
+
+    const draft = {
+      classroomId: roomId,
+      branchId: roomBranchId,
+      day: lessonDay,
+      date: dateStr,
+      startTime: new Date(freeInterval.startMs),
+      endTime: new Date(freeInterval.endMs),
+      startsAt: new Date(freeInterval.startMs),
+      endsAt: new Date(freeInterval.endMs),
+      isExtra: true,
+      isCatchUp: false,
+      isFree: false,
+      fromAbsentClassroom: {
+        roomName: lesson.classroom?.name || "",
+        dateStr,
+        timeRange: `${freeInterval.startTime} - ${freeInterval.endTime}`,
+      },
+    };
+
+    handleCloseModal();
+    setEmptyRoomDraft(draft);
+
+    const hasFullRelatedData = Boolean(
+      Array.isArray(relatedDataForForms?.branches) &&
+        relatedDataForForms.branches.length > 0 &&
+        Array.isArray(relatedDataForForms?.classes) &&
+        relatedDataForForms.classes.length > 0 &&
+        Array.isArray(relatedDataForForms?.classrooms) &&
+        relatedDataForForms.classrooms.length > 0
+    );
+
+    if (hasFullRelatedData) {
+      setQuickScheduleRelatedData(relatedDataForForms);
+      setQuickScheduleLoading(false);
+    } else {
+      setQuickScheduleRelatedData(null);
+      setQuickScheduleLoading(true);
+      getFormRelatedDataAction({ table: "lesson", type: "create" })
+        .then((res) => {
+          setQuickScheduleRelatedData(res.relatedData || {});
+        })
+        .catch(() => {
+          setQuickScheduleRelatedData(relatedDataForForms || {});
+        })
+        .finally(() => {
+          setQuickScheduleLoading(false);
+        });
+    }
   };
 
   useEffect(() => {
@@ -540,6 +699,18 @@ const Timetable = ({
                             <span>{t("teacherAbsentBadge")}</span>
                           </span>
                         )}
+                        {lesson.isTeacherAbsent && (lesson.classroom?.id || lesson.classroomId) && (
+                          getFreeIntervalsForLesson(lesson).length > 0 ? (
+                            <span className="bg-emerald-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs flex items-center gap-1">
+                              <DoorOpen className="w-3 h-3" />
+                              <span>{t("classroomFreeBadge")}</span>
+                            </span>
+                          ) : (
+                            <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full">
+                              {t("classroomRebookedBadge")}
+                            </span>
+                          )
+                        )}
                         {lesson.isWorkshop && (
                           <span className="bg-rose-600 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow-xs">
                             {t("workshopBadge")}
@@ -714,6 +885,18 @@ const Timetable = ({
                                     <span>{t("teacherAbsentBadge")}</span>
                                   </span>
                                 )}
+                                {lesson.isTeacherAbsent && (lesson.classroom?.id || lesson.classroomId) && (
+                                  getFreeIntervalsForLesson(lesson).length > 0 ? (
+                                    <span className="bg-emerald-600 text-white font-bold text-[10px] px-1.5 py-0.5 rounded shadow-xs flex items-center gap-1">
+                                      <DoorOpen className="w-3 h-3" />
+                                      <span>{t("classroomFreeBadge")}</span>
+                                    </span>
+                                  ) : (
+                                    <span className="bg-amber-100 text-amber-800 border border-amber-300 font-bold text-[10px] px-1.5 py-0.5 rounded">
+                                      {t("classroomRebookedBadge")}
+                                    </span>
+                                  )
+                                )}
                                 {lesson.isWorkshop && (
                                   <span className="bg-rose-600 text-white font-bold text-[10px] px-1.5 py-0.5 rounded shadow-xs">
                                     {t("workshopBadge")}
@@ -812,13 +995,60 @@ const Timetable = ({
         <LessonDetailModal
           lesson={selectedLesson as any}
           onClose={handleCloseModal}
-          actions={actions[selectedLesson.id]}
+          actions={
+            actions[selectedLesson.id] ??
+            (selectedLessonActionId != null ? actions[selectedLessonActionId] : undefined)
+          }
           relatedData={relatedDataForForms}
           isToday={isLessonToday(selectedLesson)}
           canManage={userRole === "admin" || userRole === "owner"}
           canTakeAttendance={canUserTakeAttendance(selectedLesson)}
           onLessonUpdated={handleLessonUpdated}
+          freeIntervals={getFreeIntervalsForLesson(selectedLesson, true)}
+          onScheduleInEmptyRoom={
+            userRole === "admin" || userRole === "owner"
+              ? (l, iv) => handleScheduleInEmptyRoom(l as TimetableLesson, iv)
+              : undefined
+          }
         />
+      )}
+
+      {emptyRoomDraft && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+          dir={locale === "ar" ? "rtl" : "ltr"}
+        >
+          <div className="bg-surface p-6 rounded-xl border border-border shadow-xl relative w-[90%] md:w-[70%] lg:w-[60%] xl:w-[50%] 2xl:w-[40%] max-h-[90vh] overflow-y-auto">
+            <button
+              type="button"
+              className="absolute top-4 end-4 cursor-pointer p-1.5 rounded-lg text-muted hover:text-gray-900 hover:bg-surface-subtle transition-colors"
+              onClick={() => setEmptyRoomDraft(null)}
+            >
+              <Image src="/close.png" alt={tModals("close")} width={14} height={14} />
+            </button>
+            {quickScheduleLoading || !quickScheduleRelatedData ? (
+              <div className="p-8 flex flex-col items-center justify-center gap-3 text-sm text-muted">
+                <div className="w-7 h-7 rounded-full border-2 border-primary/30 border-t-primary animate-spin" />
+                <span>{tCommon("loading")}</span>
+              </div>
+            ) : (
+              <div className="p-2">
+                <LessonForm
+                  type="create"
+                  data={emptyRoomDraft}
+                  relatedData={quickScheduleRelatedData}
+                  setOpen={(val) => {
+                    const nextOpen =
+                      typeof val === "function" ? val(Boolean(emptyRoomDraft)) : val;
+                    if (!nextOpen) {
+                      setEmptyRoomDraft(null);
+                    }
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

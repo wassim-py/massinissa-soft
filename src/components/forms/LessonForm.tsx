@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { FormField, Input, Select } from "@/components/ui/FormField";
 import { SearchableGroupSelect } from "@/components/ui/SearchableGroupSelect";
-import { Sparkles, User, CheckCircle2, Calendar, Users, Building, MapPin } from "lucide-react";
+import { Sparkles, User, CheckCircle2, Calendar, Users, Building, MapPin, DoorOpen } from "lucide-react";
 
 export type Day = "SATURDAY" | "SUNDAY" | "MONDAY" | "TUESDAY" | "WEDNESDAY" | "THURSDAY" | "FRIDAY";
 
@@ -140,7 +140,7 @@ const LessonForm = ({
     defaultValues: data
       ? {
           ...data,
-          date: (data.isExtra || data.isCatchUp || data.isFree) ? formatDate(data.startsAt) : undefined,
+          date: (data.isExtra || data.isCatchUp || data.isFree) ? (data.date || formatDate(data.startsAt)) : undefined,
           startTime: formatTime(data.startTime),
           endTime: formatTime(data.endTime),
           branchId: data.branchId ?? (isOwner ? undefined : userBranchId),
@@ -373,6 +373,20 @@ const LessonForm = ({
       <h1 className="text-section-title font-bold text-gray-900">
         {type === "create" ? t("createTitle") : t("updateTitle")}
       </h1>
+
+      {/* Banner when pre-filled from an absent teacher's empty classroom */}
+      {type === "create" && data?.fromAbsentClassroom && (
+        <div className="p-3 rounded-xl border bg-emerald-50/90 border-emerald-200 text-emerald-950 text-xs flex items-start gap-2.5 shadow-2xs">
+          <DoorOpen className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600" />
+          <p className="font-medium leading-relaxed">
+            {t("prefilledEmptyRoomBanner", {
+              room: data.fromAbsentClassroom.roomName || chosenClassroom?.name || "",
+              date: data.fromAbsentClassroom.dateStr || watchedDate || "",
+              time: data.fromAbsentClassroom.timeRange || "",
+            })}
+          </p>
+        </div>
+      )}
 
       {/* Scope notice when updating a normal lesson */}
       {type === "update" && lessonType === "normal" && (

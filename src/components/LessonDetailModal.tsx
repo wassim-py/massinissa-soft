@@ -1,19 +1,21 @@
 "use client";
 
 import { Class, Lesson, Teacher, Classroom } from "@prisma/client";
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useTranslations, useLocale } from "next-intl";
-import { ClipboardList, UserX, Lock } from "lucide-react";
+import { ClipboardList, UserX, Lock, DoorOpen, CalendarPlus } from "lucide-react";
 import TeacherAbsenceToggle from "./TeacherAbsenceToggle";
+import type { TimeInterval } from "@/lib/lessonConflicts";
 
 type TimetableLesson = {
   id: number;
   name?: string;
   class?: { id?: number; name?: string } | null;
   teacher?: { id?: string; name?: string; surname?: string } | null;
-  classroom?: { id?: number; name?: string } | null;
+  classroom?: { id?: number; name?: string; branchId?: number } | null;
+  classroomId?: number | null;
   subject?: { id?: number; name?: string } | null;
   branchId: number;
   branchName?: string;
@@ -56,6 +58,8 @@ const LessonDetailModal = ({
   canManage = true,
   canTakeAttendance = true,
   onLessonUpdated,
+  freeIntervals,
+  onScheduleInEmptyRoom,
 }: {
   lesson: TimetableLesson;
   onClose: () => void;
@@ -64,13 +68,25 @@ const LessonDetailModal = ({
   isToday?: boolean;
   canManage?: boolean;
   canTakeAttendance?: boolean;
-  onLessonUpdated?: (lessonId: number, isTeacherAbsent: boolean, dateStr?: string) => void;
+  onLessonUpdated?: (
+    lessonId: number,
+    isTeacherAbsent: boolean,
+    dateStr?: string,
+    originalLessonId?: number
+  ) => void;
+  freeIntervals?: TimeInterval[];
+  onScheduleInEmptyRoom?: (lesson: TimetableLesson, interval: TimeInterval) => void;
 }) => {
   const t = useTranslations("lessons");
   const locale = useLocale();
 
   const [currentLessonId, setCurrentLessonId] = useState<number>(lesson.id);
   const [isTeacherAbsent, setIsTeacherAbsent] = useState<boolean>(Boolean(lesson.isTeacherAbsent));
+
+  useEffect(() => {
+    setCurrentLessonId(lesson.id);
+    setIsTeacherAbsent(Boolean(lesson.isTeacherAbsent));
+  }, [lesson.id, lesson.isTeacherAbsent]);
 
   const lessonDateStr =
     lesson.instanceDate ||
@@ -139,10 +155,71 @@ const LessonDetailModal = ({
               variant="modal"
               onOptimisticChange={setIsTeacherAbsent}
               onSuccess={(resolvedId, nextVal, dateStr) => {
+                const prevId = currentLessonId;
                 setCurrentLessonId(resolvedId);
-                onLessonUpdated?.(resolvedId, nextVal, dateStr);
+                onLessonUpdated?.(resolvedId, nextVal, dateStr, prevId);
               }}
             />
+          )}
+
+          {/* Empty Classroom Status & Quick Schedule Action when teacher is absent */}
+          {!lesson.isWorkshop && isTeacherAbsent && (lesson.classroom?.id || lesson.classroomId) && (
+            (() => {
+              const intervals = freeIntervals || [];
+              const hasFreeSlot = intervals.length > 0;
+              const primaryInterval = intervals[0];
+              const freeRangeText = intervals
+                .map((iv) => `${iv.startTime} - ${iv.endTime}`)
+                .join(", ");
+              const roomDisplayName = lesson.classroom?.name || t("room");
+
+              if (hasFreeSlot && primaryInterval) {
+                return (
+                  <div className="p-3.5 rounded-xl border border-emerald-300 bg-emerald-50/90 text-emerald-950 space-y-2.5 shadow-2xs">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                        <DoorOpen className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-emerald-950">
+                            {t("classroomFreeTitle")}
+                          </span>
+                          <span className="bg-emerald-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                            {t("classroomFreeBadge")}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-emerald-900/90 mt-0.5 leading-snug">
+                          {t("classroomFreeDesc", {
+                            room: roomDisplayName,
+                            time: freeRangeText,
+                          })}
+                        </p>
+                      </div>
+                    </div>
+                    {canManage && onScheduleInEmptyRoom && (
+                      <button
+                        type="button"
+                        onClick={() => onScheduleInEmptyRoom(lesson, primaryInterval)}
+                        className="inline-flex items-center justify-center gap-1.5 w-full bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs font-bold py-2 px-3 rounded-lg shadow-xs transition-colors cursor-pointer"
+                      >
+                        <CalendarPlus className="w-4 h-4" />
+                        <span>{t("scheduleInEmptyRoom")}</span>
+                      </button>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div className="p-3 rounded-xl border border-amber-200 bg-amber-50/80 text-amber-950 flex items-center gap-2.5 text-xs">
+                  <DoorOpen className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    {t("classroomRebookedDesc", { room: roomDisplayName })}
+                  </span>
+                </div>
+              );
+            })()
           )}
 
           <div className="flex justify-between">

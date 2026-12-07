@@ -172,6 +172,14 @@ const LessonListPage = async (props: {
   }
 
   let lessons: TimetableLesson[] = [];
+  let classroomOccupancyLessons: Array<{
+    id: number;
+    classroomId: number | null;
+    startsAt: Date | string;
+    endsAt: Date | string;
+    instanceDate: string;
+    isTeacherAbsent: boolean;
+  }> | undefined;
 
   try {
     const currentWeekStart = getAlgiersWeekBounds(0).startOfWeek;
@@ -471,6 +479,65 @@ const LessonListPage = async (props: {
         console.error("Error fetching workshop sessions for timetable:", wsErr);
       }
     }
+
+    // When filters narrow the visible lessons and at least one absent lesson is shown,
+    // fetch unfiltered occupancy for those absent classrooms so "Salle libre" / "Salle réattribuée"
+    // stays 100% accurate even when a replacement lesson belongs to a different teacher/group.
+    const hasNarrowingFilter = Boolean(
+      search || selectedTeacherId || selectedClassId || selectedLevelId || selectedSubjectId
+    );
+    const absentClassroomIds = Array.from(
+      new Set(
+        lessons
+          .filter((l) => !l.isWorkshop && l.isTeacherAbsent && l.classroomId)
+          .map((l) => Number(l.classroomId))
+      )
+    );
+    if (hasNarrowingFilter && absentClassroomIds.length > 0) {
+      try {
+        const rawOccupancy = await prisma.$queryRaw<any[]>`
+          SELECT l.id, l."classId", l."classroomId", l."startsAt", l."endsAt",
+                 l."isExtra", l."isCatchUp", l."isFree", l."isTeacherAbsent",
+                 l."recurrenceStartAt", l."recurrenceEndAt", l."isSingleOccurrence",
+                 l."overridesDate", l."overridesSlotKey",
+                 c."isCompleted", c."completedAt", c."isPaused", c."pausedAt"
+          FROM "Lesson" l
+          LEFT JOIN "Class" c ON c.id = l."classId"
+          WHERE (
+            l."classroomId" IN (${Prisma.join(absentClassroomIds)})
+            OR (
+              l."isSingleOccurrence" = true
+              AND l."overridesDate" IS NOT NULL
+              AND l."overridesDate" >= ${weekStartDateStr}
+              AND l."overridesDate" <= ${weekEndDateStr}
+            )
+          )
+            AND (
+              (
+                l."isExtra" = false AND l."isCatchUp" = false AND l."isFree" = false
+                AND l."isSingleOccurrence" = false
+                AND (l."recurrenceStartAt" IS NULL OR l."recurrenceStartAt" <= ${endOfWeek})
+                AND (l."recurrenceEndAt" IS NULL OR l."recurrenceEndAt" >= ${startOfWeek})
+              )
+              OR (l."startsAt" >= ${startOfWeek} AND l."startsAt" <= ${endOfWeek})
+              OR (l."isSingleOccurrence" = true AND l."overridesDate" >= ${weekStartDateStr} AND l."overridesDate" <= ${weekEndDateStr})
+            )
+        `;
+        const resolvedOcc = resolveRecurringLessonsForWeek(rawOccupancy, weekBounds).filter((r) =>
+          isLessonVisibleForClassStatus(r.endsAt, r, currentWeekStart)
+        );
+        classroomOccupancyLessons = resolvedOcc.map((r) => ({
+          id: r.id,
+          classroomId: r.classroomId ?? null,
+          startsAt: r.startsAt,
+          endsAt: r.endsAt,
+          instanceDate: r.instanceDate,
+          isTeacherAbsent: Boolean(r.isTeacherAbsent),
+        }));
+      } catch (occErr) {
+        console.warn("Error fetching classroom occupancy for absent lessons:", occErr);
+      }
+    }
   } catch (err) {
     console.error("Error fetching lessons:", err);
     lessons = [];
@@ -610,6 +677,7 @@ const LessonListPage = async (props: {
             userBranchIds={session.branchIds}
             isOwner={session.isOwner}
             currentUserId={session.userId || undefined}
+            classroomOccupancyLessons={classroomOccupancyLessons}
           />
         </div>
       </CardContent>
