@@ -5,9 +5,14 @@ import { getAuthSession } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
 import { revalidateFinancialRoutes } from "@/lib/revalidation";
-import { getAlgiersDayBounds } from "@/lib/algiersDate";
-import { normalizeOutcomeFundingSource } from "@/lib/financeConstants";
+import { getAlgiersDayBounds, getAlgiersDateInfo } from "@/lib/algiersDate";
+import { normalizeOutcomeFundingSource, FINANCE_SECTIONS, type FinanceSectionId } from "@/lib/financeConstants";
 import { syncOutcomeWithCaisseNoire, cleanupCaisseNoireLinks } from "@/lib/caisseNoireSync";
+import {
+  getFinanceTreasurySummary,
+  parseFinanceActionDate,
+  type SectionBalanceSummary,
+} from "@/lib/financeTreasury";
 
 function safeRevalidate(path: string) {
   try {
@@ -43,7 +48,7 @@ export async function createDailyExpenseAction(data: {
     }
 
     const fundingSource = normalizeOutcomeFundingSource(data.fundingSource);
-    const expenseDate = data.date ? new Date(data.date) : new Date();
+    const expenseDate = parseFinanceActionDate(data.date);
     const amountNum = Number(data.amount);
     const description = data.description.trim();
 
@@ -108,7 +113,7 @@ export async function updateDailyExpenseAction(
       const nextDescription = data.description !== undefined ? data.description.trim() : existing.description;
       const nextCategory = data.category !== undefined ? data.category.trim() : existing.category;
       const nextBranchId = data.branchId !== undefined ? (data.branchId ? Number(data.branchId) : null) : existing.branchId;
-      const nextDate = data.date !== undefined ? new Date(data.date) : existing.date;
+      const nextDate = data.date !== undefined ? parseFinanceActionDate(data.date) : existing.date;
       const nextFundingSource =
         data.fundingSource !== undefined
           ? normalizeOutcomeFundingSource(data.fundingSource)
@@ -202,7 +207,7 @@ export async function createCaisseNoireTransactionAction(data: {
         type: data.type === "WITHDRAWAL" ? "WITHDRAWAL" : "DEPOSIT",
         amount: new Prisma.Decimal(data.amount),
         description: data.description.trim(),
-        date: data.date ? new Date(data.date) : new Date(),
+        date: parseFinanceActionDate(data.date),
         recordedBy: session.userId || "owner",
       },
     });
@@ -220,6 +225,24 @@ export async function createCaisseNoireTransactionAction(data: {
   }
 }
 
+async function findCaisseNoireTxLinkOrigin(txId: number): Promise<string | null> {
+  const [st, exp, sp, sa, ps, tsa] = await Promise.all([
+    prisma.sectionTransfer.findFirst({ where: { caisseNoireTxId: txId }, select: { id: true } }),
+    prisma.dailyExpense.findFirst({ where: { caisseNoireTxId: txId }, select: { id: true } }),
+    prisma.staffPayroll.findFirst({ where: { caisseNoireTxId: txId }, select: { id: true } }),
+    prisma.staffAdvance.findFirst({ where: { caisseNoireTxId: txId }, select: { id: true } }),
+    prisma.payslip.findFirst({ where: { caisseNoireTxId: txId }, select: { id: true } }),
+    prisma.salaryAdvance.findFirst({ where: { caisseNoireTxId: txId }, select: { id: true } }),
+  ]);
+  if (st) return "Transfert Inter-Sections / تحويل بين الأقسام";
+  if (exp) return "Dépense Quotidienne / نفقة يومية";
+  if (sp) return "Salaire Personnel / راتب موظف";
+  if (sa) return "Avance Personnel / تسبيق موظف";
+  if (ps) return "Paie Enseignant / راتب أستاذ";
+  if (tsa) return "Avance Enseignant / تسبيق أستاذ";
+  return null;
+}
+
 export async function updateCaisseNoireTransactionAction(
   id: number,
   data: {
@@ -235,6 +258,15 @@ export async function updateCaisseNoireTransactionAction(
       return { success: false, error: true, message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط." };
     }
 
+    const linkOrigin = await findCaisseNoireTxLinkOrigin(id);
+    if (linkOrigin) {
+      return {
+        success: false,
+        error: true,
+        message: `Cette opération est synchronisée automatiquement depuis [${linkOrigin}]. Modifiez-la depuis sa section d'origine. / هذه العملية مرتبطة تلقائياً بـ [${linkOrigin}]، يرجى تعديلها من قسمها الأصلي.`,
+      };
+    }
+
     if (data.amount !== undefined && Number(data.amount) <= 0) {
       return { success: false, error: true, message: "Le montant doit être supérieur à 0 / يجب أن يكون المبلغ أكبر من 0." };
     }
@@ -248,7 +280,7 @@ export async function updateCaisseNoireTransactionAction(
         ...(data.type !== undefined ? { type: data.type === "WITHDRAWAL" ? "WITHDRAWAL" : "DEPOSIT" } : {}),
         ...(data.amount !== undefined ? { amount: new Prisma.Decimal(data.amount) } : {}),
         ...(data.description !== undefined ? { description: data.description.trim() } : {}),
-        ...(data.date !== undefined ? { date: new Date(data.date) } : {}),
+        ...(data.date !== undefined ? { date: parseFinanceActionDate(data.date) } : {}),
       },
     });
 
@@ -272,6 +304,15 @@ export async function deleteCaisseNoireTransactionAction(id: number) {
       return { success: false, error: true, message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط." };
     }
 
+    const linkOrigin = await findCaisseNoireTxLinkOrigin(id);
+    if (linkOrigin) {
+      return {
+        success: false,
+        error: true,
+        message: `Cette opération est liée à [${linkOrigin}]. Annulez-la depuis sa section d'origine pour garder les soldes cohérents. / هذه العملية مرتبطة بـ [${linkOrigin}]، يرجى إلغاؤها من قسمها الأصلي للحفاظ على توازن الأرصدة.`,
+      };
+    }
+
     await prisma.caisseNoireTransaction.delete({
       where: { id },
     });
@@ -288,21 +329,90 @@ export async function deleteCaisseNoireTransactionAction(id: number) {
   }
 }
 
-export async function getCaisseNoireSummary() {
+export type CaisseNoireTxOrigin =
+  | "MANUAL"
+  | "TRANSFER"
+  | "EXPENSE"
+  | "STAFF_PAYROLL"
+  | "STAFF_ADVANCE"
+  | "TEACHER_PAYSLIP"
+  | "TEACHER_ADVANCE";
+
+export async function getCaisseNoireSummary(options?: {
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}) {
+  const hasDateRange = Boolean(options?.dateFrom || options?.dateTo);
+  const dateFromStr = options?.dateFrom || options?.dateTo || null;
+  const dateToStr = options?.dateTo || options?.dateFrom || null;
+
+  let where: Prisma.CaisseNoireTransactionWhereInput = {};
+  if (hasDateRange && dateFromStr && dateToStr) {
+    const orderedFrom = dateFromStr <= dateToStr ? dateFromStr : dateToStr;
+    const orderedTo = dateFromStr <= dateToStr ? dateToStr : dateFromStr;
+    where = {
+      date: {
+        gte: getAlgiersDayBounds(orderedFrom).startUtc,
+        lte: getAlgiersDayBounds(orderedTo).endUtc,
+      },
+    };
+  }
+
   const transactions = await prisma.caisseNoireTransaction.findMany({
-    orderBy: { date: "desc" },
-    take: 50,
+    where,
+    orderBy: [{ date: "desc" }, { id: "desc" }],
+    ...(hasDateRange ? {} : { take: 200 }),
+    include: {
+      sectionTransfers: { select: { id: true } },
+    },
   });
 
-  const allTx = await prisma.caisseNoireTransaction.findMany({
-    select: { type: true, amount: true },
-  });
+  const txIds = transactions.map((t) => t.id);
+
+  // Resolve origin links in one parallel batch so UI displays badges & protects synced entries
+  const [linkedExpenses, linkedStaffPayrolls, linkedStaffAdvances, linkedPayslips, linkedSalaryAdvances] =
+    txIds.length > 0
+      ? await Promise.all([
+          prisma.dailyExpense.findMany({
+            where: { caisseNoireTxId: { in: txIds } },
+            select: { caisseNoireTxId: true },
+          }),
+          prisma.staffPayroll.findMany({
+            where: { caisseNoireTxId: { in: txIds } },
+            select: { caisseNoireTxId: true },
+          }),
+          prisma.staffAdvance.findMany({
+            where: { caisseNoireTxId: { in: txIds } },
+            select: { caisseNoireTxId: true },
+          }),
+          prisma.payslip.findMany({
+            where: { caisseNoireTxId: { in: txIds } },
+            select: { caisseNoireTxId: true },
+          }),
+          prisma.salaryAdvance.findMany({
+            where: { caisseNoireTxId: { in: txIds } },
+            select: { caisseNoireTxId: true },
+          }),
+        ])
+      : [[], [], [], [], []];
+
+  const expenseTxSet = new Set(linkedExpenses.map((x) => x.caisseNoireTxId).filter(Boolean));
+  const staffPayrollTxSet = new Set(linkedStaffPayrolls.map((x) => x.caisseNoireTxId).filter(Boolean));
+  const staffAdvanceTxSet = new Set(linkedStaffAdvances.map((x) => x.caisseNoireTxId).filter(Boolean));
+  const payslipTxSet = new Set(linkedPayslips.map((x) => x.caisseNoireTxId).filter(Boolean));
+  const salaryAdvanceTxSet = new Set(linkedSalaryAdvances.map((x) => x.caisseNoireTxId).filter(Boolean));
+
+  const totalsRows = hasDateRange
+    ? transactions
+    : await prisma.caisseNoireTransaction.findMany({
+        select: { type: true, amount: true },
+      });
 
   let balance = 0;
   let totalDeposited = 0;
   let totalWithdrawn = 0;
 
-  for (const t of allTx) {
+  for (const t of totalsRows) {
     const amt = Number(t.amount);
     if (t.type === "DEPOSIT") {
       balance += amt;
@@ -317,14 +427,25 @@ export async function getCaisseNoireSummary() {
     balance,
     totalDeposited,
     totalWithdrawn,
-    recentTransactions: transactions.map((t) => ({
-      id: t.id,
-      type: t.type,
-      amount: Number(t.amount),
-      description: t.description,
-      date: t.date,
-      recordedBy: t.recordedBy,
-    })),
+    recentTransactions: transactions.map((t) => {
+      let linkedOrigin: CaisseNoireTxOrigin = "MANUAL";
+      if (t.sectionTransfers.length > 0) linkedOrigin = "TRANSFER";
+      else if (expenseTxSet.has(t.id)) linkedOrigin = "EXPENSE";
+      else if (staffPayrollTxSet.has(t.id)) linkedOrigin = "STAFF_PAYROLL";
+      else if (staffAdvanceTxSet.has(t.id)) linkedOrigin = "STAFF_ADVANCE";
+      else if (payslipTxSet.has(t.id)) linkedOrigin = "TEACHER_PAYSLIP";
+      else if (salaryAdvanceTxSet.has(t.id)) linkedOrigin = "TEACHER_ADVANCE";
+
+      return {
+        id: t.id,
+        type: t.type,
+        amount: Number(t.amount),
+        description: t.description,
+        date: t.date,
+        recordedBy: t.recordedBy,
+        linkedOrigin,
+      };
+    }),
   };
 }
 
@@ -436,6 +557,7 @@ export async function recordStaffPayrollAction(data: {
   bonus?: number;
   status?: "PAID" | "PENDING";
   fundingSource?: string | null;
+  paidAt?: string | Date | null;
   notes?: string;
   updateDefaultBaseSalary?: boolean;
 }) {
@@ -457,7 +579,12 @@ export async function recordStaffPayrollAction(data: {
     const statusValue = data.status || "PAID";
     const fundingSource = normalizeOutcomeFundingSource(data.fundingSource);
     const netDisbursed = Math.max(0, Number(data.amount) - advanceValue + bonusValue);
-    const paidAtDate = statusValue === "PENDING" ? null : new Date();
+    const paidAtDate =
+      statusValue === "PENDING"
+        ? null
+        : data.paidAt
+          ? parseFinanceActionDate(data.paidAt)
+          : new Date();
 
     const payroll = await prisma.$transaction(async (tx) => {
       const staffMemberId = Number(data.staffMemberId);
@@ -545,6 +672,7 @@ export async function updateStaffPayrollAction(
     bonus?: number;
     status?: "PAID" | "PENDING";
     fundingSource?: string | null;
+    paidAt?: string | Date | null;
     notes?: string;
     updateDefaultBaseSalary?: boolean;
   }
@@ -575,11 +703,11 @@ export async function updateStaffPayrollAction(
           ? normalizeOutcomeFundingSource(data.fundingSource)
           : normalizeOutcomeFundingSource(existing.fundingSource);
       const nextPaidAt =
-        data.status !== undefined
-          ? data.status === "PENDING"
-            ? null
-            : existing.paidAt || new Date()
-          : existing.paidAt;
+        nextStatus === "PENDING"
+          ? null
+          : data.paidAt !== undefined
+            ? (data.paidAt ? parseFinanceActionDate(data.paidAt) : new Date())
+            : existing.paidAt || new Date();
       const netDisbursed = Math.max(0, nextAmount - nextAdvance + nextBonus);
 
       const cnTxId = await syncOutcomeWithCaisseNoire(tx, {
@@ -677,9 +805,10 @@ export async function recordStaffAdvanceAction(data: {
       return { success: false, error: true, message: "Le montant de l'avance doit être supérieur à 0." };
     }
 
-    const advanceDate = data.date ? new Date(data.date) : new Date();
-    const targetMonth = data.month ? Number(data.month) : advanceDate.getMonth() + 1;
-    const targetYear = data.year ? Number(data.year) : advanceDate.getFullYear();
+    const advanceDate = parseFinanceActionDate(data.date);
+    const algiersInfo = getAlgiersDateInfo(advanceDate);
+    const targetMonth = data.month ? Number(data.month) : algiersInfo.month;
+    const targetYear = data.year ? Number(data.year) : algiersInfo.year;
     const fundingSource = normalizeOutcomeFundingSource(data.fundingSource);
     const amountNum = Number(data.amount);
 
@@ -743,7 +872,7 @@ export async function updateStaffAdvanceAction(
       }
       const nextStaffMemberId = data.staffMemberId !== undefined ? Number(data.staffMemberId) : existing.staffMemberId;
       const nextAmount = data.amount !== undefined ? Number(data.amount) : Number(existing.amount);
-      const nextDate = data.date !== undefined ? new Date(data.date) : existing.date;
+      const nextDate = data.date !== undefined ? parseFinanceActionDate(data.date) : existing.date;
       const nextMonth = data.month !== undefined ? Number(data.month) : existing.month;
       const nextYear = data.year !== undefined ? Number(data.year) : existing.year;
       const nextNotes = data.notes !== undefined ? data.notes?.trim() || null : existing.notes;
@@ -897,7 +1026,11 @@ export interface BooksFinanceOverviewResponse {
   };
 }
 
-export async function getBooksFinanceOverviewAction(): Promise<BooksFinanceOverviewResponse> {
+export async function getBooksFinanceOverviewAction(options?: {
+  dateFrom?: string | null;
+  dateTo?: string | null;
+  branchId?: number | "all" | null;
+}): Promise<BooksFinanceOverviewResponse> {
   try {
     const session = await getAuthSession();
     if (!session.can("view", "finance") || !session.isOwner) {
@@ -908,6 +1041,22 @@ export async function getBooksFinanceOverviewAction(): Promise<BooksFinanceOverv
       };
     }
 
+    const hasDateRange = Boolean(options?.dateFrom || options?.dateTo);
+    let dateBounds: { gte: Date; lte: Date } | undefined;
+    if (hasDateRange) {
+      const fromStr = options?.dateFrom || options?.dateTo || "";
+      const toStr = options?.dateTo || options?.dateFrom || "";
+      const orderedFrom = fromStr <= toStr ? fromStr : toStr;
+      const orderedTo = fromStr <= toStr ? toStr : fromStr;
+      dateBounds = {
+        gte: getAlgiersDayBounds(orderedFrom).startUtc,
+        lte: getAlgiersDayBounds(orderedTo).endUtc,
+      };
+    }
+
+    const targetBranchId =
+      options?.branchId && options.branchId !== "all" ? Number(options.branchId) : undefined;
+
     const [rawBooks, rawBookVouchers, allBranches, allTrimesters, allTeachers] = await Promise.all([
       prisma.book.findMany({
         include: {
@@ -915,10 +1064,17 @@ export async function getBooksFinanceOverviewAction(): Promise<BooksFinanceOverv
           level: { select: { id: true, name: true } },
           trimester: { select: { id: true, name: true, label: true, status: true } },
           drops: {
+            where: {
+              ...(dateBounds ? { dropDate: dateBounds } : {}),
+              ...(targetBranchId ? { branchId: targetBranchId } : {}),
+            },
             include: { branch: { select: { id: true, name: true } } },
             orderBy: { dropDate: "desc" },
           },
           receipts: {
+            where: {
+              ...(dateBounds ? { receivedAt: dateBounds } : {}),
+            },
             include: { student: { select: { id: true, name: true, phone: true, globalNumber: true } } },
             orderBy: { receivedAt: "desc" },
           },
@@ -929,6 +1085,9 @@ export async function getBooksFinanceOverviewAction(): Promise<BooksFinanceOverv
         where: {
           paymentType: "BOOK",
           isVoided: false,
+          isRefund: false,
+          ...(dateBounds ? { issuedAt: dateBounds } : {}),
+          ...(targetBranchId ? { issuingBranchId: targetBranchId } : {}),
         },
         include: {
           student: { select: { id: true, name: true, phone: true, globalNumber: true } },
@@ -1134,25 +1293,39 @@ export async function getBooksFinanceOverviewAction(): Promise<BooksFinanceOverv
       t.totalStudentsPaid = allUniqueStudentIds.size;
     }
 
-    const teachers = Array.from(teacherMap.values()).sort((a, b) =>
+    // Filter out zero-activity books/teachers when scoped to a date range or specific branch
+    const filteredTeacherList = Array.from(teacherMap.values())
+      .map((t) => {
+        if (!hasDateRange && !targetBranchId) return t;
+        const activeBooks = t.books.filter(
+          (b) => b.studentsPaidCount > 0 || b.studentsReceivedCount > 0 || b.totalCopiesDeposited > 0
+        );
+        if (activeBooks.length === 0 && t.classesWithoutBook.length === 0) return null;
+        return {
+          ...t,
+          books: activeBooks,
+          totalBooksCount: activeBooks.length,
+        };
+      })
+      .filter((t): t is TeacherBooksFinance => t !== null);
+
+    const teachers = filteredTeacherList.sort((a, b) =>
       a.teacherName.localeCompare(b.teacherName, "ar")
     );
 
     // Global counts
     const globalPaidStudentIds = new Set(rawBookVouchers.map((v) => v.studentId));
     const globalTotalRevenue = rawBookVouchers.reduce((s, v) => s + Number(v.amount), 0);
-    const globalTotalCopiesDeposited = rawBooks.reduce(
-      (s, b) => s + b.drops.reduce((ds, d) => ds + d.quantity, 0),
-      0
-    );
-    const globalTotalCopiesReceived = rawBooks.reduce((s, b) => s + b.receipts.length, 0);
+    const globalTotalCopiesDeposited = teachers.reduce((s, t) => s + t.totalCopiesDeposited, 0);
+    const globalTotalCopiesReceived = teachers.reduce((s, t) => s + t.totalCopiesReceived, 0);
+    const globalTotalBooksCount = teachers.reduce((s, t) => s + t.totalBooksCount, 0);
 
     return {
       success: true,
       data: {
         totalRevenue: globalTotalRevenue,
         totalTeachersCount: teachers.length,
-        totalBooksCount: rawBooks.length,
+        totalBooksCount: globalTotalBooksCount,
         totalStudentsPaidCount: globalPaidStudentIds.size,
         totalCopiesReceivedCount: globalTotalCopiesReceived,
         totalCopiesDepositedCount: globalTotalCopiesDeposited,
@@ -1188,8 +1361,6 @@ export interface SectionTransferItem {
   createdAt: string;
 }
 
-import { FINANCE_SECTIONS } from "./financeConstants";
-
 export async function executeSectionTransferAction(data: {
   fromSection: string;
   toSection: string;
@@ -1209,73 +1380,79 @@ export async function executeSectionTransferAction(data: {
       return { success: false, error: true, message: "Le montant doit être supérieur à 0 / يجب أن يكون المبلغ أكبر من 0." };
     }
 
-    if (!data.fromSection || !data.toSection) {
-      return { success: false, error: true, message: "Veuillez sélectionner la section source et destination." };
+    const validSectionIds = new Set<string>(FINANCE_SECTIONS.map((s) => s.id));
+    if (!data.fromSection || !data.toSection || !validSectionIds.has(data.fromSection) || !validSectionIds.has(data.toSection)) {
+      return { success: false, error: true, message: "Veuillez sélectionner une section source et destination valides." };
     }
 
     if (data.fromSection === data.toSection) {
       return { success: false, error: true, message: "La source et la destination ne peuvent pas être identiques." };
     }
 
-    const transferDate = data.date ? new Date(data.date) : new Date();
+    const transferDate = parseFinanceActionDate(data.date);
     const fromLabel = FINANCE_SECTIONS.find((s) => s.id === data.fromSection)?.labelFr || data.fromSection;
     const toLabel = FINANCE_SECTIONS.find((s) => s.id === data.toSection)?.labelFr || data.toSection;
     const cleanReason = (data.reason || "").trim();
+    const recordedBy = session.userId || "owner";
 
-    let createdCaisseNoireTxId: number | null = null;
+    const { transfer, createdCaisseNoireTxId } = await prisma.$transaction(async (tx) => {
+      let cnTxId: number | null = null;
 
-    // 1. If destination is CAISSE_NOIRE, automatically add a DEPOSIT
-    if (data.toSection === "CAISSE_NOIRE") {
-      const depositDescription = `[Transfert depuis ${fromLabel}] ${cleanReason}`.trim();
-      const cnDeposit = await prisma.caisseNoireTransaction.create({
+      // 1. If destination is CAISSE_NOIRE, automatically add a DEPOSIT
+      if (data.toSection === "CAISSE_NOIRE") {
+        const depositDescription = `[Transfert depuis ${fromLabel}] ${cleanReason}`.trim();
+        const cnDeposit = await tx.caisseNoireTransaction.create({
+          data: {
+            type: "DEPOSIT",
+            amount: new Prisma.Decimal(amount),
+            description: depositDescription,
+            date: transferDate,
+            recordedBy,
+          },
+        });
+        cnTxId = cnDeposit.id;
+      }
+
+      // 2. If source is CAISSE_NOIRE, automatically add a WITHDRAWAL
+      if (data.fromSection === "CAISSE_NOIRE") {
+        const withdrawalDescription = `[Transfert vers ${toLabel}] ${cleanReason}`.trim();
+        const cnWithdrawal = await tx.caisseNoireTransaction.create({
+          data: {
+            type: "WITHDRAWAL",
+            amount: new Prisma.Decimal(amount),
+            description: withdrawalDescription,
+            date: transferDate,
+            recordedBy,
+          },
+        });
+        cnTxId = cnWithdrawal.id;
+      }
+
+      // 3. Record the SectionTransfer entry atomically in the same transaction
+      const createdTransfer = await tx.sectionTransfer.create({
         data: {
-          type: "DEPOSIT",
+          fromSection: data.fromSection,
+          toSection: data.toSection,
           amount: new Prisma.Decimal(amount),
-          description: depositDescription,
           date: transferDate,
-          recordedBy: session.userId || "owner",
+          reason: cleanReason || null,
+          recordedBy,
+          branchId: data.branchId ? Number(data.branchId) : null,
+          caisseNoireTxId: cnTxId,
         },
       });
-      createdCaisseNoireTxId = cnDeposit.id;
-    }
 
-    // 2. If source is CAISSE_NOIRE, automatically add a WITHDRAWAL
-    if (data.fromSection === "CAISSE_NOIRE") {
-      const withdrawalDescription = `[Transfert vers ${toLabel}] ${cleanReason}`.trim();
-      const cnWithdrawal = await prisma.caisseNoireTransaction.create({
-        data: {
-          type: "WITHDRAWAL",
-          amount: new Prisma.Decimal(amount),
-          description: withdrawalDescription,
-          date: transferDate,
-          recordedBy: session.userId || "owner",
-        },
-      });
-      createdCaisseNoireTxId = cnWithdrawal.id;
-    }
-
-    // 3. Record the SectionTransfer audit entry
-    const transfer = await prisma.sectionTransfer.create({
-      data: {
-        fromSection: data.fromSection,
-        toSection: data.toSection,
-        amount: new Prisma.Decimal(amount),
-        date: transferDate,
-        reason: cleanReason || null,
-        recordedBy: session.userId || "owner",
-        branchId: data.branchId ? Number(data.branchId) : null,
-        caisseNoireTxId: createdCaisseNoireTxId,
-      },
+      return { transfer: createdTransfer, createdCaisseNoireTxId: cnTxId };
     });
 
-    safeRevalidate("/list/finance");
-    safeRevalidate("/list/daily-ledger");
-    revalidateFinancialRoutes();
+    await revalidateFinancialRoutes({
+      branchId: data.branchId ? Number(data.branchId) : null,
+    });
 
     return {
       success: true,
       error: false,
-      message: `Transfert de ${amount.toLocaleString()} DZD effectué avec succès de [${fromLabel}] vers [${toLabel}].`,
+      message: `Transfert de ${amount.toLocaleString("fr-DZ")} DZD effectué avec succès de [${fromLabel}] vers [${toLabel}].`,
       transferId: transfer.id,
       caisseNoireTxId: createdCaisseNoireTxId,
     };
@@ -1294,6 +1471,7 @@ export async function getSectionTransfersAction(filters?: {
   toSection?: string;
   dateFrom?: string;
   dateTo?: string;
+  branchId?: number | "all";
 }) {
   try {
     const session = await getAuthSession();
@@ -1308,20 +1486,21 @@ export async function getSectionTransfersAction(filters?: {
     if (filters?.toSection && filters.toSection !== "ALL") {
       where.toSection = filters.toSection;
     }
+    if (filters?.branchId && filters.branchId !== "all") {
+      where.branchId = Number(filters.branchId);
+    }
     if (filters?.dateFrom || filters?.dateTo) {
-      where.date = {};
-      if (filters.dateFrom) where.date.gte = new Date(filters.dateFrom);
-      if (filters.dateTo) {
-        const dTo = new Date(filters.dateTo);
-        dTo.setUTCHours(23, 59, 59, 999);
-        where.date.lte = dTo;
-      }
+      const fromStr = filters.dateFrom || filters.dateTo!;
+      const toStr = filters.dateTo || filters.dateFrom!;
+      where.date = {
+        gte: getAlgiersDayBounds(fromStr <= toStr ? fromStr : toStr).startUtc,
+        lte: getAlgiersDayBounds(fromStr <= toStr ? toStr : fromStr).endUtc,
+      };
     }
 
     const rawTransfers = await prisma.sectionTransfer.findMany({
       where,
-      orderBy: { date: "desc" },
-      take: 200,
+      orderBy: [{ date: "desc" }, { id: "desc" }],
     });
 
     const transfers: SectionTransferItem[] = rawTransfers.map((t) => ({
@@ -1344,6 +1523,79 @@ export async function getSectionTransfersAction(filters?: {
   }
 }
 
+export async function getSectionTransferPoolAction(
+  fromSection: string,
+  branchId?: number | "all" | null
+): Promise<{
+  success: boolean;
+  error?: boolean;
+  sectionId: string;
+  grossCollected: number;
+  outcomesDeducted: number;
+  transfersOut: number;
+  transfersIn: number;
+  available: number;
+  details?: SectionBalanceSummary["details"];
+}> {
+  try {
+    const session = await getAuthSession();
+    if (!session.isOwner) {
+      return {
+        success: false,
+        error: true,
+        sectionId: fromSection,
+        grossCollected: 0,
+        outcomesDeducted: 0,
+        transfersOut: 0,
+        transfersIn: 0,
+        available: 0,
+      };
+    }
+
+    // All-Time Cumulative pool per owner decision
+    const summary = await getFinanceTreasurySummary({
+      branchId: branchId ?? "all",
+    });
+
+    const section = summary.sections[fromSection as FinanceSectionId];
+    if (!section) {
+      return {
+        success: false,
+        error: true,
+        sectionId: fromSection,
+        grossCollected: 0,
+        outcomesDeducted: 0,
+        transfersOut: 0,
+        transfersIn: 0,
+        available: 0,
+      };
+    }
+
+    return {
+      success: true,
+      sectionId: section.id,
+      grossCollected: section.grossCollected,
+      outcomesDeducted: section.outcomesDeducted,
+      transfersOut: section.transfersOut,
+      transfersIn: section.transfersIn,
+      available: section.netBalance,
+      details: section.details,
+    };
+  } catch (error: any) {
+    console.error("getSectionTransferPoolAction error:", error);
+    return {
+      success: false,
+      error: true,
+      sectionId: fromSection,
+      grossCollected: 0,
+      outcomesDeducted: 0,
+      transfersOut: 0,
+      transfersIn: 0,
+      available: 0,
+    };
+  }
+}
+
 export async function getPhotocopyTransferPoolAction(dateFrom?: string, dateTo?: string) {
   try {
     const session = await getAuthSession();
@@ -1351,54 +1603,17 @@ export async function getPhotocopyTransferPoolAction(dateFrom?: string, dateTo?:
       return { success: false, error: true, totalCollected: 0, totalTransferred: 0, available: 0 };
     }
 
-    const whereCharge: Prisma.PhotocopyChargeWhereInput = {};
-    const whereTransfer: Prisma.SectionTransferWhereInput = {
-      fromSection: "PHOTOCOPY_DEDUCTIONS",
-    };
-
-    if (dateFrom || dateTo) {
-      whereCharge.date = {};
-      whereTransfer.date = {};
-      if (dateFrom) {
-        whereCharge.date.gte = new Date(dateFrom);
-        whereTransfer.date.gte = new Date(dateFrom);
-      }
-      if (dateTo) {
-        const dTo = new Date(dateTo);
-        dTo.setUTCHours(23, 59, 59, 999);
-        whereCharge.date.lte = dTo;
-        whereTransfer.date.lte = dTo;
-      }
-    }
-
-    const [charges, transfers, payslips] = await Promise.all([
-      prisma.photocopyCharge.findMany({
-        where: whereCharge,
-        select: { costAmount: true },
-      }),
-      prisma.sectionTransfer.findMany({
-        where: whereTransfer,
-        select: { amount: true },
-      }),
-      prisma.payslip.findMany({
-        where: {
-          photocopyDeductions: { gt: 0 },
-        },
-        select: { photocopyDeductions: true },
-      }),
-    ]);
-
-    const totalFromCharges = charges.reduce((s, c) => s + Number(c.costAmount), 0);
-    const totalFromPayslips = payslips.reduce((s, p) => s + Number(p.photocopyDeductions), 0);
-    const totalCollected = Math.max(totalFromCharges, totalFromPayslips);
-    const totalTransferred = transfers.reduce((s, t) => s + Number(t.amount), 0);
-    const available = Math.max(0, totalCollected - totalTransferred);
+    const summary = await getFinanceTreasurySummary({
+      dateFrom: dateFrom || null,
+      dateTo: dateTo || null,
+    });
+    const pc = summary.sections.PHOTOCOPY_DEDUCTIONS;
 
     return {
       success: true,
-      totalCollected,
-      totalTransferred,
-      available,
+      totalCollected: pc.grossCollected,
+      totalTransferred: pc.transfersOut,
+      available: Math.max(0, pc.netBalance),
     };
   } catch (error: any) {
     console.error("getPhotocopyTransferPoolAction error:", error);
@@ -1413,28 +1628,36 @@ export async function deleteSectionTransferAction(id: number) {
       return { success: false, error: true, message: "Action réservée au propriétaire." };
     }
 
-    const transfer = await prisma.sectionTransfer.findUnique({
-      where: { id },
+    const deleted = await prisma.$transaction(async (tx) => {
+      const transfer = await tx.sectionTransfer.findUnique({
+        where: { id },
+      });
+
+      if (!transfer) {
+        return null;
+      }
+
+      // If it was linked to CaisseNoireTransaction, delete that atomically to keep balances pure
+      if (transfer.caisseNoireTxId) {
+        await tx.caisseNoireTransaction.deleteMany({
+          where: { id: transfer.caisseNoireTxId },
+        });
+      }
+
+      await tx.sectionTransfer.delete({
+        where: { id },
+      });
+
+      return transfer;
     });
 
-    if (!transfer) {
+    if (!deleted) {
       return { success: false, error: true, message: "Transfert introuvable." };
     }
 
-    // If it was linked to CaisseNoireTransaction, delete that too to keep balances pure
-    if (transfer.caisseNoireTxId) {
-      await prisma.caisseNoireTransaction.deleteMany({
-        where: { id: transfer.caisseNoireTxId },
-      });
-    }
-
-    await prisma.sectionTransfer.delete({
-      where: { id },
+    await revalidateFinancialRoutes({
+      branchId: deleted.branchId ? Number(deleted.branchId) : null,
     });
-
-    safeRevalidate("/list/finance");
-    safeRevalidate("/list/daily-ledger");
-    revalidateFinancialRoutes();
 
     return { success: true, error: false, message: "Transfert annulé et supprimé." };
   } catch (error: any) {
@@ -2231,10 +2454,16 @@ export async function getTeacherSelectivePayslipDataAction(params: {
 export interface GlobalFinanceReportData {
   periodStart: string;
   periodEnd: string;
+  dateFrom: string;
+  dateTo: string;
   branchName: string;
   generatedAt: string;
   formationIncomes: {
-    total: number;
+    collected: number;
+    refundsDeducted: number;
+    transfersOut: number;
+    transfersIn: number;
+    total: number; // Net after transfers
     vouchersCount: number;
     items: Array<{
       title: string;
@@ -2245,7 +2474,12 @@ export interface GlobalFinanceReportData {
     }>;
   };
   inscriptionFees: {
-    total: number;
+    collected: number;
+    refundsDeducted: number;
+    outcomesDeducted: number;
+    transfersOut: number;
+    transfersIn: number;
+    total: number; // Net after outcomes & transfers
     vouchersCount: number;
     byBranch: Array<{
       branchName: string;
@@ -2257,8 +2491,10 @@ export interface GlobalFinanceReportData {
     initialBalance: number;
     totalDeposited: number;
     totalWithdrawn: number;
+    transfersIn: number;
+    transfersOut: number;
     netChange: number;
-    endingBalance: number;
+    endingBalance: number; // Strictly periodDeposits - periodWithdrawals
     transactions: Array<{
       id: number;
       date: string;
@@ -2269,7 +2505,10 @@ export interface GlobalFinanceReportData {
     }>;
   };
   photocopyDeductions: {
-    totalAmount: number;
+    collected: number;
+    transfersOut: number;
+    transfersIn: number;
+    totalAmount: number; // Net after transfers
     totalPages: number;
     teachersCount: number;
     teachers: Array<{
@@ -2279,15 +2518,39 @@ export interface GlobalFinanceReportData {
     }>;
   };
   formationBooks: {
-    totalAmount: number;
+    collected: number;
+    refundsDeducted: number;
+    transfersOut: number;
+    transfersIn: number;
+    totalAmount: number; // Net after transfers
     totalCopies: number;
+    formationTotalAmount: number;
+    formationTotalCopies: number;
+    regularTotalAmount: number;
+    regularTotalCopies: number;
+    formationItems: Array<{
+      title: string;
+      branchName?: string;
+      copies: number;
+      amount: number;
+      isFormation: boolean;
+    }>;
+    regularItems: Array<{
+      title: string;
+      branchName?: string;
+      copies: number;
+      amount: number;
+      isFormation: boolean;
+    }>;
     items: Array<{
       title: string;
       branchName?: string;
       copies: number;
       amount: number;
+      isFormation?: boolean;
     }>;
   };
+  sectionTransfers: SectionTransferItem[];
 }
 
 export async function getGlobalFinanceReportDataAction(options: {
@@ -2301,68 +2564,145 @@ export async function getGlobalFinanceReportDataAction(options: {
       return { success: false, error: true, message: "Action réservée au propriétaire." };
     }
 
+    const rawFrom = options.dateFrom || options.dateTo;
+    const rawTo = options.dateTo || options.dateFrom;
+    const orderedFrom = rawFrom && rawTo && rawFrom > rawTo ? rawTo : rawFrom;
+    const orderedTo = rawFrom && rawTo && rawFrom > rawTo ? rawFrom : rawTo;
+
     // Africa/Algiers business day query bounds
-    const startDate = options.dateFrom
-      ? getAlgiersDayBounds(options.dateFrom).startUtc
-      : new Date(0);
-    const endDate = options.dateTo
-      ? getAlgiersDayBounds(options.dateTo).endUtc
-      : new Date();
+    const startDate = orderedFrom ? getAlgiersDayBounds(orderedFrom).startUtc : new Date(0);
+    const endDate = orderedTo ? getAlgiersDayBounds(orderedTo).endUtc : new Date();
 
     const isAllBranches = !options.branchId || options.branchId === "all";
     const branchFilterNum = isAllBranches ? null : Number(options.branchId);
 
-    const allBranchesList = await prisma.branch.findMany({
-      select: { id: true, name: true },
-      orderBy: { id: "asc" },
-    });
+    // Unified cashbox attribution by issuingBranchId (matches DailyLedger & Revenue Dashboard)
+    const issuingBranchFilter = isAllBranches ? {} : { issuingBranchId: branchFilterNum! };
+    const branchIdFilter = isAllBranches ? {} : { branchId: branchFilterNum! };
+
+    const [
+      allBranchesList,
+      treasurySummary,
+      formationVouchers,
+      inscriptionVouchers,
+      periodCnTxs,
+      rawPhotocopyCharges,
+      bookVouchers,
+      periodTransfers,
+    ] = await Promise.all([
+      prisma.branch.findMany({
+        select: { id: true, name: true },
+        orderBy: { id: "asc" },
+      }),
+      getFinanceTreasurySummary({
+        dateFrom: orderedFrom,
+        dateTo: orderedTo,
+        branchId: isAllBranches ? "all" : branchFilterNum!,
+      }),
+      // 1. FORMATION INCOMES (strictly excluding INSCRIPTION & BOOK to prevent double counting,
+      //    and properly combining issuingBranchFilter with OR via AND)
+      prisma.voucher.findMany({
+        where: {
+          isVoided: false,
+          isRefund: false,
+          amount: { gt: 0 },
+          paymentType: { notIn: ["INSCRIPTION", "BOOK"] },
+          issuedAt: { gte: startDate, lte: endDate },
+          ...issuingBranchFilter,
+          OR: [
+            { class: { isFormation: true } },
+            { workshopId: { not: null } },
+            { paymentType: { in: ["WORKSHOP", "FORMATION"] } },
+          ],
+        },
+        include: {
+          class: { include: { branch: { select: { name: true } } } },
+          workshop: { include: { Branch: { select: { name: true } } } },
+        },
+      }),
+      // 2. INSCRIPTION FEES
+      prisma.voucher.findMany({
+        where: {
+          paymentType: "INSCRIPTION",
+          isVoided: false,
+          isRefund: false,
+          amount: { gt: 0 },
+          issuedAt: { gte: startDate, lte: endDate },
+          ...issuingBranchFilter,
+        },
+        include: {
+          class: { include: { branch: { select: { name: true } } } },
+        },
+      }),
+      // 3. CAISSE NOIRE (strictly period-only per owner rule)
+      prisma.caisseNoireTransaction.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+        },
+        orderBy: [{ date: "asc" }, { id: "asc" }],
+      }),
+      // 4. PHOTOCOPY DEDUCTIONS
+      prisma.photocopyCharge.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+          ...branchIdFilter,
+        },
+        include: {
+          Teacher: { select: { id: true, name: true } },
+        },
+      }),
+      // 5. ALL BOOKS (split into Formation vs Regular)
+      prisma.voucher.findMany({
+        where: {
+          paymentType: "BOOK",
+          isVoided: false,
+          isRefund: false,
+          amount: { gt: 0 },
+          issuedAt: { gte: startDate, lte: endDate },
+          ...issuingBranchFilter,
+        },
+        include: {
+          class: {
+            select: {
+              name: true,
+              isFormation: true,
+              branch: { select: { name: true } },
+            },
+          },
+        },
+      }),
+      // 6. Period Section Transfers for audit transparency
+      prisma.sectionTransfer.findMany({
+        where: {
+          date: { gte: startDate, lte: endDate },
+          ...branchIdFilter,
+        },
+        orderBy: [{ date: "desc" }, { id: "desc" }],
+      }),
+    ]);
+
     const branchNameMap = new Map<number, string>(allBranchesList.map((b) => [b.id, b.name]));
 
-    // Branch name lookup
     let branchName = "Toutes les branches (Siège consolidé)";
     if (!isAllBranches && branchFilterNum) {
       branchName = branchNameMap.get(branchFilterNum) || `Branche #${branchFilterNum}`;
     }
 
-    // Branch filters for queries
-    const branchTargetFilter = isAllBranches
-      ? {}
-      : { OR: [{ issuingBranchId: branchFilterNum! }, { targetBranchId: branchFilterNum! }] };
-    const branchIdFilter = isAllBranches ? {} : { branchId: branchFilterNum! };
-
-    // 1. FORMATION INCOMES
-    // Look for vouchers with TUITION where class.isFormation is true or workshopId != null
-    const formationVouchers = await prisma.voucher.findMany({
-      where: {
-        isVoided: false,
-        isRefund: false,
-        issuedAt: { gte: startDate, lte: endDate },
-        ...branchTargetFilter,
-        OR: [
-          { class: { isFormation: true } },
-          { workshopId: { not: null } },
-        ],
-      },
-      include: {
-        class: { include: { branch: { select: { name: true } } } },
-        workshop: { include: { Branch: { select: { name: true } } } },
-        refunds: { select: { amount: true } },
-      },
-    });
-
-    const formationMap = new Map<string, { title: string; type: "CLASS" | "WORKSHOP"; branchName?: string; studentsCount: number; totalAmount: number }>();
-    let totalFormationIncomes = 0;
-
+    // 1. FORMATION INCOMES aggregation
+    const formationMap = new Map<
+      string,
+      { title: string; type: "CLASS" | "WORKSHOP"; branchName?: string; studentsCount: number; totalAmount: number }
+    >();
     formationVouchers.forEach((v) => {
-      const refundedAmt = v.refunds.reduce((s, r) => s + Number(r.amount), 0);
-      const amt = Math.max(0, Number(v.amount) - refundedAmt);
+      const amt = Number(v.amount || 0);
       if (amt <= 0) return;
-      totalFormationIncomes += amt;
-      const isW = !!v.workshopId;
+      const isW = Boolean(v.workshopId);
       const title = isW
-        ? (v.workshop?.title || `Atelier #${v.workshopId}`)
-        : (v.class?.name || `Formation #${v.classId}`);
-      const bName = isW ? v.workshop?.Branch?.name : v.class?.branch?.name;
+        ? v.workshop?.title || `Atelier #${v.workshopId}`
+        : v.class?.name || `Formation #${v.classId}`;
+      const bName =
+        (isW ? v.workshop?.Branch?.name : v.class?.branch?.name) ||
+        branchNameMap.get(v.issuingBranchId);
       const key = `${isW ? "W" : "C"}-${title}-${bName || ""}`;
 
       const existing = formationMap.get(key) || {
@@ -2377,83 +2717,53 @@ export async function getGlobalFinanceReportDataAction(options: {
       formationMap.set(key, existing);
     });
 
+    const formationSec = treasurySummary.sections.FORMATION_INCOMES;
     const formationIncomes = {
-      total: totalFormationIncomes,
+      collected: formationSec.grossCollected,
+      refundsDeducted: formationSec.details?.refundsDeducted || 0,
+      transfersOut: formationSec.transfersOut,
+      transfersIn: formationSec.transfersIn,
+      total: formationSec.netBalance,
       vouchersCount: formationVouchers.length,
       items: Array.from(formationMap.values()).sort((a, b) => b.totalAmount - a.totalAmount),
     };
 
-    // 2. INSCRIPTION FEES
-    const inscriptionVouchers = await prisma.voucher.findMany({
-      where: {
-        paymentType: "INSCRIPTION",
-        isVoided: false,
-        issuedAt: { gte: startDate, lte: endDate },
-        ...branchTargetFilter,
-      },
-      include: {
-        class: { include: { branch: { select: { name: true } } } },
-      },
-    });
-
+    // 2. INSCRIPTION FEES aggregation (attributed to issuingBranchId)
     const inscriptionBranchMap = new Map<string, { branchName: string; count: number; amount: number }>();
-    let totalInscription = 0;
-
     inscriptionVouchers.forEach((v) => {
-      const amt = Number(v.amount);
-      totalInscription += amt;
+      const amt = Number(v.amount || 0);
       const bName =
-        v.class?.branch?.name ||
-        branchNameMap.get(v.targetBranchId) ||
         branchNameMap.get(v.issuingBranchId) ||
-        `Branche #${v.targetBranchId || v.issuingBranchId}`;
+        v.class?.branch?.name ||
+        `Branche #${v.issuingBranchId}`;
       const existing = inscriptionBranchMap.get(bName) || { branchName: bName, count: 0, amount: 0 };
       existing.count += 1;
       existing.amount += amt;
       inscriptionBranchMap.set(bName, existing);
     });
 
+    const inscSec = treasurySummary.sections.INSCRIPTION_FEES;
     const inscriptionFees = {
-      total: totalInscription,
+      collected: inscSec.grossCollected,
+      refundsDeducted: inscSec.details?.refundsDeducted || 0,
+      outcomesDeducted: inscSec.outcomesDeducted,
+      transfersOut: inscSec.transfersOut,
+      transfersIn: inscSec.transfersIn,
+      total: inscSec.netBalance,
       vouchersCount: inscriptionVouchers.length,
       byBranch: Array.from(inscriptionBranchMap.values()),
     };
 
-    // 3. CAISSE NOIRE
-    // Initial balance before startDate
-    const priorCnTxs = await prisma.caisseNoireTransaction.findMany({
-      where: { date: { lt: startDate } },
-      select: { type: true, amount: true },
-    });
-    let initialCnBalance = 0;
-    priorCnTxs.forEach((tx) => {
-      const a = Number(tx.amount);
-      if (tx.type === "DEPOSIT") initialCnBalance += a;
-      else initialCnBalance -= a;
-    });
-
-    // Period transactions
-    const periodCnTxs = await prisma.caisseNoireTransaction.findMany({
-      where: {
-        date: { gte: startDate, lte: endDate },
-      },
-      orderBy: { date: "asc" },
-    });
-
-    let totalCnDeposits = 0;
-    let totalCnWithdrawals = 0;
-    periodCnTxs.forEach((tx) => {
-      const a = Number(tx.amount);
-      if (tx.type === "DEPOSIT") totalCnDeposits += a;
-      else totalCnWithdrawals += a;
-    });
-
+    // 3. CAISSE NOIRE (strictly period-only)
+    const cnSec = treasurySummary.sections.CAISSE_NOIRE;
     const caisseNoire = {
-      initialBalance: initialCnBalance,
-      totalDeposited: totalCnDeposits,
-      totalWithdrawn: totalCnWithdrawals,
-      netChange: totalCnDeposits - totalCnWithdrawals,
-      endingBalance: initialCnBalance + totalCnDeposits - totalCnWithdrawals,
+      initialBalance: 0,
+      totalDeposited: treasurySummary.caisseNoire.totalDeposited,
+      totalWithdrawn: treasurySummary.caisseNoire.totalWithdrawn,
+      transfersIn: cnSec.transfersIn,
+      transfersOut: cnSec.transfersOut,
+      netChange: treasurySummary.caisseNoire.netBalance,
+      endingBalance: treasurySummary.caisseNoire.netBalance,
       transactions: periodCnTxs.map((t) => ({
         id: t.id,
         date: t.date.toISOString(),
@@ -2465,24 +2775,12 @@ export async function getGlobalFinanceReportDataAction(options: {
     };
 
     // 4. PHOTOCOPY DEDUCTIONS
-    const rawPhotocopyCharges = await prisma.photocopyCharge.findMany({
-      where: {
-        date: { gte: startDate, lte: endDate },
-        ...branchIdFilter,
-      },
-      include: {
-        Teacher: { select: { id: true, name: true } },
-      },
-    });
-
     const photocopyTeacherMap = new Map<string, { teacherName: string; pages: number; amount: number }>();
-    let totalPhotocopyAmount = 0;
     let totalPhotocopyPages = 0;
 
     rawPhotocopyCharges.forEach((pc) => {
-      const amt = Number(pc.costAmount);
+      const amt = Number(pc.costAmount || 0);
       const pages = Number(pc.pages || 0);
-      totalPhotocopyAmount += amt;
       totalPhotocopyPages += pages;
       const tName = pc.Teacher?.name || `Enseignant #${pc.teacherId}`;
 
@@ -2492,59 +2790,111 @@ export async function getGlobalFinanceReportDataAction(options: {
       photocopyTeacherMap.set(tName, existing);
     });
 
+    const pcSec = treasurySummary.sections.PHOTOCOPY_DEDUCTIONS;
     const photocopyDeductions = {
-      totalAmount: totalPhotocopyAmount,
+      collected: pcSec.grossCollected,
+      transfersOut: pcSec.transfersOut,
+      transfersIn: pcSec.transfersIn,
+      totalAmount: pcSec.netBalance,
       totalPages: totalPhotocopyPages,
       teachersCount: photocopyTeacherMap.size,
       teachers: Array.from(photocopyTeacherMap.values()).sort((a, b) => b.amount - a.amount),
     };
 
-    // 5. FORMATION BOOKS
-    const bookVouchers = await prisma.voucher.findMany({
-      where: {
-        paymentType: "BOOK",
-        isVoided: false,
-        issuedAt: { gte: startDate, lte: endDate },
-        ...branchTargetFilter,
-      },
-      include: {
-        class: {
-          include: {
-            branch: { select: { name: true } },
-          },
-        },
-      },
-    });
-
-    const booksMap = new Map<string, { title: string; branchName?: string; copies: number; amount: number }>();
-    let totalBooksAmount = 0;
-    let totalBooksCopies = 0;
+    // 5. ALL BOOKS (split Formation vs Regular)
+    const formationBooksMap = new Map<
+      string,
+      { title: string; branchName?: string; copies: number; amount: number; isFormation: boolean }
+    >();
+    const regularBooksMap = new Map<
+      string,
+      { title: string; branchName?: string; copies: number; amount: number; isFormation: boolean }
+    >();
+    let formationTotalAmount = 0;
+    let formationTotalCopies = 0;
+    let regularTotalAmount = 0;
+    let regularTotalCopies = 0;
 
     bookVouchers.forEach((bv) => {
-      const amt = Number(bv.amount);
-      totalBooksAmount += amt;
-      totalBooksCopies += 1;
-      const title = bv.class?.name ? `Livre - ${bv.class.name}` : "Manuel de Formation";
-      const bName = bv.class?.branch?.name;
-      const key = `${title}-${bName || ""}`;
+      const amt = Number(bv.amount || 0);
+      const isForm = Boolean(bv.class?.isFormation);
+      const title = bv.class?.name
+        ? `Livre - ${bv.class.name}`
+        : isForm
+          ? "Manuel de Formation"
+          : "Manuel Scolaire";
+      const bName = branchNameMap.get(bv.issuingBranchId) || bv.class?.branch?.name;
+      const key = `${isForm ? "F" : "R"}-${title}-${bName || ""}`;
 
-      const existing = booksMap.get(key) || { title, branchName: bName, copies: 0, amount: 0 };
-      existing.copies += 1;
-      existing.amount += amt;
-      booksMap.set(key, existing);
+      if (isForm) {
+        formationTotalAmount += amt;
+        formationTotalCopies += 1;
+        const existing = formationBooksMap.get(key) || {
+          title,
+          branchName: bName,
+          copies: 0,
+          amount: 0,
+          isFormation: true,
+        };
+        existing.copies += 1;
+        existing.amount += amt;
+        formationBooksMap.set(key, existing);
+      } else {
+        regularTotalAmount += amt;
+        regularTotalCopies += 1;
+        const existing = regularBooksMap.get(key) || {
+          title,
+          branchName: bName,
+          copies: 0,
+          amount: 0,
+          isFormation: false,
+        };
+        existing.copies += 1;
+        existing.amount += amt;
+        regularBooksMap.set(key, existing);
+      }
     });
 
+    const formationItems = Array.from(formationBooksMap.values()).sort((a, b) => b.amount - a.amount);
+    const regularItems = Array.from(regularBooksMap.values()).sort((a, b) => b.amount - a.amount);
+    const booksSec = treasurySummary.sections.FORMATION_BOOKS;
+
     const formationBooks = {
-      totalAmount: totalBooksAmount,
-      totalCopies: totalBooksCopies,
-      items: Array.from(booksMap.values()).sort((a, b) => b.amount - a.amount),
+      collected: booksSec.grossCollected,
+      refundsDeducted: booksSec.details?.refundsDeducted || 0,
+      transfersOut: booksSec.transfersOut,
+      transfersIn: booksSec.transfersIn,
+      totalAmount: booksSec.netBalance,
+      totalCopies: formationTotalCopies + regularTotalCopies,
+      formationTotalAmount,
+      formationTotalCopies,
+      regularTotalAmount,
+      regularTotalCopies,
+      formationItems,
+      regularItems,
+      items: [...formationItems, ...regularItems],
     };
+
+    const sectionTransfers: SectionTransferItem[] = periodTransfers.map((t) => ({
+      id: t.id,
+      fromSection: t.fromSection,
+      toSection: t.toSection,
+      amount: Number(t.amount),
+      date: t.date.toISOString(),
+      reason: t.reason,
+      recordedBy: t.recordedBy,
+      branchId: t.branchId,
+      caisseNoireTxId: t.caisseNoireTxId,
+      createdAt: t.createdAt.toISOString(),
+    }));
 
     return {
       success: true,
       data: {
         periodStart: startDate.toISOString(),
         periodEnd: endDate.toISOString(),
+        dateFrom: orderedFrom,
+        dateTo: orderedTo,
         branchName,
         generatedAt: new Date().toISOString(),
         formationIncomes,
@@ -2552,6 +2902,7 @@ export async function getGlobalFinanceReportDataAction(options: {
         caisseNoire,
         photocopyDeductions,
         formationBooks,
+        sectionTransfers,
       },
     };
   } catch (error: any) {

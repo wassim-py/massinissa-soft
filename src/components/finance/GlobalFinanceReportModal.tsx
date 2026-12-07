@@ -1,11 +1,9 @@
 "use client";
 
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   Printer,
-  Calendar,
-  Building2,
   Layers,
   GraduationCap,
   Wallet,
@@ -15,7 +13,8 @@ import {
   AlertCircle,
   Sparkles,
   ArrowRightLeft,
-  CheckCircle2,
+  Download,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -23,7 +22,7 @@ import {
   getGlobalFinanceReportDataAction,
   GlobalFinanceReportData,
 } from "@/lib/financeActions";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 import { useLocale } from "next-intl";
 import { buildPrintableReportHtml } from "@/lib/printReportHtml";
 
@@ -34,7 +33,8 @@ interface GlobalFinanceReportModalProps {
   initialBranchId?: string;
   initialDateFrom?: string;
   initialDateTo?: string;
-  onOpenTransferModal?: (sourceSection?: string) => void;
+  onOpenTransferModal?: (sourceSection?: string, branchId?: string) => void;
+  refreshKey?: number;
   locale?: string;
 }
 
@@ -66,6 +66,7 @@ export default function GlobalFinanceReportModal({
   initialDateFrom,
   initialDateTo,
   onOpenTransferModal,
+  refreshKey = 0,
   locale: propLocale,
 }: GlobalFinanceReportModalProps) {
   const currentLocale = useLocale();
@@ -89,6 +90,8 @@ export default function GlobalFinanceReportModal({
   const [dateFrom, setDateFrom] = useState(initialDates.start);
   const [dateTo, setDateTo] = useState(initialDates.end);
   const [selectedBranchId, setSelectedBranchId] = useState<string>(initialBranchId);
+  const [previewHtml, setPreviewHtml] = useState<{ iframeHtml: string; downloadHtml: string } | null>(null);
+  const previewIframeRef = useRef<HTMLIFrameElement | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -98,8 +101,11 @@ export default function GlobalFinanceReportModal({
       if (initialDateTo && initialDateTo !== dateTo) {
         setDateTo(initialDateTo);
       }
+      if (initialBranchId && initialBranchId !== selectedBranchId) {
+        setSelectedBranchId(initialBranchId);
+      }
     }
-  }, [isOpen, initialDateFrom, initialDateTo]);
+  }, [isOpen, initialDateFrom, initialDateTo, initialBranchId]);
 
   // The 5 Selective Boxes
   const [includeFormationIncomes, setIncludeFormationIncomes] = useState(true);
@@ -138,12 +144,14 @@ export default function GlobalFinanceReportModal({
     if (isOpen) {
       fetchData();
     }
-  }, [isOpen, dateFrom, dateTo, selectedBranchId]);
+  }, [isOpen, dateFrom, dateTo, selectedBranchId, refreshKey]);
 
   const formatDZD = (num: number) =>
     isAr
       ? `${num.toLocaleString("ar-DZ")} دج`
       : `${num.toLocaleString("fr-DZ")} DZD`;
+
+  const formatSignedDZD = (num: number) => (num > 0 ? `+${formatDZD(num)}` : formatDZD(num));
 
   // Dynamic live sum of selected categories
   const selectedGrandTotal = useMemo(() => {
@@ -204,10 +212,36 @@ export default function GlobalFinanceReportModal({
         targetWindow.document.write(html);
         targetWindow.document.close();
         targetWindow.focus();
+        return;
       } catch (e) {
         console.error("Window print error:", e);
       }
     }
+
+    // Popup-blocker fallback: show in-page preview modal
+    setPreviewHtml({
+      iframeHtml: buildPrintableReportHtml({
+        title: "Rapport Financier Global Consolidé - Direction",
+        contentHtml: printContent,
+        isAr,
+        locale,
+        origin,
+        includeToolbar: false,
+        autoPrint: false,
+      }),
+      downloadHtml: buildPrintableReportHtml({
+        title: "Rapport Financier Global Consolidé - Direction",
+        toolbarTitle: "Rapport Financier Global Consolidé — Direction Générale",
+        contentHtml: printContent,
+        isAr,
+        locale,
+        origin,
+        includeToolbar: true,
+        includeDownloadButton: true,
+        downloadFilename: `rapport-financier-global-${dateFrom}_${dateTo}.html`,
+        autoPrint: false,
+      }),
+    });
   };
 
   return (
@@ -328,19 +362,45 @@ export default function GlobalFinanceReportModal({
                     className="mt-1 h-4 w-4 rounded border-gray-300 text-rose-600 focus:ring-rose-500"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <Layers className="w-4 h-4 text-rose-600" />
                         {isAr ? "1. مداخيل التكوينات والورشات (Formation Incomes)" : "1. Revenus des Formations & Dawarat"}
                       </span>
-                      <span className="text-xs font-mono font-bold text-rose-700">
-                        +{formatDZD(reportData.formationIncomes.total)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-rose-700" dir="ltr">
+                          {formatDZD(reportData.formationIncomes.total)}
+                        </span>
+                        {onOpenTransferModal && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onOpenTransferModal("FORMATION_INCOMES", selectedBranchId);
+                            }}
+                            className="text-[10px] bg-rose-600 text-white font-semibold px-2 py-0.5 rounded hover:bg-rose-700 cursor-pointer flex items-center gap-1 shadow-xs"
+                          >
+                            <ArrowRightLeft className="w-3 h-3" />
+                            {isAr ? "تحويل" : "Transférer"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `${reportData.formationIncomes.vouchersCount} وصل قبض عبر ${reportData.formationIncomes.items.length} تكوينات/ورشات`
-                        : `${reportData.formationIncomes.vouchersCount} reçus encaissés sur ${reportData.formationIncomes.items.length} formation(s)`}
+                        ? `${reportData.formationIncomes.vouchersCount} وصل قبض | المحصّل: ${formatDZD(reportData.formationIncomes.collected)}`
+                        : `${reportData.formationIncomes.vouchersCount} reçus | Collecté : ${formatDZD(reportData.formationIncomes.collected)}`}
+                      {reportData.formationIncomes.transfersOut > 0 && (
+                        <span className="text-amber-700 font-semibold ms-1.5">
+                          | {isAr ? "محوّل:" : "Transféré :"} -{formatDZD(reportData.formationIncomes.transfersOut)}
+                        </span>
+                      )}
+                      {reportData.formationIncomes.transfersIn > 0 && (
+                        <span className="text-emerald-700 font-semibold ms-1.5">
+                          | {isAr ? "وارد:" : "Reçu :"} +{formatDZD(reportData.formationIncomes.transfersIn)}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </label>
@@ -358,19 +418,50 @@ export default function GlobalFinanceReportModal({
                     className="mt-1 h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <GraduationCap className="w-4 h-4 text-emerald-600" />
                         {isAr ? "2. حقوق التسجيل وإعادة التسجيل (Inscription Fees)" : "2. Frais d'Inscription & Réinscriptions"}
                       </span>
-                      <span className="text-xs font-mono font-bold text-emerald-700">
-                        +{formatDZD(reportData.inscriptionFees.total)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-emerald-700" dir="ltr">
+                          {formatDZD(reportData.inscriptionFees.total)}
+                        </span>
+                        {onOpenTransferModal && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onOpenTransferModal("INSCRIPTION_FEES", selectedBranchId);
+                            }}
+                            className="text-[10px] bg-emerald-600 text-white font-semibold px-2 py-0.5 rounded hover:bg-emerald-700 cursor-pointer flex items-center gap-1 shadow-xs"
+                          >
+                            <ArrowRightLeft className="w-3 h-3" />
+                            {isAr ? "تحويل" : "Transférer"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `${reportData.inscriptionFees.vouchersCount} تلميذ مسجل عبر الفروع`
-                        : `${reportData.inscriptionFees.vouchersCount} inscriptions enregistrées sur la période`}
+                        ? `${reportData.inscriptionFees.vouchersCount} تسجيل | المحصّل: ${formatDZD(reportData.inscriptionFees.collected)}`
+                        : `${reportData.inscriptionFees.vouchersCount} inscriptions | Collecté : ${formatDZD(reportData.inscriptionFees.collected)}`}
+                      {reportData.inscriptionFees.outcomesDeducted > 0 && (
+                        <span className="text-danger font-semibold ms-1.5">
+                          | {isAr ? "مصاريف:" : "Dépenses :"} -{formatDZD(reportData.inscriptionFees.outcomesDeducted)}
+                        </span>
+                      )}
+                      {reportData.inscriptionFees.transfersOut > 0 && (
+                        <span className="text-amber-700 font-semibold ms-1.5">
+                          | {isAr ? "محوّل:" : "Transféré :"} -{formatDZD(reportData.inscriptionFees.transfersOut)}
+                        </span>
+                      )}
+                      {reportData.inscriptionFees.transfersIn > 0 && (
+                        <span className="text-emerald-700 font-semibold ms-1.5">
+                          | {isAr ? "وارد:" : "Reçu :"} +{formatDZD(reportData.inscriptionFees.transfersIn)}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </label>
@@ -388,20 +479,20 @@ export default function GlobalFinanceReportModal({
                     className="mt-1 h-4 w-4 rounded border-gray-300 text-slate-800 focus:ring-slate-700"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <Wallet className="w-4 h-4 text-slate-800" />
-                        {isAr ? "3. وضعية وحركات الصندوق الأسود (Caisse Noire)" : "3. Mouvements & Solde de la Caisse Noire"}
+                        {isAr ? "3. حركة الصندوق الأسود للفترة (Caisse Noire)" : "3. Mouvements de la Caisse Noire (Période)"}
                       </span>
-                      <span className="text-xs font-mono font-bold text-slate-800">
-                        {isAr ? "الرصيد: " : "Solde : "}
+                      <span className="text-xs font-mono font-bold text-slate-800" dir="ltr">
+                        {isAr ? "صافي الفترة: " : "Net période : "}
                         {formatDZD(reportData.caisseNoire.endingBalance)}
                       </span>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `إيداعات: +${formatDZD(reportData.caisseNoire.totalDeposited)} | سحوبات: -${formatDZD(reportData.caisseNoire.totalWithdrawn)}`
-                        : `Dépôts : +${formatDZD(reportData.caisseNoire.totalDeposited)} | Retraits : -${formatDZD(reportData.caisseNoire.totalWithdrawn)}`}
+                        ? `إيداعات: +${formatDZD(reportData.caisseNoire.totalDeposited)} | سحوبات: -${formatDZD(reportData.caisseNoire.totalWithdrawn)} (${reportData.caisseNoire.transactions.length} عملية)`
+                        : `Dépôts : +${formatDZD(reportData.caisseNoire.totalDeposited)} | Retraits : -${formatDZD(reportData.caisseNoire.totalWithdrawn)} (${reportData.caisseNoire.transactions.length} op.)`}
                     </p>
                   </div>
                 </label>
@@ -419,14 +510,14 @@ export default function GlobalFinanceReportModal({
                     className="mt-1 h-4 w-4 rounded border-gray-300 text-amber-600 focus:ring-amber-500"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <Copy className="w-4 h-4 text-amber-600" />
                         {isAr ? "4. اقتطاعات تصوير المستندات من الأساتذة (Photocopy Deductions)" : "4. Déductions Photocopies Enseignants (Récupérées)"}
                       </span>
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono font-bold text-amber-800">
-                          +{formatDZD(reportData.photocopyDeductions.totalAmount)}
+                        <span className="text-xs font-mono font-bold text-amber-800" dir="ltr">
+                          {formatDZD(reportData.photocopyDeductions.totalAmount)}
                         </span>
                         {onOpenTransferModal && (
                           <button
@@ -434,25 +525,35 @@ export default function GlobalFinanceReportModal({
                             onClick={(e) => {
                               e.preventDefault();
                               e.stopPropagation();
-                              onOpenTransferModal("PHOTOCOPY_DEDUCTIONS");
+                              onOpenTransferModal("PHOTOCOPY_DEDUCTIONS", selectedBranchId);
                             }}
                             className="text-[10px] bg-amber-600 text-white font-semibold px-2 py-0.5 rounded hover:bg-amber-700 cursor-pointer flex items-center gap-1 shadow-xs"
                           >
                             <ArrowRightLeft className="w-3 h-3" />
-                            {isAr ? "تحويل إلى الصندوق الأسود" : "Transférer vers Caisse Noire"}
+                            {isAr ? "تحويل" : "Transférer"}
                           </button>
                         )}
                       </div>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `تم استرجاع تكلفة ${reportData.photocopyDeductions.totalPages} صفحة مخصومة من رواتب ${reportData.photocopyDeductions.teachersCount} أستاذ`
-                        : `${reportData.photocopyDeductions.totalPages} pages récupérées auprès de ${reportData.photocopyDeductions.teachersCount} enseignant(s)`}
+                        ? `${reportData.photocopyDeductions.totalPages} صفحة (${reportData.photocopyDeductions.teachersCount} أستاذ) | المحصّل: ${formatDZD(reportData.photocopyDeductions.collected)}`
+                        : `${reportData.photocopyDeductions.totalPages} pages (${reportData.photocopyDeductions.teachersCount} ens.) | Collecté : ${formatDZD(reportData.photocopyDeductions.collected)}`}
+                      {reportData.photocopyDeductions.transfersOut > 0 && (
+                        <span className="text-amber-800 font-semibold ms-1.5">
+                          | {isAr ? "محوّل:" : "Transféré :"} -{formatDZD(reportData.photocopyDeductions.transfersOut)}
+                        </span>
+                      )}
+                      {reportData.photocopyDeductions.transfersIn > 0 && (
+                        <span className="text-emerald-700 font-semibold ms-1.5">
+                          | {isAr ? "وارد:" : "Reçu :"} +{formatDZD(reportData.photocopyDeductions.transfersIn)}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </label>
 
-                {/* 5. Formation Books */}
+                {/* 5. All Books (Formation + Regular Split) */}
                 <label className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all cursor-pointer ${
                   includeFormationBooks
                     ? "bg-indigo-50/60 border-indigo-300 ring-1 ring-indigo-300/40"
@@ -465,19 +566,45 @@ export default function GlobalFinanceReportModal({
                     className="mt-1 h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                   />
                   <div className="flex-1 min-w-0">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <BookOpen className="w-4 h-4 text-indigo-600" />
-                        {isAr ? "5. مبيعات كتب التكوين والكتيبات (Formation Books)" : "5. Livres de Formation & Manuels Vendus"}
+                        {isAr ? "5. مبيعات الكتب والكتيبات (تكوين + عادي)" : "5. Ventes de Livres & Manuels (Formation + Réguliers)"}
                       </span>
-                      <span className="text-xs font-mono font-bold text-indigo-700">
-                        +{formatDZD(reportData.formationBooks.totalAmount)}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-mono font-bold text-indigo-700" dir="ltr">
+                          {formatDZD(reportData.formationBooks.totalAmount)}
+                        </span>
+                        {onOpenTransferModal && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              onOpenTransferModal("FORMATION_BOOKS", selectedBranchId);
+                            }}
+                            className="text-[10px] bg-indigo-600 text-white font-semibold px-2 py-0.5 rounded hover:bg-indigo-700 cursor-pointer flex items-center gap-1 shadow-xs"
+                          >
+                            <ArrowRightLeft className="w-3 h-3" />
+                            {isAr ? "تحويل" : "Transférer"}
+                          </button>
+                        )}
+                      </div>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `${reportData.formationBooks.totalCopies} نسخة مباعة عبر ${reportData.formationBooks.items.length} عنوان`
-                        : `${reportData.formationBooks.totalCopies} exemplaires vendus sur ${reportData.formationBooks.items.length} titre(s)`}
+                        ? `التكوين: ${formatDZD(reportData.formationBooks.formationTotalAmount)} (${reportData.formationBooks.formationTotalCopies}) | العادي: ${formatDZD(reportData.formationBooks.regularTotalAmount)} (${reportData.formationBooks.regularTotalCopies})`
+                        : `Formation : ${formatDZD(reportData.formationBooks.formationTotalAmount)} (${reportData.formationBooks.formationTotalCopies} ex.) | Réguliers : ${formatDZD(reportData.formationBooks.regularTotalAmount)} (${reportData.formationBooks.regularTotalCopies} ex.)`}
+                      {reportData.formationBooks.transfersOut > 0 && (
+                        <span className="text-amber-700 font-semibold ms-1.5">
+                          | {isAr ? "محوّل:" : "Transféré :"} -{formatDZD(reportData.formationBooks.transfersOut)}
+                        </span>
+                      )}
+                      {reportData.formationBooks.transfersIn > 0 && (
+                        <span className="text-emerald-700 font-semibold ms-1.5">
+                          | {isAr ? "وارد:" : "Reçu :"} +{formatDZD(reportData.formationBooks.transfersIn)}
+                        </span>
+                      )}
                     </p>
                   </div>
                 </label>
@@ -489,16 +616,26 @@ export default function GlobalFinanceReportModal({
                   <p className="text-[11px] text-slate-400 uppercase font-semibold">
                     {isAr ? "إجمالي التدفقات المالية المحددة :" : "Total Consolidé des Flux Sélectionnés :"}
                   </p>
-                  <p className="text-2xl font-black font-mono text-emerald-400 mt-0.5">
-                    +{formatDZD(selectedGrandTotal)}
+                  <p
+                    className={`text-2xl font-black font-mono mt-0.5 ${
+                      selectedGrandTotal < 0 ? "text-rose-400" : "text-emerald-400"
+                    }`}
+                    dir="ltr"
+                  >
+                    {formatSignedDZD(selectedGrandTotal)}
                   </p>
                 </div>
                 {includeCaisseNoire && (
                   <div className="text-right">
                     <p className="text-[10px] text-slate-400">
-                      {isAr ? "رصيد الصندوق الأسود :" : "Solde Caisse Noire :"}
+                      {isAr ? "صافي الصندوق الأسود للفترة :" : "Solde Net Période Caisse Noire :"}
                     </p>
-                    <p className="text-base font-bold font-mono text-slate-200">
+                    <p
+                      className={`text-base font-bold font-mono ${
+                        reportData.caisseNoire.endingBalance < 0 ? "text-rose-300" : "text-slate-200"
+                      }`}
+                      dir="ltr"
+                    >
                       {formatDZD(reportData.caisseNoire.endingBalance)}
                     </p>
                   </div>
@@ -526,6 +663,77 @@ export default function GlobalFinanceReportModal({
           </Button>
         </div>
       </div>
+
+      {/* Popup-Blocker Fallback Preview Modal */}
+      {previewHtml && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+          <div className="w-full max-w-5xl h-[90vh] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <div className="px-5 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-sm">
+                {isAr ? "معاينة التقرير المالي الشامل" : "Aperçu du Rapport Financier Global"}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([previewHtml.downloadHtml], { type: "text/html;charset=utf-8" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `rapport-financier-global-${dateFrom}_${dateTo}.html`;
+                    document.body.appendChild(a);
+                    a.click();
+                    document.body.removeChild(a);
+                    setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{isAr ? "تحميل (.html)" : "Télécharger"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const blob = new Blob([previewHtml.downloadHtml], { type: "text/html;charset=utf-8" });
+                    window.open(URL.createObjectURL(blob), "_blank");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white/15 hover:bg-white/25 text-white cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{isAr ? "نافذة جديدة" : "Nouvel onglet"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const cw = previewIframeRef.current?.contentWindow;
+                    if (cw) {
+                      cw.focus();
+                      cw.print();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{isAr ? "طباعة / PDF" : "Imprimer / PDF"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewHtml(null)}
+                  className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/15 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <iframe
+              ref={previewIframeRef}
+              srcDoc={previewHtml.iframeHtml}
+              title="Aperçu Rapport Financier Global"
+              className="flex-1 w-full bg-white border-0"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

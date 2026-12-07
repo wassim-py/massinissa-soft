@@ -2,6 +2,7 @@ import React from "react";
 import { MASSINISSA_LOGO_BASE64 } from "@/lib/receiptAssets";
 import { formatAlgiersDate, formatDZD as formatDZDLib, ALGIERS_TIMEZONE } from "@/lib/algiersDate";
 import { GlobalFinanceReportData } from "@/lib/financeActions";
+import { getFinanceSectionMeta } from "@/lib/financeConstants";
 
 export interface GlobalFinanceConsolidatedReportProps {
   data: GlobalFinanceReportData;
@@ -22,6 +23,7 @@ export function GlobalFinanceConsolidatedReport({
 }: GlobalFinanceConsolidatedReportProps) {
   const isAr = locale === "ar";
   const formatDZD = (num: number) => formatDZDLib(num, locale);
+  const formatSignedDZD = (num: number) => (num > 0 ? `+${formatDZD(num)}` : formatDZD(num));
 
   const formatDate = (d: string | Date) => {
     try {
@@ -131,7 +133,7 @@ export function GlobalFinanceConsolidatedReport({
               {isAr ? "1. مداخيل التكوينات والورشات (Formations & Dawarat)" : "1. Revenus des Formations & Dawarat"}
             </h2>
             <span className="text-xs font-mono font-bold text-rose-700">
-              Total : {formatDZD(data.formationIncomes.total)}
+              Solde Net : {formatDZD(data.formationIncomes.total)}
             </span>
           </div>
 
@@ -171,9 +173,21 @@ export function GlobalFinanceConsolidatedReport({
               )}
             </tbody>
             <tfoot>
+              {(data.formationIncomes.transfersOut > 0 || data.formationIncomes.transfersIn > 0 || data.formationIncomes.refundsDeducted > 0) && (
+                <tr className="bg-rose-50/60 text-gray-700">
+                  <td colSpan={3} className="border border-gray-300 p-2">
+                    Collecté brut : {formatDZD(data.formationIncomes.collected)}
+                    {data.formationIncomes.transfersOut > 0 && ` | Transféré (sortie) : -${formatDZD(data.formationIncomes.transfersOut)}`}
+                    {data.formationIncomes.transfersIn > 0 && ` | Reçu (transfert) : +${formatDZD(data.formationIncomes.transfersIn)}`}
+                  </td>
+                  <td className="border border-gray-300 p-2 text-right font-mono font-semibold text-gray-700">
+                    {formatDZD(data.formationIncomes.collected)}
+                  </td>
+                </tr>
+              )}
               <tr className="bg-rose-100/70 font-bold border-t-2 border-rose-300">
                 <td colSpan={2} className="border border-gray-300 p-2 text-gray-900 uppercase">
-                  Sous-total Revenus Formations
+                  Solde Net Revenus Formations (après transferts)
                 </td>
                 <td className="border border-gray-300 p-2 text-center font-mono">
                   {data.formationIncomes.vouchersCount} reçus
@@ -196,7 +210,7 @@ export function GlobalFinanceConsolidatedReport({
               {isAr ? "2. حقوق التسجيل وإعادة التسجيل" : "2. Frais d'Inscription & Réinscriptions"}
             </h2>
             <span className="text-xs font-mono font-bold text-emerald-700">
-              Total : {formatDZD(data.inscriptionFees.total)}
+              Solde Net : {formatDZD(data.inscriptionFees.total)}
             </span>
           </div>
 
@@ -232,9 +246,22 @@ export function GlobalFinanceConsolidatedReport({
               )}
             </tbody>
             <tfoot>
+              {(data.inscriptionFees.outcomesDeducted > 0 || data.inscriptionFees.transfersOut > 0 || data.inscriptionFees.transfersIn > 0) && (
+                <tr className="bg-emerald-50/60 text-gray-700">
+                  <td colSpan={2} className="border border-gray-300 p-2">
+                    Collecté : {formatDZD(data.inscriptionFees.collected)}
+                    {data.inscriptionFees.outcomesDeducted > 0 && ` | Dépenses imputées : -${formatDZD(data.inscriptionFees.outcomesDeducted)}`}
+                    {data.inscriptionFees.transfersOut > 0 && ` | Transféré : -${formatDZD(data.inscriptionFees.transfersOut)}`}
+                    {data.inscriptionFees.transfersIn > 0 && ` | Reçu : +${formatDZD(data.inscriptionFees.transfersIn)}`}
+                  </td>
+                  <td className="border border-gray-300 p-2 text-right font-mono font-semibold text-gray-700">
+                    {formatDZD(data.inscriptionFees.collected)}
+                  </td>
+                </tr>
+              )}
               <tr className="bg-emerald-100/70 font-bold border-t-2 border-emerald-300">
                 <td className="border border-gray-300 p-2 text-gray-900 uppercase">
-                  Sous-total Droits d&apos;Inscription
+                  Solde Net Droits d&apos;Inscription (après déductions & transferts)
                 </td>
                 <td className="border border-gray-300 p-2 text-center font-mono">
                   {data.inscriptionFees.vouchersCount} élèves
@@ -254,18 +281,14 @@ export function GlobalFinanceConsolidatedReport({
           <div className="flex items-center justify-between mb-2 pb-1 border-b border-slate-300">
             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-slate-900 inline-block"></span>
-              {isAr ? "3. وضعية وحركات الصندوق الأسود (Caisse Noire)" : "3. Situation & Mouvements de la Caisse Noire"}
+              {isAr ? "3. حركة الصندوق الأسود للفترة (Caisse Noire)" : "3. Mouvements de la Caisse Noire (Période)"}
             </h2>
             <span className="text-xs font-mono font-bold text-slate-800">
-              Solde Fin de Période : {formatDZD(data.caisseNoire.endingBalance)}
+              Net Période : {formatDZD(data.caisseNoire.endingBalance)}
             </span>
           </div>
 
-          <div className="grid grid-cols-4 gap-2 mb-3 text-center text-xs">
-            <div className="p-2 bg-slate-100 border border-slate-200 rounded">
-              <span className="text-[10px] text-slate-500 block">Solde Initial</span>
-              <span className="font-mono font-bold text-slate-900">{formatDZD(data.caisseNoire.initialBalance)}</span>
-            </div>
+          <div className="grid grid-cols-3 gap-2 mb-3 text-center text-xs">
             <div className="p-2 bg-emerald-50 border border-emerald-200 rounded">
               <span className="text-[10px] text-emerald-600 block">Dépôts Période</span>
               <span className="font-mono font-bold text-emerald-700">+{formatDZD(data.caisseNoire.totalDeposited)}</span>
@@ -275,7 +298,7 @@ export function GlobalFinanceConsolidatedReport({
               <span className="font-mono font-bold text-rose-700">-{formatDZD(data.caisseNoire.totalWithdrawn)}</span>
             </div>
             <div className="p-2 bg-slate-900 text-white rounded">
-              <span className="text-[10px] text-slate-300 block">Solde Clôture</span>
+              <span className="text-[10px] text-slate-300 block">Solde Net Période</span>
               <span className="font-mono font-bold text-emerald-400">{formatDZD(data.caisseNoire.endingBalance)}</span>
             </div>
           </div>
@@ -291,7 +314,7 @@ export function GlobalFinanceConsolidatedReport({
                 </tr>
               </thead>
               <tbody>
-                {data.caisseNoire.transactions.slice(0, 15).map((t, idx) => (
+                {data.caisseNoire.transactions.map((t, idx) => (
                   <tr key={idx} className="hover:bg-gray-50/50">
                     <td className="border border-gray-300 p-1.5 text-center font-mono">{formatDate(t.date)}</td>
                     <td className="border border-gray-300 p-1.5 text-center">
@@ -324,7 +347,7 @@ export function GlobalFinanceConsolidatedReport({
               {isAr ? "4. اقتطاعات تصوير المستندات (المخصومة من الأساتذة)" : "4. Déductions Photocopies Enseignants (Récupérées)"}
             </h2>
             <span className="text-xs font-mono font-bold text-amber-800">
-              Total Récupéré : {formatDZD(data.photocopyDeductions.totalAmount)}
+              Solde Net : {formatDZD(data.photocopyDeductions.totalAmount)}
             </span>
           </div>
 
@@ -356,9 +379,21 @@ export function GlobalFinanceConsolidatedReport({
               )}
             </tbody>
             <tfoot>
+              {(data.photocopyDeductions.transfersOut > 0 || data.photocopyDeductions.transfersIn > 0) && (
+                <tr className="bg-amber-50/60 text-gray-700">
+                  <td colSpan={2} className="border border-gray-300 p-2">
+                    Récupéré brut : {formatDZD(data.photocopyDeductions.collected)}
+                    {data.photocopyDeductions.transfersOut > 0 && ` | Transféré : -${formatDZD(data.photocopyDeductions.transfersOut)}`}
+                    {data.photocopyDeductions.transfersIn > 0 && ` | Reçu : +${formatDZD(data.photocopyDeductions.transfersIn)}`}
+                  </td>
+                  <td className="border border-gray-300 p-2 text-right font-mono font-semibold text-gray-700">
+                    {formatDZD(data.photocopyDeductions.collected)}
+                  </td>
+                </tr>
+              )}
               <tr className="bg-amber-100/70 font-bold border-t-2 border-amber-300">
                 <td className="border border-gray-300 p-2 text-gray-900 uppercase">
-                  Sous-total Récupération Photocopies
+                  Solde Net Récupération Photocopies (après transferts)
                 </td>
                 <td className="border border-gray-300 p-2 text-center font-mono">
                   {data.photocopyDeductions.totalPages} pages
@@ -372,39 +407,58 @@ export function GlobalFinanceConsolidatedReport({
         </div>
       )}
 
-      {/* 5. FORMATION BOOKS */}
+      {/* 5. ALL BOOKS (Split Formation vs Regular) */}
       {selections.includeFormationBooks && (
         <div className="mb-6">
           <div className="flex items-center justify-between mb-2 pb-1 border-b border-indigo-200">
             <h2 className="text-sm font-bold text-indigo-950 uppercase tracking-wide flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block"></span>
-              {isAr ? "5. مبيعات كتب التكوين والكتيبات" : "5. Livres de Formation & Manuels Vendus"}
+              {isAr ? "5. مبيعات الكتب والكتيبات (تكوين + عادي)" : "5. Livres & Manuels Vendus (Formation + Réguliers)"}
             </h2>
             <span className="text-xs font-mono font-bold text-indigo-800">
-              Total Encaissé : {formatDZD(data.formationBooks.totalAmount)}
+              Solde Net : {formatDZD(data.formationBooks.totalAmount)}
             </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 mb-3 text-center text-xs">
+            <div className="p-2 bg-indigo-50 border border-indigo-200 rounded">
+              <span className="text-[10px] text-indigo-700 block">Livres de Formation ({data.formationBooks.formationTotalCopies} ex.)</span>
+              <span className="font-mono font-bold text-indigo-900">{formatDZD(data.formationBooks.formationTotalAmount)}</span>
+            </div>
+            <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+              <span className="text-[10px] text-slate-600 block">Manuels Réguliers Enseignants ({data.formationBooks.regularTotalCopies} ex.)</span>
+              <span className="font-mono font-bold text-slate-900">{formatDZD(data.formationBooks.regularTotalAmount)}</span>
+            </div>
           </div>
 
           <table className="w-full border-collapse border border-gray-300 text-xs">
             <thead>
               <tr className="bg-indigo-50 text-indigo-950 uppercase font-bold text-[10px]">
                 <th className="border border-gray-300 p-2 text-left">Intitulé du Livre / Manuel</th>
+                <th className="border border-gray-300 p-2 text-center">Catégorie</th>
                 <th className="border border-gray-300 p-2 text-left">Branche</th>
-                <th className="border border-gray-300 p-2 text-center">Exemplaires Vendus</th>
+                <th className="border border-gray-300 p-2 text-center">Exemplaires</th>
                 <th className="border border-gray-300 p-2 text-right">Recette Totale</th>
               </tr>
             </thead>
             <tbody>
               {data.formationBooks.items.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="p-3 text-center text-gray-500 italic">
-                    Aucune vente de livre de formation sur cette période.
+                  <td colSpan={5} className="p-3 text-center text-gray-500 italic">
+                    Aucune vente de livre sur cette période.
                   </td>
                 </tr>
               ) : (
                 data.formationBooks.items.map((b, idx) => (
                   <tr key={idx} className="hover:bg-indigo-50/20">
                     <td className="border border-gray-300 p-2 font-semibold text-gray-900">{b.title}</td>
+                    <td className="border border-gray-300 p-2 text-center">
+                      <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                        b.isFormation ? "bg-indigo-100 text-indigo-800" : "bg-slate-100 text-slate-700"
+                      }`}>
+                        {b.isFormation ? "Formation" : "Régulier"}
+                      </span>
+                    </td>
                     <td className="border border-gray-300 p-2 text-gray-600">{b.branchName || "Siège"}</td>
                     <td className="border border-gray-300 p-2 text-center font-mono font-bold">{b.copies}</td>
                     <td className="border border-gray-300 p-2 text-right font-mono font-bold text-indigo-800">
@@ -415,9 +469,21 @@ export function GlobalFinanceConsolidatedReport({
               )}
             </tbody>
             <tfoot>
+              {(data.formationBooks.transfersOut > 0 || data.formationBooks.transfersIn > 0) && (
+                <tr className="bg-indigo-50/60 text-gray-700">
+                  <td colSpan={4} className="border border-gray-300 p-2">
+                    Collecté brut : {formatDZD(data.formationBooks.collected)}
+                    {data.formationBooks.transfersOut > 0 && ` | Transféré : -${formatDZD(data.formationBooks.transfersOut)}`}
+                    {data.formationBooks.transfersIn > 0 && ` | Reçu : +${formatDZD(data.formationBooks.transfersIn)}`}
+                  </td>
+                  <td className="border border-gray-300 p-2 text-right font-mono font-semibold text-gray-700">
+                    {formatDZD(data.formationBooks.collected)}
+                  </td>
+                </tr>
+              )}
               <tr className="bg-indigo-100/70 font-bold border-t-2 border-indigo-300">
-                <td colSpan={2} className="border border-gray-300 p-2 text-gray-900 uppercase">
-                  Sous-total Ventes de Livres
+                <td colSpan={3} className="border border-gray-300 p-2 text-gray-900 uppercase">
+                  Solde Net Ventes de Livres (après transferts)
                 </td>
                 <td className="border border-gray-300 p-2 text-center font-mono">
                   {data.formationBooks.totalCopies} exemplaires
@@ -427,6 +493,43 @@ export function GlobalFinanceConsolidatedReport({
                 </td>
               </tr>
             </tfoot>
+          </table>
+        </div>
+      )}
+
+      {/* Period Inter-Section Transfers Audit Log */}
+      {data.sectionTransfers && data.sectionTransfers.length > 0 && (
+        <div className="mb-6">
+          <div className="flex items-center justify-between mb-2 pb-1 border-b border-gray-300">
+            <h2 className="text-sm font-bold text-gray-900 uppercase tracking-wide flex items-center gap-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-600 inline-block"></span>
+              {isAr ? "سجل التحويلات بين الأقسام خلال الفترة" : "Journal des Transferts Inter-Sections de la Période"}
+            </h2>
+            <span className="text-xs font-mono font-bold text-gray-800">
+              {data.sectionTransfers.length} opération(s)
+            </span>
+          </div>
+          <table className="w-full border-collapse border border-gray-300 text-xs">
+            <thead>
+              <tr className="bg-gray-100 text-gray-800 uppercase font-bold text-[10px]">
+                <th className="border border-gray-300 p-1.5 text-center w-24">Date</th>
+                <th className="border border-gray-300 p-1.5 text-left">Source</th>
+                <th className="border border-gray-300 p-1.5 text-left">Destination</th>
+                <th className="border border-gray-300 p-1.5 text-left">Motif</th>
+                <th className="border border-gray-300 p-1.5 text-right w-28">Montant</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.sectionTransfers.map((st) => (
+                <tr key={st.id}>
+                  <td className="border border-gray-300 p-1.5 text-center font-mono">{formatDate(st.date)}</td>
+                  <td className="border border-gray-300 p-1.5 font-semibold">{getFinanceSectionMeta(st.fromSection, locale).shortLabel}</td>
+                  <td className="border border-gray-300 p-1.5 font-semibold">{getFinanceSectionMeta(st.toSection, locale).shortLabel}</td>
+                  <td className="border border-gray-300 p-1.5 text-gray-600">{st.reason || "—"}</td>
+                  <td className="border border-gray-300 p-1.5 text-right font-mono font-bold">{formatDZD(st.amount)}</td>
+                </tr>
+              ))}
+            </tbody>
           </table>
         </div>
       )}
@@ -441,25 +544,25 @@ export function GlobalFinanceConsolidatedReport({
             {selections.includeFormationIncomes && (
               <div className="bg-slate-800 p-2.5 rounded">
                 <span className="text-[10px] text-slate-400 block">Formations & Dawarat</span>
-                <span className="font-mono font-bold text-rose-400 text-sm whitespace-nowrap">+{formatDZD(data.formationIncomes.total)}</span>
+                <span className="font-mono font-bold text-rose-400 text-sm whitespace-nowrap">{formatSignedDZD(data.formationIncomes.total)}</span>
               </div>
             )}
             {selections.includeInscriptionFees && (
               <div className="bg-slate-800 p-2.5 rounded">
                 <span className="text-[10px] text-slate-400 block">Frais d&apos;Inscription</span>
-                <span className="font-mono font-bold text-emerald-400 text-sm whitespace-nowrap">+{formatDZD(data.inscriptionFees.total)}</span>
+                <span className="font-mono font-bold text-emerald-400 text-sm whitespace-nowrap">{formatSignedDZD(data.inscriptionFees.total)}</span>
               </div>
             )}
             {selections.includePhotocopyDeductions && (
               <div className="bg-slate-800 p-2.5 rounded">
                 <span className="text-[10px] text-slate-400 block">Photocopies Récupérées</span>
-                <span className="font-mono font-bold text-amber-400 text-sm whitespace-nowrap">+{formatDZD(data.photocopyDeductions.totalAmount)}</span>
+                <span className="font-mono font-bold text-amber-400 text-sm whitespace-nowrap">{formatSignedDZD(data.photocopyDeductions.totalAmount)}</span>
               </div>
             )}
             {selections.includeFormationBooks && (
               <div className="bg-slate-800 p-2.5 rounded">
-                <span className="text-[10px] text-slate-400 block">Livres de Formation</span>
-                <span className="font-mono font-bold text-indigo-300 text-sm whitespace-nowrap">+{formatDZD(data.formationBooks.totalAmount)}</span>
+                <span className="text-[10px] text-slate-400 block">Livres & Manuels</span>
+                <span className="font-mono font-bold text-indigo-300 text-sm whitespace-nowrap">{formatSignedDZD(data.formationBooks.totalAmount)}</span>
               </div>
             )}
           </div>
@@ -469,14 +572,14 @@ export function GlobalFinanceConsolidatedReport({
               <p className="text-xs uppercase font-bold text-slate-300">
                 {isAr ? "المجموع الكلي للتدفقات المختارة :" : "Total Global Consolidé (Flux Sélectionnés) :"}
               </p>
-              <p className="text-2xl font-black font-mono text-emerald-400 whitespace-nowrap">
-                +{formatDZD(selectedGrandTotal)}
+              <p className={`text-2xl font-black font-mono whitespace-nowrap ${selectedGrandTotal < 0 ? "text-rose-400" : "text-emerald-400"}`}>
+                {formatSignedDZD(selectedGrandTotal)}
               </p>
             </div>
             {selections.includeCaisseNoire && (
               <div className="text-right">
                 <p className="text-xs text-slate-400">
-                  {isAr ? "رصيد الصندوق الأسود الحالي :" : "Liquidité Caisse Noire :"}
+                  {isAr ? "صافي الصندوق الأسود للفترة :" : "Solde Net Période Caisse Noire :"}
                 </p>
                 <p className="text-base font-bold font-mono text-slate-200 whitespace-nowrap">
                   {formatDZD(data.caisseNoire.endingBalance)}

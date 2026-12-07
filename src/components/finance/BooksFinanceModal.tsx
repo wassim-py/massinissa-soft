@@ -27,18 +27,24 @@ import {
   TeacherBooksFinance,
 } from "@/lib/financeActions";
 import { recordBookDropAction } from "@/lib/actions";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 import { useTranslations } from "next-intl";
 
 interface BooksFinanceModalProps {
   isOpen: boolean;
   onClose: () => void;
+  dateFrom?: string;
+  dateTo?: string;
+  initialBranchId?: string;
   locale?: string;
 }
 
 export default function BooksFinanceModal({
   isOpen,
   onClose,
+  dateFrom,
+  dateTo,
+  initialBranchId = "all",
   locale = "fr",
 }: BooksFinanceModalProps) {
   const t = useTranslations("finance");
@@ -61,9 +67,12 @@ export default function BooksFinanceModal({
 
   // Filters state
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedBranchId, setSelectedBranchId] = useState<string>("all");
+  const [selectedBranchId, setSelectedBranchId] = useState<string>(initialBranchId);
   const [selectedTrimesterId, setSelectedTrimesterId] = useState<string>("all");
   const [filterType, setFilterType] = useState<"all" | "withDrops" | "pendingDelivery">("all");
+  const [scopeMode, setScopeMode] = useState<"period" | "all_time">(
+    dateFrom || dateTo ? "period" : "all_time"
+  );
 
   // Expanded cards state
   const [expandedTeachers, setExpandedTeachers] = useState<Record<string, boolean>>({});
@@ -84,11 +93,21 @@ export default function BooksFinanceModal({
   const [isSubmittingDeposit, startDepositTransition] = useTransition();
 
   // Load data
-  const fetchData = async () => {
+  const fetchData = async (mode: "period" | "all_time" = scopeMode, branchVal: string = selectedBranchId) => {
     setIsLoading(true);
     setErrorMsg(null);
     try {
-      const res = await getBooksFinanceOverviewAction();
+      const res = await getBooksFinanceOverviewAction(
+        mode === "period" && (dateFrom || dateTo)
+          ? {
+              dateFrom,
+              dateTo,
+              branchId: branchVal === "all" ? "all" : Number(branchVal),
+            }
+          : {
+              branchId: branchVal === "all" ? "all" : Number(branchVal),
+            }
+      );
       if (res.success && res.data) {
         setData(res.data);
         // By default, expand the first 3 teachers
@@ -110,9 +129,12 @@ export default function BooksFinanceModal({
 
   useEffect(() => {
     if (isOpen) {
-      fetchData();
+      setSelectedBranchId(initialBranchId);
+      const nextMode: "period" | "all_time" = dateFrom || dateTo ? "period" : "all_time";
+      setScopeMode(nextMode);
+      fetchData(nextMode, initialBranchId);
     }
-  }, [isOpen]);
+  }, [isOpen, dateFrom, dateTo, initialBranchId]);
 
   // Handle ESC key to close modal
   useEffect(() => {
@@ -182,6 +204,7 @@ export default function BooksFinanceModal({
           teacherId: depositModalBook.teacherId,
           bookId: depositModalBook.bookId,
           quantity: Number(depositQuantity),
+          branchId: Number(depositBranchId),
         });
 
         if (res.success) {
@@ -189,7 +212,7 @@ export default function BooksFinanceModal({
             res.message || (locale === "ar" ? "تم تسجيل الإيداع بنجاح" : "Dépôt enregistré avec succès")
           );
           setDepositModalBook(null);
-          await fetchData();
+          await fetchData(scopeMode, selectedBranchId);
         } else {
           toast.error(res.message || "Erreur lors de l'enregistrement");
         }
@@ -304,9 +327,41 @@ export default function BooksFinanceModal({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            {(dateFrom || dateTo) && (
+              <div className="flex items-center bg-surface border border-border rounded-xl p-0.5 text-xs font-semibold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScopeMode("period");
+                    fetchData("period", selectedBranchId);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                    scopeMode === "period"
+                      ? "bg-primary text-white shadow-2xs"
+                      : "text-muted hover:text-gray-900"
+                  }`}
+                >
+                  {dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScopeMode("all_time");
+                    fetchData("all_time", selectedBranchId);
+                  }}
+                  className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                    scopeMode === "all_time"
+                      ? "bg-primary text-white shadow-2xs"
+                      : "text-muted hover:text-gray-900"
+                  }`}
+                >
+                  {locale === "ar" ? "كل الفترات" : "Toutes périodes"}
+                </button>
+              </div>
+            )}
             <button
-              onClick={fetchData}
+              onClick={() => fetchData(scopeMode, selectedBranchId)}
               disabled={isLoading}
               title={locale === "ar" ? "تحديث" : "Actualiser"}
               className="p-2.5 text-muted hover:text-gray-900 hover:bg-surface rounded-xl transition-all border border-transparent hover:border-border cursor-pointer disabled:opacity-50"
@@ -337,7 +392,7 @@ export default function BooksFinanceModal({
               <AlertCircle className="w-12 h-12 text-danger mx-auto mb-3" />
               <p className="text-base font-semibold text-danger">{errorMsg}</p>
               <button
-                onClick={fetchData}
+                onClick={() => fetchData(scopeMode, selectedBranchId)}
                 className="mt-4 px-5 py-2.5 bg-primary text-white text-sm font-semibold rounded-xl shadow-xs hover:bg-primary-hover cursor-pointer"
               >
                 {locale === "ar" ? "إعادة المحاولة" : "Réessayer"}
@@ -466,7 +521,11 @@ export default function BooksFinanceModal({
                   {/* Branch select */}
                   <select
                     value={selectedBranchId}
-                    onChange={(e) => setSelectedBranchId(e.target.value)}
+                    onChange={(e) => {
+                      const nextBranch = e.target.value;
+                      setSelectedBranchId(nextBranch);
+                      fetchData(scopeMode, nextBranch);
+                    }}
                     className="bg-surface border border-border rounded-xl px-3.5 py-2.5 text-sm font-medium text-gray-800 focus:outline-hidden focus:ring-2 focus:ring-primary/20 focus:border-primary cursor-pointer shadow-2xs"
                   >
                     <option value="all">

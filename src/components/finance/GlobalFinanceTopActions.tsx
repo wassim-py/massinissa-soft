@@ -29,9 +29,12 @@ export default function GlobalFinanceTopActions({
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
   const [transferSourceSection, setTransferSourceSection] = useState<string>("PHOTOCOPY_DEDUCTIONS");
+  const [transferBranchOverride, setTransferBranchOverride] = useState<string | undefined>(undefined);
+  const [reportRefreshKey, setReportRefreshKey] = useState(0);
 
-  const handleOpenTransferWithSource = (source?: string) => {
+  const handleOpenTransferWithSource = (source?: string, branchIdOverride?: string) => {
     if (source) setTransferSourceSection(source);
+    setTransferBranchOverride(branchIdOverride);
     setIsTransferModalOpen(true);
   };
 
@@ -54,6 +57,7 @@ export default function GlobalFinanceTopActions({
         size="sm"
         onClick={() => {
           setTransferSourceSection("PHOTOCOPY_DEDUCTIONS");
+          setTransferBranchOverride(undefined);
           setIsTransferModalOpen(true);
         }}
         leftIcon={<ArrowRightLeft className="w-4 h-4 text-amber-600" />}
@@ -72,6 +76,7 @@ export default function GlobalFinanceTopActions({
           initialDateFrom={initialDateFrom}
           initialDateTo={initialDateTo}
           onOpenTransferModal={handleOpenTransferWithSource}
+          refreshKey={reportRefreshKey}
           locale={locale}
         />
       )}
@@ -82,8 +87,16 @@ export default function GlobalFinanceTopActions({
           isOpen={isTransferModalOpen}
           onClose={() => setIsTransferModalOpen(false)}
           defaultFromSection={transferSourceSection}
-          defaultToSection="CAISSE_NOIRE"
+          defaultToSection={
+            transferSourceSection === "CAISSE_NOIRE" ? "GENERAL_TREASURY" : "CAISSE_NOIRE"
+          }
+          defaultBranchId={
+            (transferBranchOverride ?? initialBranchId) === "all"
+              ? ""
+              : (transferBranchOverride ?? initialBranchId)
+          }
           branches={branches}
+          onTransferSuccess={() => setReportRefreshKey((k) => k + 1)}
           locale={locale}
         />
       )}

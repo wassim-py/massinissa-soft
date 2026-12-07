@@ -12,9 +12,13 @@ import { Badge } from "@/components/ui/Badge";
 
 interface DailyRevenueDashboardProps {
   data: RevenueDashboardData;
+  hideFilterBar?: boolean;
 }
 
-export default function DailyRevenueDashboard({ data }: DailyRevenueDashboardProps) {
+export default function DailyRevenueDashboard({
+  data,
+  hideFilterBar = false,
+}: DailyRevenueDashboardProps) {
   const t = useTranslations("finance");
   const locale = useLocale();
 
@@ -43,18 +47,25 @@ export default function DailyRevenueDashboard({ data }: DailyRevenueDashboardPro
         </div>
       </div>
 
-      {/* Filter and Range Controls */}
-      <RevenueFilterBar
-        branches={data.branches}
-        selectedBranchId={data.selectedBranchId}
-        periodMode={data.periodMode}
-        dateFrom={data.dateFrom}
-        dateTo={data.dateTo}
-      />
+      {/* Filter and Range Controls (shown only if rendered standalone outside FinancePage) */}
+      {!hideFilterBar && (
+        <RevenueFilterBar
+          branches={data.branches}
+          selectedBranchId={data.selectedBranchId}
+          periodMode={data.periodMode}
+          dateFrom={data.dateFrom}
+          dateTo={data.dateTo}
+        />
+      )}
 
       <div className="space-y-6">
         {/* Summary Metric Cards */}
-        <RevenueSummaryCards summary={data.summary} />
+        <RevenueSummaryCards
+          summary={data.summary}
+          dateFrom={data.dateFrom}
+          dateTo={data.dateTo}
+          selectedBranchId={data.selectedBranchId}
+        />
 
         {/* Branch Comparison Chart */}
         <div className="w-full">

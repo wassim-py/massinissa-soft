@@ -2961,6 +2961,7 @@ export async function updatePayrollRunStatus(
       : teacherSlips;
 
     if (newStatus === "PAID") {
+      const paidTimestamp = new Date();
       const teacherIds = Array.from(new Set(targetedSlips.map((p) => p.personId)));
       const teachers = teacherIds.length > 0
         ? await tx.teacher.findMany({ where: { id: { in: teacherIds } }, select: { id: true, name: true } })
@@ -2971,13 +2972,14 @@ export async function updatePayrollRunStatus(
         const slipFunding = opts?.fundingSource
           ? normalizeOutcomeFundingSource(opts.fundingSource)
           : normalizeOutcomeFundingSource((slip as any).fundingSource);
+        const effectivePaidAt = (slip as any).paidAt ?? paidTimestamp;
         const cnTxId = await syncOutcomeWithCaisseNoire(tx, {
           existingTxId: (slip as any).caisseNoireTxId,
           fundingSource: slipFunding,
           isDisbursed: true,
           amount: Number(slip.netAmount),
           description: `[Paie Enseignant] ${teacherNameMap.get(slip.personId) || slip.personId} (Cycle #${payrollRunId})`,
-          date: new Date(),
+          date: effectivePaidAt,
           recordedBy: opts?.recordedBy || "owner",
         });
 
@@ -2986,13 +2988,14 @@ export async function updatePayrollRunStatus(
           data: {
             fundingSource: slipFunding,
             caisseNoireTxId: cnTxId,
+            paidAt: effectivePaidAt,
           },
         });
       }
     }
 
     // If unmarking from PAID back to DRAFT/VALIDATED, clean up any legacy ledger entries & Caisse Noire links
-    if (run.status === "PAID" && newStatus !== "PAID") {
+    if ((run.status === "PAID" && newStatus !== "PAID") || newStatus === "DRAFT") {
       await tx.dailyLedger.deleteMany({
         where: {
           type: "PAYROLL_OUT" as any,
@@ -3006,7 +3009,7 @@ export async function updatePayrollRunStatus(
       if (teacherSlips.length > 0) {
         await tx.payslip.updateMany({
           where: { id: { in: teacherSlips.map((p) => p.id) } },
-          data: { caisseNoireTxId: null },
+          data: { caisseNoireTxId: null, paidAt: null },
         });
       }
     }

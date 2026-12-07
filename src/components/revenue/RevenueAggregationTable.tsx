@@ -45,7 +45,10 @@ export default function RevenueAggregationTable({
   const totalAtelier = timeline.reduce((s, r) => s + r.atelierFormation, 0);
   const totalGross = timeline.reduce((s, r) => s + r.grossRevenue, 0);
   const totalRefunds = timeline.reduce((s, r) => s + r.refunds, 0);
+  const totalMissing = timeline.reduce((s, r) => s + (r.missing || 0), 0);
+  const totalSurplus = timeline.reduce((s, r) => s + (r.surplus || 0), 0);
   const totalNet = timeline.reduce((s, r) => s + r.netRevenue, 0);
+  const hasDiscrepancies = totalMissing > 0 || totalSurplus > 0;
 
   return (
     <Card className="border-border shadow-xs overflow-hidden bg-surface">
@@ -74,6 +77,12 @@ export default function RevenueAggregationTable({
               <th className="py-3.5 px-4 text-table-header text-muted font-semibold tracking-wider text-end">{t("atelierFormationCol")}</th>
               <th className="py-3.5 px-4 text-table-header text-success-text font-bold tracking-wider text-end bg-success-light/40">{t("grossTotalCol")}</th>
               <th className="py-3.5 px-4 text-table-header text-danger font-bold tracking-wider text-end bg-danger-light/40">{t("refundsSeparateCol")}</th>
+              {hasDiscrepancies && (
+                <>
+                  <th className="py-3.5 px-4 text-table-header text-danger font-bold tracking-wider text-end bg-danger-light/30">{t("missing")}</th>
+                  <th className="py-3.5 px-4 text-table-header text-success-text font-bold tracking-wider text-end bg-success-light/30">{t("surplus")}</th>
+                </>
+              )}
               <th className="py-3.5 px-4 text-table-header text-primary font-bold tracking-wider text-end bg-primary-light/40">{t("netCol")}</th>
             </tr>
           </thead>
@@ -117,6 +126,16 @@ export default function RevenueAggregationTable({
                   <td className="p-3.5 text-end font-bold font-mono text-danger bg-danger-light/20">
                     {row.refunds > 0 ? `-${formatDZD(row.refunds)}` : "-"}
                   </td>
+                  {hasDiscrepancies && (
+                    <>
+                      <td className="p-3.5 text-end font-bold font-mono text-danger bg-danger-light/10">
+                        {row.missing > 0 ? `-${formatDZD(row.missing)}` : "-"}
+                      </td>
+                      <td className="p-3.5 text-end font-bold font-mono text-success-text bg-success-light/10">
+                        {row.surplus > 0 ? `+${formatDZD(row.surplus)}` : "-"}
+                      </td>
+                    </>
+                  )}
                   <td className="p-3.5 text-end font-bold font-mono text-primary bg-primary-light/20">
                     {formatDZD(row.netRevenue)}
                   </td>
@@ -125,7 +144,7 @@ export default function RevenueAggregationTable({
             })
             ) : (
               <tr>
-                <td colSpan={8} className="py-16 px-4 text-center text-muted">
+                <td colSpan={hasDiscrepancies ? 10 : 8} className="py-16 px-4 text-center text-muted">
                   {t("noTimelineData")}
                 </td>
               </tr>
@@ -141,6 +160,16 @@ export default function RevenueAggregationTable({
                 <td className="p-3.5 text-end font-mono">{formatDZD(totalAtelier)}</td>
                 <td className="p-3.5 text-end font-mono text-success-text bg-success-light/40">+{formatDZD(totalGross)}</td>
                 <td className="p-3.5 text-end font-mono text-danger bg-danger-light/40">-{formatDZD(totalRefunds)}</td>
+                {hasDiscrepancies && (
+                  <>
+                    <td className="p-3.5 text-end font-mono text-danger bg-danger-light/30">
+                      {totalMissing > 0 ? `-${formatDZD(totalMissing)}` : "-"}
+                    </td>
+                    <td className="p-3.5 text-end font-mono text-success-text bg-success-light/30">
+                      {totalSurplus > 0 ? `+${formatDZD(totalSurplus)}` : "-"}
+                    </td>
+                  </>
+                )}
                 <td className="p-3.5 text-end font-mono text-primary bg-primary-light/40">{formatDZD(totalNet)}</td>
               </tr>
             </tfoot>

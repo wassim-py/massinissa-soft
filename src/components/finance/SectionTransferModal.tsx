@@ -4,28 +4,19 @@ import React, { useState, useEffect } from "react";
 import {
   X,
   ArrowRightLeft,
-  ArrowRight,
-  Wallet,
-  Copy,
-  Layers,
-  GraduationCap,
-  BookOpen,
-  Building2,
-  Calendar,
   CheckCircle2,
   Loader2,
   AlertTriangle,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import {
   executeSectionTransferAction,
-  getPhotocopyTransferPoolAction,
+  getSectionTransferPoolAction,
 } from "@/lib/financeActions";
-import { FINANCE_SECTIONS } from "@/lib/financeConstants";
-import { toast } from "sonner";
+import { FINANCE_SECTIONS, getFinanceSectionMeta } from "@/lib/financeConstants";
+import { getAlgiersTodayDateString } from "@/lib/algiersDate";
+import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
 
@@ -34,9 +25,19 @@ interface SectionTransferModalProps {
   onClose: () => void;
   defaultFromSection?: string;
   defaultToSection?: string;
+  defaultBranchId?: string;
   branches?: Array<{ id: number; name: string }>;
   locale?: string;
   onTransferSuccess?: () => void;
+}
+
+interface SourcePoolState {
+  sectionId: string;
+  grossCollected: number;
+  outcomesDeducted: number;
+  transfersOut: number;
+  transfersIn: number;
+  available: number;
 }
 
 export default function SectionTransferModal({
@@ -44,6 +45,7 @@ export default function SectionTransferModal({
   onClose,
   defaultFromSection = "PHOTOCOPY_DEDUCTIONS",
   defaultToSection = "CAISSE_NOIRE",
+  defaultBranchId = "",
   branches = [],
   locale: propLocale,
   onTransferSuccess,
@@ -54,61 +56,122 @@ export default function SectionTransferModal({
   const isAr = locale === "ar";
 
   const [fromSection, setFromSection] = useState(defaultFromSection);
-  const [toSection, setToSection] = useState(defaultToSection);
+  const [toSection, setToSection] = useState(
+    defaultFromSection === defaultToSection
+      ? defaultFromSection === "CAISSE_NOIRE"
+        ? "GENERAL_TREASURY"
+        : "CAISSE_NOIRE"
+      : defaultToSection
+  );
   const [amount, setAmount] = useState<string>("");
-  const [date, setDate] = useState<string>(() => new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState<string>(() => getAlgiersTodayDateString());
   const [reason, setReason] = useState<string>("");
-  const [branchId, setBranchId] = useState<string>("");
+  const [branchId, setBranchId] = useState<string>(defaultBranchId);
+  const [overrideExceeded, setOverrideExceeded] = useState(false);
 
   const [isLoadingPool, setIsLoadingPool] = useState(false);
-  const [photocopyPool, setPhotocopyPool] = useState<{
-    totalCollected: number;
-    totalTransferred: number;
-    available: number;
-  } | null>(null);
-
+  const [sourcePool, setSourcePool] = useState<SourcePoolState | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // When fromSection changes or modal opens, load available pool if photocopy
+  // Sync defaults when modal opens
   useEffect(() => {
     if (!isOpen) return;
-    if (fromSection === "PHOTOCOPY_DEDUCTIONS") {
-      setIsLoadingPool(true);
-      getPhotocopyTransferPoolAction().then((res) => {
+    setFromSection(defaultFromSection);
+    setToSection(
+      defaultFromSection === defaultToSection
+        ? defaultFromSection === "CAISSE_NOIRE"
+          ? "GENERAL_TREASURY"
+          : "CAISSE_NOIRE"
+        : defaultToSection
+    );
+    setBranchId(defaultBranchId);
+    setDate(getAlgiersTodayDateString());
+    setOverrideExceeded(false);
+  }, [isOpen, defaultFromSection, defaultToSection, defaultBranchId]);
+
+  // Fetch All-Time Cumulative available balance for whichever source section is selected
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    setIsLoadingPool(true);
+    setOverrideExceeded(false);
+
+    getSectionTransferPoolAction(
+      fromSection,
+      branchId ? Number(branchId) : "all"
+    )
+      .then((res) => {
+        if (!active) return;
         setIsLoadingPool(false);
         if (res.success) {
-          setPhotocopyPool(res);
+          setSourcePool({
+            sectionId: res.sectionId,
+            grossCollected: res.grossCollected,
+            outcomesDeducted: res.outcomesDeducted,
+            transfersOut: res.transfersOut,
+            transfersIn: res.transfersIn,
+            available: res.available,
+          });
+        } else {
+          setSourcePool(null);
         }
+      })
+      .catch(() => {
+        if (!active) return;
+        setIsLoadingPool(false);
+        setSourcePool(null);
       });
-    } else {
-      setPhotocopyPool(null);
-    }
-  }, [isOpen, fromSection]);
+
+    return () => {
+      active = false;
+    };
+  }, [isOpen, fromSection, branchId]);
 
   if (!isOpen) return null;
 
   const formatDZD = (num: number) =>
     isAr
-      ? `${num.toLocaleString("ar-DZ")} دج`
-      : `${num.toLocaleString("fr-DZ")} DZD`;
+      ? `${Math.round(num).toLocaleString("ar-DZ")} دج`
+      : `${Math.round(num).toLocaleString("fr-DZ")} DZD`;
+
+  const numAmount = Number(amount || 0);
+  const isOverBalance =
+    !isLoadingPool && sourcePool !== null && numAmount > 0 && numAmount > sourcePool.available;
 
   const handleFillMaxAvailable = () => {
-    if (photocopyPool && photocopyPool.available > 0) {
-      setAmount(String(photocopyPool.available));
+    if (sourcePool && sourcePool.available > 0) {
+      setAmount(String(Math.round(sourcePool.available * 100) / 100));
+      setOverrideExceeded(false);
     }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const numAmount = Number(amount);
 
     if (isNaN(numAmount) || numAmount <= 0) {
-      toast.error(isAr ? "يرجى إدخال مبلغ صحيح أكبر من 0." : "Veuillez saisir un montant valide supérieur à 0.");
+      toast.error(
+        isAr
+          ? "يرجى إدخال مبلغ صحيح أكبر من 0."
+          : "Veuillez saisir un montant valide supérieur à 0."
+      );
       return;
     }
 
     if (fromSection === toSection) {
-      toast.error(isAr ? "لا يمكن التحويل من نفس القسم إلى نفسه." : "La section source et destination ne peuvent pas être identiques.");
+      toast.error(
+        isAr
+          ? "لا يمكن التحويل من نفس القسم إلى نفسه."
+          : "La section source et destination ne peuvent pas être identiques."
+      );
+      return;
+    }
+
+    if (isOverBalance && !overrideExceeded) {
+      toast.warning(
+        isAr
+          ? "يرجى تأكيد خيار التجاوز لإتمام التحويل بمبلغ يفوق الرصيد المتاح."
+          : "Veuillez cocher la confirmation pour transférer un montant supérieur au solde disponible."
+      );
       return;
     }
 
@@ -138,11 +201,11 @@ export default function SectionTransferModal({
     }
   };
 
-  const fromSectionMeta = FINANCE_SECTIONS.find((s) => s.id === fromSection);
-  const toSectionMeta = FINANCE_SECTIONS.find((s) => s.id === toSection);
+  const fromMeta = getFinanceSectionMeta(fromSection, locale);
+  const toMeta = getFinanceSectionMeta(toSection, locale);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-[55] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
       <div className="relative w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[90vh] animate-in fade-in-50 zoom-in-95 duration-200">
         {/* Header */}
         <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between border-b border-slate-800">
@@ -159,12 +222,13 @@ export default function SectionTransferModal({
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 {isAr
-                  ? "مثال: تحويل اقتطاعات التصوير من رواتب الأساتذة إلى الصندوق الأسود"
-                  : "Ex : Transférer les déductions photocopies vers la Caisse Noire"}
+                  ? "يتم خصم المبلغ من القسم المصدر وإضافته تلقائياً إلى القسم الوجهة"
+                  : "Le montant est déduit de la section source et crédité à la section destination"}
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
           >
@@ -183,7 +247,13 @@ export default function SectionTransferModal({
               </label>
               <select
                 value={fromSection}
-                onChange={(e) => setFromSection(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setFromSection(next);
+                  if (next === toSection) {
+                    setToSection(next === "CAISSE_NOIRE" ? "GENERAL_TREASURY" : "CAISSE_NOIRE");
+                  }
+                }}
                 className="w-full bg-white border border-amber-300 rounded-lg p-2 text-xs font-bold text-gray-900 focus:ring-2 focus:ring-amber-500 focus:outline-hidden"
               >
                 {FINANCE_SECTIONS.map((s) => (
@@ -205,7 +275,7 @@ export default function SectionTransferModal({
                 className="w-full bg-white border border-emerald-300 rounded-lg p-2 text-xs font-bold text-gray-900 focus:ring-2 focus:ring-emerald-500 focus:outline-hidden"
               >
                 {FINANCE_SECTIONS.map((s) => (
-                  <option key={s.id} value={s.id}>
+                  <option key={s.id} value={s.id} disabled={s.id === fromSection}>
                     {isAr ? s.labelAr : s.labelFr}
                   </option>
                 ))}
@@ -213,37 +283,70 @@ export default function SectionTransferModal({
             </div>
           </div>
 
-          {/* Photocopy pool helper if source is photocopy */}
-          {fromSection === "PHOTOCOPY_DEDUCTIONS" && (
-            <div className="p-3 bg-amber-50/50 border border-amber-200 rounded-xl text-xs space-y-1">
-              <div className="flex items-center justify-between text-amber-950 font-medium">
-                <span>{isAr ? "المبلغ المتوفر للتحويل من اقتطاعات التصوير:" : "Fonds photocopies disponibles :"}</span>
-                {isLoadingPool ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <span className="font-mono font-bold text-amber-900">
-                    {formatDZD(photocopyPool?.available || 0)}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-amber-700">
-                <span>
-                  {isAr
-                    ? `(تم اقتطاع: ${formatDZD(photocopyPool?.totalCollected || 0)} | حُوّل سابقا: ${formatDZD(photocopyPool?.totalTransferred || 0)})`
-                    : `(Total déduit : ${formatDZD(photocopyPool?.totalCollected || 0)} | Déjà transféré : ${formatDZD(photocopyPool?.totalTransferred || 0)})`}
+          {/* Live All-Time Cumulative Pool for Selected Source Section */}
+          <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs space-y-1.5">
+            <div className="flex items-center justify-between text-slate-900 font-semibold">
+              <span>
+                {isAr
+                  ? `الرصيد المتراكم المتوفر في [${fromMeta.shortLabel}]:`
+                  : `Solde cumulé disponible [${fromMeta.shortLabel}] :`}
+              </span>
+              {isLoadingPool ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+              ) : (
+                <span
+                  className={`font-mono font-bold text-sm ${
+                    (sourcePool?.available || 0) <= 0 ? "text-danger" : "text-emerald-700"
+                  }`}
+                  dir="ltr"
+                >
+                  {formatDZD(sourcePool?.available || 0)}
                 </span>
-                {photocopyPool && photocopyPool.available > 0 && (
+              )}
+            </div>
+
+            {!isLoadingPool && sourcePool && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 pt-1 border-t border-slate-200/80">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono">
+                  <span>
+                    {fromSection === "CAISSE_NOIRE"
+                      ? isAr
+                        ? "إيداعات:"
+                        : "Dépôts :"
+                      : isAr
+                        ? "محصّل:"
+                        : "Collecté :"}{" "}
+                    <strong>{formatDZD(sourcePool.grossCollected)}</strong>
+                  </span>
+                  {sourcePool.outcomesDeducted > 0 && (
+                    <span className="text-danger">
+                      {isAr ? "مصاريف:" : "Sorties :"} -{formatDZD(sourcePool.outcomesDeducted)}
+                    </span>
+                  )}
+                  {sourcePool.transfersOut > 0 && (
+                    <span className="text-amber-800">
+                      {isAr ? "حُوّل سابقاً:" : "Transféré :"} -{formatDZD(sourcePool.transfersOut)}
+                    </span>
+                  )}
+                  {sourcePool.transfersIn > 0 && (
+                    <span className="text-emerald-700">
+                      {isAr ? "وارد:" : "Reçu :"} +{formatDZD(sourcePool.transfersIn)}
+                    </span>
+                  )}
+                </div>
+
+                {sourcePool.available > 0 && (
                   <button
                     type="button"
                     onClick={handleFillMaxAvailable}
-                    className="underline hover:no-underline font-semibold cursor-pointer text-amber-900"
+                    className="underline hover:no-underline font-bold cursor-pointer text-primary shrink-0"
                   >
                     {isAr ? "تحويل الكل" : "Transférer tout"}
                   </button>
                 )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Amount and Date */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -257,9 +360,16 @@ export default function SectionTransferModal({
                 step="any"
                 required
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setAmount(e.target.value);
+                  setOverrideExceeded(false);
+                }}
                 placeholder="Ex : 45000"
-                className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-sm font-mono font-bold text-gray-900 focus:ring-2 focus:ring-primary focus:outline-hidden"
+                className={`w-full bg-white border rounded-lg p-2.5 text-sm font-mono font-bold text-gray-900 focus:ring-2 focus:outline-hidden ${
+                  isOverBalance
+                    ? "border-amber-400 focus:ring-amber-400/30"
+                    : "border-gray-300 focus:ring-primary"
+                }`}
               />
             </div>
 
@@ -277,6 +387,40 @@ export default function SectionTransferModal({
             </div>
           </div>
 
+          {/* Over-balance Warning with Explicit Override Checkbox */}
+          {isOverBalance && sourcePool && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">
+                    {isAr
+                      ? "تنبيه: المبلغ يتجاوز الرصيد المتوفر!"
+                      : "Attention : montant supérieur au solde disponible !"}
+                  </p>
+                  <p className="text-[11px] text-amber-900 mt-0.5">
+                    {isAr
+                      ? `الرصيد المتراكم المتوفر في [${fromMeta.shortLabel}] هو ${formatDZD(sourcePool.available)} بينما المبلغ المدخل هو ${formatDZD(numAmount)}.`
+                      : `Le solde cumulé disponible de [${fromMeta.shortLabel}] est de ${formatDZD(sourcePool.available)}, inférieur aux ${formatDZD(numAmount)} saisis.`}
+                  </p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 pt-1.5 border-t border-amber-200 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={overrideExceeded}
+                  onChange={(e) => setOverrideExceeded(e.target.checked)}
+                  className="h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                />
+                <span>
+                  {isAr
+                    ? "أؤكد رغبتي في تنفيذ التحويل رغم تجاوز الرصيد المتوفر"
+                    : "Je confirme vouloir exécuter ce transfert malgré le dépassement du solde"}
+                </span>
+              </label>
+            </div>
+          )}
+
           {/* Optional Branch attribution */}
           {branches.length > 0 && (
             <div>
@@ -288,7 +432,7 @@ export default function SectionTransferModal({
                 onChange={(e) => setBranchId(e.target.value)}
                 className="w-full bg-white border border-gray-300 rounded-lg p-2 text-xs font-medium focus:ring-2 focus:ring-primary focus:outline-hidden"
               >
-                <option value="">{isAr ? "عام / غير محدد" : "Général / Non spécifié"}</option>
+                <option value="">{isAr ? "عام / جميع الفروع" : "Général / Toutes branches"}</option>
                 {branches.map((b) => (
                   <option key={b.id} value={String(b.id)}>
                     {b.name}
@@ -309,45 +453,39 @@ export default function SectionTransferModal({
               onChange={(e) => setReason(e.target.value)}
               placeholder={
                 isAr
-                  ? "مثال: تحويل اقتطاعات تصوير أساتذة شهر أكتوبر إلى الصندوق الأسود"
-                  : "Ex : Transfert des déductions photocopies enseignants du mois vers la Caisse Noire"
+                  ? "مثال: تحويل حقوق التسجيل أو اقتطاعات التصوير إلى الصندوق الأسود"
+                  : "Ex : Transfert des frais d'inscription ou déductions photocopies vers la Caisse Noire"
               }
               className="w-full bg-white border border-gray-300 rounded-lg p-2.5 text-xs text-gray-900 focus:ring-2 focus:ring-primary focus:outline-hidden"
             />
           </div>
 
-          {/* Real-time Impact Alert */}
-          {toSection === "CAISSE_NOIRE" && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-start gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">
-                  {isAr
-                    ? "تحديث فوري لـ الصندوق الأسود:"
-                    : "Mise à jour automatique de la Caisse Noire :"}
-                </p>
-                <p className="text-[11px] text-emerald-800 mt-0.5">
-                  {isAr
-                    ? `سيتم تسجيل إيداع تلقائي في الصندوق الأسود بقيمة +${Number(amount || 0).toLocaleString()} دج مما يرفع رصيده فورا.`
-                    : `Une opération de dépôt de +${Number(amount || 0).toLocaleString()} DZD sera automatiquement créée dans la Caisse Noire.`}
-                </p>
+          {/* Live Double-Entry Impact Summary */}
+          {numAmount > 0 && (
+            <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl text-xs text-emerald-950 space-y-1">
+              <div className="flex items-center gap-1.5 font-bold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>{isAr ? "الأثر الفوري على أرصدة الأقسام:" : "Impact immédiat sur les soldes :"}</span>
               </div>
-            </div>
-          )}
-
-          {fromSection === "CAISSE_NOIRE" && (
-            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-900 flex items-start gap-2">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">
-                  {isAr ? "خصم فوري من الصندوق الأسود:" : "Retrait automatique de la Caisse Noire :"}
-                </p>
-                <p className="text-[11px] text-rose-800 mt-0.5">
-                  {isAr
-                    ? `سيتم تسجيل عملية سحب من الصندوق الأسود بقيمة -${Number(amount || 0).toLocaleString()} دج.`
-                    : `Une opération de retrait de -${Number(amount || 0).toLocaleString()} DZD sera enregistrée dans la Caisse Noire.`}
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] font-mono pt-1">
+                <span className="text-rose-700 font-bold">
+                  {fromMeta.shortLabel} : -{formatDZD(numAmount)}
+                </span>
+                <span className="text-emerald-700 font-bold">
+                  {toMeta.shortLabel} : +{formatDZD(numAmount)}
+                </span>
               </div>
+              {(toSection === "CAISSE_NOIRE" || fromSection === "CAISSE_NOIRE") && (
+                <p className="text-[11px] text-emerald-800 pt-0.5">
+                  {toSection === "CAISSE_NOIRE"
+                    ? isAr
+                      ? "سيتم إنشاء عملية إيداع تلقائية متزامنة في سجل الصندوق الأسود."
+                      : "Un dépôt automatique synchronisé sera créé dans le journal de la Caisse Noire."
+                    : isAr
+                      ? "سيتم إنشاء عملية سحب تلقائية متزامنة في سجل الصندوق الأسود."
+                      : "Un retrait automatique synchronisé sera créé dans le journal de la Caisse Noire."}
+                </p>
+              )}
             </div>
           )}
 
@@ -361,7 +499,13 @@ export default function SectionTransferModal({
               variant="primary"
               size="md"
               type="submit"
-              disabled={isSubmitting || !amount || Number(amount) <= 0}
+              disabled={
+                isSubmitting ||
+                !amount ||
+                numAmount <= 0 ||
+                fromSection === toSection ||
+                (isOverBalance && !overrideExceeded)
+              }
               isLoading={isSubmitting}
               leftIcon={<ArrowRightLeft className="w-4 h-4" />}
               className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold cursor-pointer"

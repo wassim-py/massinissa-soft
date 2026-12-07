@@ -10,6 +10,7 @@ import { verifyCreditIsStillZeroJit } from "./whatsappUtils";
 
 import { revalidatePath } from "next/cache";
 import { revalidateFinancialRoutes } from "@/lib/revalidation";
+import { parseFinanceActionDate } from "@/lib/financeTreasury";
 
 const safeRevalidatePath = (path: string) => {
   try {
@@ -14362,6 +14363,8 @@ export const exportToExcel = async (
           [],
           ["TOTAL RECETTES BRUTES", revenueData.summary.grossRevenue, "100.0%"],
           ["REMBOURSEMENTS (REFUNDS - Déduits)", revenueData.summary.refunds, "-"],
+          ["MANQUES CONFIRMÉS (Déduits)", revenueData.summary.missing, "-"],
+          ["EXCÉDENTS CONFIRMÉS (Ajoutés)", revenueData.summary.surplus, "-"],
           ["RECETTE NETTE FINALE", revenueData.summary.netRevenue, "-"],
         ]);
 
@@ -14374,7 +14377,11 @@ export const exportToExcel = async (
         rowGross.font = { bold: true, color: { argb: "FF00B050" } };
         const rowRefunds = revSummarySheet.getRow(13);
         rowRefunds.font = { bold: true, color: { argb: "FFFF0000" } };
-        const rowNet = revSummarySheet.getRow(14);
+        const rowMissing = revSummarySheet.getRow(14);
+        rowMissing.font = { bold: true, color: { argb: "FFFF0000" } };
+        const rowSurplus = revSummarySheet.getRow(15);
+        rowSurplus.font = { bold: true, color: { argb: "FF00B050" } };
+        const rowNet = revSummarySheet.getRow(16);
         rowNet.font = { bold: true, size: 12, color: { argb: "FF0070C0" } };
 
         // --- Sheet 2: Évolution par Période (Timeline) ---
@@ -14389,6 +14396,8 @@ export const exportToExcel = async (
           { header: "Atelier/Formation", key: "atelierFormation", width: 22, style: { numFmt: '"DZD"#,##0.00' } },
           { header: "Total Brut", key: "grossRevenue", width: 20, style: { numFmt: '"DZD"#,##0.00' } },
           { header: "Remboursements", key: "refunds", width: 20, style: { numFmt: '"DZD"#,##0.00' } },
+          { header: "Manques", key: "missing", width: 18, style: { numFmt: '"DZD"#,##0.00' } },
+          { header: "Excédents", key: "surplus", width: 18, style: { numFmt: '"DZD"#,##0.00' } },
           { header: "Total Net", key: "netRevenue", width: 20, style: { numFmt: '"DZD"#,##0.00' } },
         ];
         timelineSheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -14405,6 +14414,8 @@ export const exportToExcel = async (
             atelierFormation: tRow.atelierFormation,
             grossRevenue: tRow.grossRevenue,
             refunds: tRow.refunds,
+            missing: tRow.missing,
+            surplus: tRow.surplus,
             netRevenue: tRow.netRevenue,
           });
         }
@@ -14615,7 +14626,7 @@ export async function recordPhotocopyChargeAction(formData: {
     }
 
     const recordedBy = session.userId || "admin";
-    const chargeDate = formData.date ? new Date(formData.date) : new Date();
+    const chargeDate = parseFinanceActionDate(formData.date);
 
     const charge = await prisma.photocopyCharge.create({
       data: {
@@ -14667,7 +14678,7 @@ export async function updatePhotocopyChargeAction(
         ...(formData.branchId ? { branchId: Number(formData.branchId) } : {}),
         ...(formData.pages !== undefined ? { pages: Number(formData.pages) } : {}),
         ...(formData.costAmount !== undefined ? { costAmount: new Prisma.Decimal(formData.costAmount) } : {}),
-        ...(formData.date ? { date: new Date(formData.date) } : {}),
+        ...(formData.date ? { date: parseFinanceActionDate(formData.date) } : {}),
       },
     });
 
@@ -14728,7 +14739,7 @@ export async function recordSalaryAdvanceAction(formData: {
       return { success: false, error: true, message: "غير مسموح بهذا الإجراء" };
     }
 
-    const advanceDate = formData.date ? new Date(formData.date) : new Date();
+    const advanceDate = parseFinanceActionDate(formData.date);
     const fundingSource = normalizeOutcomeFundingSource(formData.fundingSource);
     const amountNum = Number(formData.amount);
 
@@ -14797,7 +14808,7 @@ export async function updateSalaryAdvanceAction(
 
     const nextPersonId = formData.personId || existing.personId;
     const nextAmount = formData.amount !== undefined ? Number(formData.amount) : Number(existing.amount);
-    const nextDate = formData.date ? new Date(formData.date) : existing.date;
+    const nextDate = formData.date ? parseFinanceActionDate(formData.date) : existing.date;
     const nextRemarque = formData.remarque !== undefined ? formData.remarque?.trim() || null : existing.remarque;
     const nextFundingSource =
       formData.fundingSource !== undefined
@@ -15493,6 +15504,7 @@ export async function recordBookDropAction(formData: {
   newBookTitle?: string;
   levelId?: number;
   quantity: number;
+  branchId?: number;
 }) {
   try {
     const session = await getAuthSession();
@@ -15500,7 +15512,10 @@ export async function recordBookDropAction(formData: {
       return { success: false, error: true, message: "غير مصرح لك بهذا الإجراء." };
     }
 
-    const branchId = await getActiveBranchId();
+    const branchId =
+      session.isOwner && formData.branchId && Number(formData.branchId) > 0
+        ? Number(formData.branchId)
+        : await getActiveBranchId();
     const recordedBy = session.userId || session.rawRole || "admin";
     const quantity = Number(formData.quantity);
 

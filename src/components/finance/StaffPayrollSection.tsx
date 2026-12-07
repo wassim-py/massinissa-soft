@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState, startTransition } from "react";
+import React, { useEffect, useMemo, useRef, useState, startTransition } from "react";
 import Image from "next/image";
 import {
   UserCheck,
@@ -47,6 +47,7 @@ import {
   type OutcomeFundingSource,
 } from "@/lib/financeConstants";
 import { buildPrintableReportHtml } from "@/lib/printReportHtml";
+import { getAlgiersTodayDateString, getAlgiersDateInfo, formatAlgiersDate } from "@/lib/algiersDate";
 import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
@@ -100,6 +101,9 @@ interface StaffPayrollSectionProps {
   payrollLogs: StaffPayrollItem[];
   staffAdvances?: StaffAdvanceItem[];
   branches: Array<{ id: number; name: string }>;
+  selectedBranchId?: number | "all";
+  dateFrom?: string;
+  dateTo?: string;
   locale?: string;
 }
 
@@ -118,6 +122,9 @@ export default function StaffPayrollSection({
   payrollLogs,
   staffAdvances = [],
   branches,
+  selectedBranchId = "all",
+  dateFrom,
+  dateTo,
   locale: propLocale,
 }: StaffPayrollSectionProps) {
   const router = useRouter();
@@ -143,11 +150,14 @@ export default function StaffPayrollSection({
   const [advanceToDelete, setAdvanceToDelete] = useState<StaffAdvanceItem | null>(null);
   const [staffToDelete, setStaffToDelete] = useState<StaffItem | null>(null);
 
+  const defaultBranchVal = selectedBranchId === "all" ? "all" : String(selectedBranchId);
+  const algiersNow = getAlgiersDateInfo();
+
   // New staff form
   const [staffName, setStaffName] = useState("");
   const [roleTitle, setRoleTitle] = useState("");
   const [phone, setPhone] = useState("");
-  const [staffBranchId, setStaffBranchId] = useState<string>("all");
+  const [staffBranchId, setStaffBranchId] = useState<string>(defaultBranchVal);
   const [baseSalary, setBaseSalary] = useState("");
 
   // Edit staff form
@@ -160,13 +170,14 @@ export default function StaffPayrollSection({
 
   // Pay staff form
   const [selectedStaffId, setSelectedStaffId] = useState<string>("");
-  const [selectedMonth, setSelectedMonth] = useState<number>(new Date().getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
+  const [selectedMonth, setSelectedMonth] = useState<number>(algiersNow.month);
+  const [selectedYear, setSelectedYear] = useState<number>(algiersNow.year);
   const [payrollAmount, setPayrollAmount] = useState<string>("");
   const [payrollAdvance, setPayrollAdvance] = useState<string>("");
   const [payrollBonus, setPayrollBonus] = useState<string>("");
   const [payrollNotes, setPayrollNotes] = useState<string>("");
   const [payrollStatus, setPayrollStatus] = useState<"PAID" | "PENDING">("PAID");
+  const [payrollPaidAt, setPayrollPaidAt] = useState<string>(() => getAlgiersTodayDateString());
   const [payrollFundingSource, setPayrollFundingSource] = useState<OutcomeFundingSource>("SCHOOL_MONTH_BENEFICE");
   const [updateDefaultBaseSalary, setUpdateDefaultBaseSalary] = useState(false);
   const [editingPayrollId, setEditingPayrollId] = useState<number | null>(null);
@@ -174,9 +185,9 @@ export default function StaffPayrollSection({
   // Standalone advance form
   const [advanceStaffId, setAdvanceStaffId] = useState<string>("");
   const [advanceAmount, setAdvanceAmount] = useState<string>("");
-  const [advanceMonth, setAdvanceMonth] = useState<number>(new Date().getMonth() + 1);
-  const [advanceYear, setAdvanceYear] = useState<number>(new Date().getFullYear());
-  const [advanceDate, setAdvanceDate] = useState<string>(new Date().toISOString().split("T")[0]);
+  const [advanceMonth, setAdvanceMonth] = useState<number>(algiersNow.month);
+  const [advanceYear, setAdvanceYear] = useState<number>(algiersNow.year);
+  const [advanceDate, setAdvanceDate] = useState<string>(() => getAlgiersTodayDateString());
   const [advanceNotes, setAdvanceNotes] = useState<string>("");
   const [advanceFundingSource, setAdvanceFundingSource] = useState<OutcomeFundingSource>("SCHOOL_MONTH_BENEFICE");
   const [editingAdvanceId, setEditingAdvanceId] = useState<number | null>(null);
@@ -184,9 +195,15 @@ export default function StaffPayrollSection({
   // Report filters & PDF preview modal
   const [filterMonth, setFilterMonth] = useState<string>("all");
   const [filterYear, setFilterYear] = useState<string>("all");
-  const [filterBranch, setFilterBranch] = useState<string>("all");
+  const [filterBranch, setFilterBranch] = useState<string>(defaultBranchVal);
   const [filterStatus, setFilterStatus] = useState<"ALL" | "PAID" | "PENDING">("ALL");
   const [filterSource, setFilterSource] = useState<"ALL" | OutcomeFundingSource>("ALL");
+
+  // Keep branch filter and new-staff branch default synced with top-level RevenueFilterBar
+  useEffect(() => {
+    setFilterBranch(defaultBranchVal);
+    setStaffBranchId(defaultBranchVal);
+  }, [defaultBranchVal]);
   const [reportPreview, setReportPreview] = useState<{
     iframeHtml: string;
     downloadHtml: string;
@@ -215,8 +232,9 @@ export default function StaffPayrollSection({
   const handleOpenPayModal = (staff?: StaffItem) => {
     setEditingPayrollId(null);
     setUpdateDefaultBaseSalary(false);
-    const m = new Date().getMonth() + 1;
-    const y = new Date().getFullYear();
+    const nowInfo = getAlgiersDateInfo();
+    const m = nowInfo.month;
+    const y = nowInfo.year;
     setSelectedMonth(m);
     setSelectedYear(y);
 
@@ -238,6 +256,7 @@ export default function StaffPayrollSection({
     setPayrollBonus("");
     setPayrollNotes("");
     setPayrollStatus("PAID");
+    setPayrollPaidAt(getAlgiersTodayDateString());
     setPayrollFundingSource("SCHOOL_MONTH_BENEFICE");
     setIsPayrollModalOpen(true);
   };
@@ -252,6 +271,7 @@ export default function StaffPayrollSection({
     setPayrollAdvance(p.advance > 0 ? String(p.advance) : "");
     setPayrollBonus(p.bonus > 0 ? String(p.bonus) : "");
     setPayrollStatus((p.status as any) || "PAID");
+    setPayrollPaidAt(p.paidAt ? getAlgiersDateInfo(p.paidAt).dateStr : getAlgiersTodayDateString());
     setPayrollFundingSource(normalizeOutcomeFundingSource(p.fundingSource));
     setPayrollNotes(p.notes || "");
     setUpdateDefaultBaseSalary(false);
@@ -278,9 +298,10 @@ export default function StaffPayrollSection({
       setAdvanceStaffId(String(staffMembers[0].id));
     }
     setAdvanceAmount("");
-    setAdvanceMonth(new Date().getMonth() + 1);
-    setAdvanceYear(new Date().getFullYear());
-    setAdvanceDate(new Date().toISOString().split("T")[0]);
+    const nowInfo = getAlgiersDateInfo();
+    setAdvanceMonth(nowInfo.month);
+    setAdvanceYear(nowInfo.year);
+    setAdvanceDate(getAlgiersTodayDateString());
     setAdvanceNotes("");
     setAdvanceFundingSource("SCHOOL_MONTH_BENEFICE");
     setIsAdvanceModalOpen(true);
@@ -291,9 +312,10 @@ export default function StaffPayrollSection({
     setEditingAdvanceId(adv.id);
     setAdvanceStaffId(String(adv.staffMemberId));
     setAdvanceAmount(String(adv.amount));
-    setAdvanceMonth(adv.month || (new Date().getMonth() + 1));
-    setAdvanceYear(adv.year || new Date().getFullYear());
-    setAdvanceDate(new Date(adv.date).toISOString().split("T")[0]);
+    const advInfo = getAlgiersDateInfo(adv.date);
+    setAdvanceMonth(adv.month || advInfo.month);
+    setAdvanceYear(adv.year || advInfo.year);
+    setAdvanceDate(advInfo.dateStr);
     setAdvanceNotes(adv.notes || "");
     setAdvanceFundingSource(normalizeOutcomeFundingSource(adv.fundingSource));
     setIsAdvanceModalOpen(true);
@@ -420,6 +442,7 @@ export default function StaffPayrollSection({
           advance: Number(payrollAdvance || 0),
           bonus: Number(payrollBonus || 0),
           status: payrollStatus,
+          paidAt: payrollStatus === "PAID" ? payrollPaidAt : null,
           fundingSource: payrollFundingSource,
           notes: payrollNotes,
           updateDefaultBaseSalary,
@@ -433,6 +456,7 @@ export default function StaffPayrollSection({
           advance: Number(payrollAdvance || 0),
           bonus: Number(payrollBonus || 0),
           status: payrollStatus,
+          paidAt: payrollStatus === "PAID" ? payrollPaidAt : null,
           fundingSource: payrollFundingSource,
           notes: payrollNotes,
           updateDefaultBaseSalary,
@@ -690,8 +714,11 @@ export default function StaffPayrollSection({
 
   const filteredAdvances = useMemo(() => {
     return staffAdvances.filter((a) => {
-      if (filterMonth !== "all" && a.month && a.month !== Number(filterMonth)) return false;
-      if (filterYear !== "all" && a.year && a.year !== Number(filterYear)) return false;
+      const advInfo = getAlgiersDateInfo(a.date);
+      const effectiveMonth = a.month ?? advInfo.month;
+      const effectiveYear = a.year ?? advInfo.year;
+      if (filterMonth !== "all" && effectiveMonth !== Number(filterMonth)) return false;
+      if (filterYear !== "all" && effectiveYear !== Number(filterYear)) return false;
       if (
         filterSource !== "ALL" &&
         normalizeOutcomeFundingSource(a.fundingSource) !== filterSource
@@ -716,7 +743,11 @@ export default function StaffPayrollSection({
           ? `${MONTH_NAMES_FR[Number(filterMonth) - 1]} (Toutes années)`
           : filterYear !== "all"
             ? `Année ${filterYear}`
-            : "Toutes les périodes";
+            : dateFrom && dateTo
+              ? dateFrom === dateTo
+                ? `Journée du ${dateFrom}`
+                : `Du ${dateFrom} au ${dateTo}`
+              : "Toutes les périodes";
 
     const branchLabel =
       filterBranch === "all"
@@ -883,9 +914,16 @@ export default function StaffPayrollSection({
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-gray-900">
-                {t("staffManagement")}
-              </h3>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h3 className="text-sm font-bold text-gray-900">
+                  {t("staffManagement")}
+                </h3>
+                {dateFrom && dateTo && (
+                  <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-slate-700">
+                    {dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-muted">
                 {staffMembers.length} {locale === "ar" ? "موظف مسجل" : "membres actifs"}
               </p>
@@ -1285,7 +1323,7 @@ export default function StaffPayrollSection({
 
                           {/* Date */}
                           <td className="py-3 px-4 text-xs text-muted font-mono whitespace-nowrap">
-                            {p.paidAt ? new Date(p.paidAt).toLocaleDateString(numLocale) : "-"}
+                            {p.paidAt ? formatAlgiersDate(p.paidAt, numLocale) : "-"}
                           </td>
 
                           {/* Actions */}
@@ -1621,8 +1659,8 @@ export default function StaffPayrollSection({
                 )}
               </div>
 
-              {/* Status & Notes */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Status, Payment Date & Notes */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">{t("statusCol")}</label>
                   <select
@@ -1635,7 +1673,21 @@ export default function StaffPayrollSection({
                   </select>
                 </div>
 
-                <div>
+                {payrollStatus === "PAID" && (
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-700 mb-1">
+                      {locale === "ar" ? "تاريخ الدفع" : "Date de paiement"}
+                    </label>
+                    <input
+                      type="date"
+                      value={payrollPaidAt}
+                      onChange={(e) => setPayrollPaidAt(e.target.value)}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm font-mono focus:outline-hidden focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                    />
+                  </div>
+                )}
+
+                <div className={payrollStatus === "PAID" ? "sm:col-span-2" : ""}>
                   <label className="block text-xs font-semibold text-gray-700 mb-1">{t("paymentNotes")}</label>
                   <input
                     type="text"

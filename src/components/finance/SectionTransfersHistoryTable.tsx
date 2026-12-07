@@ -1,17 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   ArrowRightLeft,
   ArrowRight,
   Search,
-  Calendar,
-  User,
   Trash2,
   Loader2,
-  Building2,
   Plus,
-  Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -20,14 +16,17 @@ import {
   SectionTransferItem,
   deleteSectionTransferAction,
 } from "@/lib/financeActions";
-import { FINANCE_SECTIONS } from "@/lib/financeConstants";
-import { toast } from "sonner";
+import { FINANCE_SECTIONS, getFinanceSectionMeta } from "@/lib/financeConstants";
+import { formatAlgiersDate } from "@/lib/algiersDate";
+import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
 import { useLocale } from "next-intl";
 
 interface SectionTransfersHistoryTableProps {
   transfers: SectionTransferItem[];
   branches?: Array<{ id: number; name: string }>;
+  dateFrom?: string;
+  dateTo?: string;
   onOpenNewTransfer?: () => void;
   locale?: string;
 }
@@ -35,6 +34,8 @@ interface SectionTransfersHistoryTableProps {
 export default function SectionTransfersHistoryTable({
   transfers: initialTransfers,
   branches = [],
+  dateFrom,
+  dateTo,
   onOpenNewTransfer,
   locale: propLocale,
 }: SectionTransfersHistoryTableProps) {
@@ -48,26 +49,25 @@ export default function SectionTransfersHistoryTable({
   const [filterSection, setFilterSection] = useState("ALL");
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
+  // Keep table synced whenever server props refresh (e.g. after creating a transfer or changing dates)
+  useEffect(() => {
+    setTransfers(initialTransfers);
+  }, [initialTransfers]);
+
+  const branchNameMap = new Map(branches.map((b) => [b.id, b.name]));
+
   const formatDZD = (num: number) =>
     isAr
       ? `${num.toLocaleString("ar-DZ")} دج`
       : `${num.toLocaleString("fr-DZ")} DZD`;
 
   const getSectionBadge = (sectionId: string) => {
-    switch (sectionId) {
-      case "PHOTOCOPY_DEDUCTIONS":
-        return <Badge variant="warning" size="sm">{isAr ? "اقتطاعات التصوير" : "Déductions Photocopies"}</Badge>;
-      case "CAISSE_NOIRE":
-        return <Badge variant="secondary" size="sm">{isAr ? "الصندوق الأسود" : "Caisse Noire"}</Badge>;
-      case "FORMATION_INCOMES":
-        return <Badge variant="danger" size="sm">{isAr ? "مداخيل التكوين" : "Revenus Formations"}</Badge>;
-      case "INSCRIPTION_FEES":
-        return <Badge variant="success" size="sm">{isAr ? "حقوق التسجيل" : "Frais Inscription"}</Badge>;
-      case "FORMATION_BOOKS":
-        return <Badge variant="primary" size="sm">{isAr ? "كتب التكوين" : "Livres Formation"}</Badge>;
-      default:
-        return <Badge variant="neutral" size="sm">{sectionId}</Badge>;
-    }
+    const meta = getFinanceSectionMeta(sectionId, locale);
+    return (
+      <Badge variant={meta.badgeVariant} size="sm">
+        {meta.shortLabel}
+      </Badge>
+    );
   };
 
   const filteredTransfers = transfers.filter((t) => {
@@ -121,6 +121,11 @@ export default function SectionTransfersHistoryTable({
             <Badge variant="primary" size="sm">
               {filteredTransfers.length} {isAr ? "عملية" : "opération(s)"}
             </Badge>
+            {dateFrom && dateTo && (
+              <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-slate-700">
+                {dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`}
+              </span>
+            )}
           </div>
           <p className="text-xs text-muted mt-0.5">
             {isAr
@@ -184,6 +189,7 @@ export default function SectionTransfersHistoryTable({
               <th className="p-3 text-center">{isAr ? "من قسم" : "Section Source"}</th>
               <th className="p-3 text-center w-8"></th>
               <th className="p-3 text-center">{isAr ? "إلى قسم" : "Section Destination"}</th>
+              <th className="p-3 text-center">{isAr ? "الفرع" : "Branche"}</th>
               <th className="p-3 text-right">{isAr ? "المبلغ" : "Montant"}</th>
               <th className="p-3">{isAr ? "السبب / البيان" : "Motif / Remarque"}</th>
               <th className="p-3 text-center">{isAr ? "المسؤول" : "Enregistré par"}</th>
@@ -193,22 +199,29 @@ export default function SectionTransfersHistoryTable({
           <tbody className="divide-y divide-border">
             {filteredTransfers.length === 0 ? (
               <tr>
-                <td colSpan={8} className="p-8 text-center text-muted italic">
-                  {isAr ? "لا توجد تحويلات مسجلة بعد." : "Aucun transfert de fonds enregistré."}
+                <td colSpan={9} className="p-8 text-center text-muted italic">
+                  {isAr ? "لا توجد تحويلات مسجلة في هذه الفترة." : "Aucun transfert de fonds enregistré sur cette période."}
                 </td>
               </tr>
             ) : (
               filteredTransfers.map((t) => (
                 <tr key={t.id} className="hover:bg-surface-subtle/50 transition-colors">
-                  <td className="p-3 text-center font-mono text-gray-700">
-                    {new Date(t.date).toLocaleDateString(locale)}
+                  <td className="p-3 text-center font-mono text-gray-700 whitespace-nowrap">
+                    {formatAlgiersDate(t.date, isAr ? "ar-DZ" : "fr-DZ")}
                   </td>
                   <td className="p-3 text-center">{getSectionBadge(t.fromSection)}</td>
                   <td className="p-3 text-center text-muted">
                     <ArrowRight className="w-3.5 h-3.5 mx-auto rtl:rotate-180" />
                   </td>
                   <td className="p-3 text-center">{getSectionBadge(t.toSection)}</td>
-                  <td className="p-3 text-right font-mono font-bold text-gray-900 text-sm">
+                  <td className="p-3 text-center text-gray-700 whitespace-nowrap">
+                    {t.branchId
+                      ? branchNameMap.get(t.branchId) || `#${t.branchId}`
+                      : isAr
+                        ? "عام"
+                        : "Général"}
+                  </td>
+                  <td className="p-3 text-right font-mono font-bold text-gray-900 text-sm whitespace-nowrap" dir="ltr">
                     {formatDZD(t.amount)}
                   </td>
                   <td className="p-3 text-gray-700 max-w-xs truncate" title={t.reason || ""}>

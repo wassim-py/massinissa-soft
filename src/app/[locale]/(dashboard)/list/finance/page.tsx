@@ -1,10 +1,12 @@
 import nextDynamic from "next/dynamic";
 import BackButton from "@/components/BackButton";
 import prisma from "@/lib/prisma";
+import { Prisma } from "@prisma/client";
 import { getAuthSession, getActiveBranchId } from "@/lib/auth";
 import { getDailyRevenueDashboardData } from "@/lib/revenue";
 import { getOwnerPayrollOverview } from "@/lib/payroll";
-import Link from "next/link";
+import { getFinanceTreasurySummary } from "@/lib/financeTreasury";
+import { Link } from "@/i18n/navigation";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import {
@@ -45,7 +47,13 @@ const TransferredMoneySection = nextDynamic(() => import("@/components/finance/T
 import { getTranslations, getLocale } from "next-intl/server";
 import { getCaisseNoireSummary } from "@/lib/financeActions";
 import GlobalFinanceTopActions from "@/components/finance/GlobalFinanceTopActions";
-import { getAlgiersDayBounds } from "@/lib/algiersDate";
+import TreasurySectionBalancesPanel from "@/components/finance/TreasurySectionBalancesPanel";
+import RevenueFilterBar from "@/components/revenue/RevenueFilterBar";
+import {
+  getAlgiersDateInfo,
+  getAlgiersDayBounds,
+  getAlgiersTodayDateString,
+} from "@/lib/algiersDate";
 import { getPaymentTypeLabel } from "@/lib/voucherUtils";
 import { normalizeOutcomeFundingSource, getOutcomeFundingSourceMeta } from "@/lib/financeConstants";
 
@@ -56,6 +64,7 @@ interface PageProps {
   searchParams: Promise<{
     section?: "revenue" | "expenses" | "caisseNoire" | "payroll" | "staff" | "transfers";
     tab?: "runs" | "deductions" | "rates" | "overview" | "payslips" | "photocopy" | "advances";
+    subTab?: "STUDENTS" | "SECTIONS";
     dateFrom?: string;
     dateTo?: string;
     branchId?: string;
@@ -70,6 +79,8 @@ export default async function FinancePage(props: PageProps) {
   const session = await getAuthSession();
   const t = await getTranslations("finance");
   const locale = await getLocale();
+  const isAr = locale === "ar";
+  const numLocale = isAr ? "ar-DZ" : "fr-DZ";
 
   // Strict Phase 3 owner-only protection
   if (!session.can("view", "finance") || !session.isOwner) {
@@ -96,6 +107,7 @@ export default async function FinancePage(props: PageProps) {
   } else if (!session.isOwner) {
     selectedBranchParam = activeBranchId;
   }
+  const targetBranchId = selectedBranchParam !== "all" ? Number(selectedBranchParam) : undefined;
 
   // Active Section: revenue | expenses | caisseNoire | payroll | staff | transfers
   let activeSection: "revenue" | "expenses" | "caisseNoire" | "payroll" | "staff" | "transfers" = "revenue";
@@ -125,72 +137,157 @@ export default async function FinancePage(props: PageProps) {
   if (currentTab === "overview" || currentTab === "payslips") currentTab = "runs";
   if (currentTab === "photocopy" || currentTab === "advances") currentTab = "deductions";
 
-  const effectiveDateFrom = searchParams.dateFrom || (searchParams as any).date;
-  const effectiveDateTo = searchParams.dateTo || (searchParams as any).date;
+  // Resolve authoritative Africa/Algiers period range up front so EVERY query on the page uses identical bounds
+  const algiersToday = getAlgiersDateInfo();
+  const defaultDateTo = getAlgiersTodayDateString();
+  const defaultDateFrom = `${algiersToday.year}-${String(algiersToday.month).padStart(2, "0")}-01`;
 
-  // Fetch Common Data + Top KPIs Revenue Data in ONE parallel batch (skipping tab-only queries when inactive)
+  let periodDateFromStr = searchParams.dateFrom || (searchParams as any).date || "";
+  let periodDateToStr = searchParams.dateTo || (searchParams as any).date || "";
+
+  if (!periodDateFromStr && !periodDateToStr) {
+    periodDateFromStr = defaultDateFrom;
+    periodDateToStr = defaultDateTo;
+  } else if (!periodDateFromStr && periodDateToStr) {
+    periodDateFromStr = periodDateToStr;
+  } else if (periodDateFromStr && !periodDateToStr) {
+    periodDateToStr = periodDateFromStr;
+  }
+
+  if (periodDateFromStr > periodDateToStr) {
+    const tmp = periodDateFromStr;
+    periodDateFromStr = periodDateToStr;
+    periodDateToStr = tmp;
+  }
+
+  const periodStartUtc = getAlgiersDayBounds(periodDateFromStr).startUtc;
+  const periodEndUtc = getAlgiersDayBounds(periodDateToStr).endUtc;
+  const periodRangeLabel =
+    periodDateFromStr === periodDateToStr
+      ? periodDateFromStr
+      : `${periodDateFromStr} → ${periodDateToStr}`;
+
+  const [fromYearNum, fromMonthNum] = periodDateFromStr.split("-").map(Number);
+  const [toYearNum, toMonthNum] = periodDateToStr.split("-").map(Number);
+
+  // Build Pending StaffPayroll month/year filter overlapping [fromYear/fromMonth .. toYear/toMonth]
+  const staffPendingMonthFilter: Prisma.StaffPayrollWhereInput =
+    fromYearNum === toYearNum
+      ? {
+          status: "PENDING",
+          year: fromYearNum,
+          month: { gte: fromMonthNum, lte: toMonthNum },
+        }
+      : {
+          status: "PENDING",
+          OR: [
+            { year: fromYearNum, month: { gte: fromMonthNum } },
+            { year: { gt: fromYearNum, lt: toYearNum } },
+            { year: toYearNum, month: { lte: toMonthNum } },
+          ],
+        };
+
+  // Fetch Core Data (Revenue + Unified Treasury + Active Section data) in ONE parallel batch
   const [
+    allBranchesData,
+    dashboardData,
+    treasurySummary,
     rawDailyExpenses,
     caisseNoireData,
     rawStaffMembers,
     rawStaffPayrolls,
     rawStaffAdvances,
-    allBranchesData,
     rawSectionTransfers,
-    dashboardData,
   ] = await Promise.all([
-    prisma.dailyExpense.findMany({
-      include: { branch: { select: { id: true, name: true } } },
-      orderBy: { date: "desc" },
+    import("@/lib/cachedReferenceData").then((m) => m.getCachedBranches()),
+    getDailyRevenueDashboardData({
+      branchId: selectedBranchParam,
+      dateFrom: periodDateFromStr,
+      dateTo: periodDateToStr,
+      periodMode: searchParams.periodMode || "daily",
     }),
-    getCaisseNoireSummary(),
+    getFinanceTreasurySummary({
+      dateFrom: periodDateFromStr,
+      dateTo: periodDateToStr,
+      branchId: selectedBranchParam,
+    }),
+    activeSection === "expenses"
+      ? prisma.dailyExpense.findMany({
+          where: {
+            date: { gte: periodStartUtc, lte: periodEndUtc },
+            ...(targetBranchId ? { branchId: targetBranchId } : {}),
+          },
+          include: { branch: { select: { id: true, name: true } } },
+          orderBy: [{ date: "desc" }, { id: "desc" }],
+        })
+      : Promise.resolve([]),
+    activeSection === "caisseNoire"
+      ? getCaisseNoireSummary({
+          dateFrom: periodDateFromStr,
+          dateTo: periodDateToStr,
+        })
+      : Promise.resolve(null),
     activeSection === "staff"
       ? prisma.staffMember.findMany({
+          where: targetBranchId ? { branchId: targetBranchId } : undefined,
           include: { branch: { select: { id: true, name: true } } },
           orderBy: { name: "asc" },
         })
       : Promise.resolve([]),
-    prisma.staffPayroll.findMany({
-      include: {
-        staffMember: {
-          select: {
-            name: true,
-            roleTitle: true,
-            phone: true,
-            branchId: true,
-            branch: { select: { name: true } },
-          },
-        },
-      },
-      orderBy: [{ year: "desc" }, { month: "desc" }],
-    }),
     activeSection === "staff"
-      ? prisma.staffAdvance.findMany({
+      ? prisma.staffPayroll.findMany({
+          where: {
+            AND: [
+              ...(targetBranchId ? [{ staffMember: { branchId: targetBranchId } }] : []),
+              {
+                OR: [
+                  { status: "PAID", paidAt: { gte: periodStartUtc, lte: periodEndUtc } },
+                  staffPendingMonthFilter,
+                ],
+              },
+            ],
+          },
           include: {
             staffMember: {
               select: {
                 name: true,
                 roleTitle: true,
+                phone: true,
+                branchId: true,
+                branch: { select: { name: true } },
               },
             },
           },
-          orderBy: { date: "desc" },
-          take: 100,
+          orderBy: [{ paidAt: "desc" }, { year: "desc" }, { month: "desc" }],
         })
       : Promise.resolve([]),
-    import("@/lib/cachedReferenceData").then((m) => m.getCachedBranches()),
-    activeSection === "caisseNoire" || activeSection === "revenue" || activeSection === "expenses"
+    activeSection === "staff"
+      ? prisma.staffAdvance.findMany({
+          where: {
+            date: { gte: periodStartUtc, lte: periodEndUtc },
+            ...(targetBranchId ? { staffMember: { branchId: targetBranchId } } : {}),
+          },
+          include: {
+            staffMember: {
+              select: {
+                name: true,
+                roleTitle: true,
+                branchId: true,
+              },
+            },
+          },
+          orderBy: [{ date: "desc" }, { id: "desc" }],
+        })
+      : Promise.resolve([]),
+    activeSection === "transfers"
       ? prisma.sectionTransfer.findMany({
-          orderBy: { date: "desc" },
-          take: 100,
+          where: {
+            date: { gte: periodStartUtc, lte: periodEndUtc },
+            ...(targetBranchId ? { branchId: targetBranchId } : {}),
+          },
+          orderBy: [{ date: "desc" }, { id: "desc" }],
         })
       : Promise.resolve([]),
-    getDailyRevenueDashboardData({
-      branchId: selectedBranchParam,
-      dateFrom: effectiveDateFrom,
-      dateTo: effectiveDateTo,
-      periodMode: searchParams.periodMode || "daily",
-    }),
   ]);
 
   const formattedExpenses = rawDailyExpenses.map((e) => ({
@@ -262,7 +359,7 @@ export default async function FinancePage(props: PageProps) {
     createdAt: st.createdAt.toISOString(),
   }));
 
-  // Payroll data (dashboardData already fetched in parallel above)
+  // Section 2: Payroll data (strictly date-range & branch filtered)
   let overviewData: any = {
     totalRevenue: 0,
     totalGrossPayroll: 0,
@@ -283,49 +380,72 @@ export default async function FinancePage(props: PageProps) {
   const teacherMap = new Map<string, string>();
 
   if (activeSection === "payroll") {
-    const now = new Date();
-    const firstDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1, 0, 0, 0, 0));
-    const lastDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0, 23, 59, 59, 999));
-
-    const startDate = effectiveDateFrom ? new Date(effectiveDateFrom) : firstDay;
-    startDate.setUTCHours(0, 0, 0, 0);
-    const endDate = effectiveDateTo ? new Date(effectiveDateTo) : lastDay;
-    endDate.setUTCHours(23, 59, 59, 999);
-
     if (currentTab === "runs") {
+      // Confirmed/Paid slips filtered by payment date (paidAt), with periodEnd fallback for legacy null paidAt;
+      // Draft slips included when their PayrollRun period overlaps the selected date range.
+      const payslipWhere: Prisma.PayslipWhereInput = {
+        personType: "TEACHER",
+        ...(targetBranchId
+          ? { PayslipBranchLine: { some: { branchId: targetBranchId } } }
+          : {}),
+        OR: [
+          {
+            PayrollRun: { status: { in: ["PAID", "VALIDATED", "CONFIRMED"] } },
+            paidAt: { gte: periodStartUtc, lte: periodEndUtc },
+          },
+          {
+            paidAt: null,
+            PayrollRun: {
+              status: { in: ["PAID", "VALIDATED", "CONFIRMED"] },
+              periodEnd: { gte: periodStartUtc, lte: periodEndUtc },
+            },
+          },
+          {
+            PayrollRun: {
+              status: "DRAFT",
+              periodEnd: { gte: periodStartUtc },
+              periodStart: { lte: periodEndUtc },
+            },
+          },
+        ],
+      };
+
       const [rawOverview, rawPayslips, teacherList] = await Promise.all([
-        getOwnerPayrollOverview(startDate, endDate),
+        getOwnerPayrollOverview(periodStartUtc, periodEndUtc),
         prisma.payslip.findMany({
-          where: { personType: "TEACHER" },
-          orderBy: { id: "desc" },
+          where: payslipWhere,
+          orderBy: [{ paidAt: "desc" }, { id: "desc" }],
           include: {
             PayrollRun: { select: { periodStart: true, periodEnd: true, status: true } },
             PayslipBranchLine: {
               include: { Branch: { select: { id: true, name: true } } },
             },
           },
-          take: 500,
         }),
         prisma.teacher.findMany({ select: { id: true, name: true } }),
       ]);
 
       const advanceRangeStart = rawPayslips.reduce(
         (min, p) => (p.PayrollRun.periodStart < min ? p.PayrollRun.periodStart : min),
-        startDate
+        periodStartUtc
       );
       const advanceRangeEnd = rawPayslips.reduce(
         (max, p) => (p.PayrollRun.periodEnd > max ? p.PayrollRun.periodEnd : max),
-        endDate
+        periodEndUtc
       );
-      const rawAdvances = await prisma.salaryAdvance.findMany({
-        where: {
-          date: {
-            gte: advanceRangeStart,
-            lte: advanceRangeEnd,
-          },
-        },
-        orderBy: { date: "asc" },
-      });
+      const rawAdvances =
+        rawPayslips.length > 0
+          ? await prisma.salaryAdvance.findMany({
+              where: {
+                personId: { in: Array.from(new Set(rawPayslips.map((p) => p.personId))) },
+                date: {
+                  gte: advanceRangeStart,
+                  lte: advanceRangeEnd,
+                },
+              },
+              orderBy: { date: "asc" },
+            })
+          : [];
 
       overviewData = rawOverview;
       payrollRuns = [];
@@ -334,58 +454,87 @@ export default async function FinancePage(props: PageProps) {
       financialReport = null;
       teacherList.forEach((tItem) => teacherMap.set(tItem.id, tItem.name));
     } else if (currentTab === "deductions") {
-      const [rawPhotocopy, rawAdvances, teacherList, branchList] = await Promise.all([
+      const [rawPhotocopy, rawAdvances, teacherList, branchTeacherLinks] = await Promise.all([
         prisma.photocopyCharge.findMany({
-          orderBy: { date: "desc" },
+          where: {
+            date: { gte: periodStartUtc, lte: periodEndUtc },
+            ...(targetBranchId ? { branchId: targetBranchId } : {}),
+          },
+          orderBy: [{ date: "desc" }, { id: "desc" }],
           include: {
             Branch: { select: { id: true, name: true } },
             Teacher: { select: { id: true, name: true } },
           },
-          take: 100,
         }),
         prisma.salaryAdvance.findMany({
-          orderBy: { date: "desc" },
-          take: 100,
-        }),
-        prisma.teacher.findMany({ select: { id: true, name: true, photocopyRatePerPage: true }, orderBy: { name: "asc" } }),
-        Promise.resolve(allBranchesData),
-      ]);
-
-      photocopyCharges = rawPhotocopy;
-      salaryAdvances = rawAdvances;
-      teachers = teacherList;
-      branches = branchList;
-      teacherList.forEach((tItem) => teacherMap.set(tItem.id, tItem.name));
-    } else if (currentTab === "rates") {
-      const [teacherList, branchList] = await Promise.all([
-        prisma.teacher.findMany({
-          include: {
-            TeacherBranch: {
-              include: { Branch: { select: { id: true, name: true } } },
-            },
-            TeacherPayRate: {
-              orderBy: { effectiveFrom: "desc" },
-              take: 1,
-            },
+          where: {
+            date: { gte: periodStartUtc, lte: periodEndUtc },
           },
+          orderBy: [{ date: "desc" }, { id: "desc" }],
+        }),
+        prisma.teacher.findMany({
+          select: { id: true, name: true, photocopyRatePerPage: true },
           orderBy: { name: "asc" },
         }),
-        Promise.resolve(allBranchesData),
+        targetBranchId
+          ? prisma.teacherBranch.findMany({
+              where: { branchId: targetBranchId },
+              select: { teacherId: true },
+            })
+          : Promise.resolve([]),
       ]);
 
+      const branchTeacherIds = targetBranchId
+        ? new Set(branchTeacherLinks.map((tb) => tb.teacherId))
+        : null;
+
+      photocopyCharges = rawPhotocopy;
+      salaryAdvances = branchTeacherIds
+        ? rawAdvances.filter((a) => branchTeacherIds.has(a.personId))
+        : rawAdvances;
       teachers = teacherList;
-      branches = branchList;
+      branches = allBranchesData;
+      teacherList.forEach((tItem) => teacherMap.set(tItem.id, tItem.name));
+    } else if (currentTab === "rates") {
+      const teacherList = await prisma.teacher.findMany({
+        where: targetBranchId
+          ? { TeacherBranch: { some: { branchId: targetBranchId } } }
+          : undefined,
+        include: {
+          TeacherBranch: {
+            include: { Branch: { select: { id: true, name: true } } },
+          },
+          TeacherPayRate: {
+            orderBy: { effectiveFrom: "desc" },
+            take: 1,
+          },
+        },
+        orderBy: { name: "asc" },
+      });
+
+      teachers = teacherList;
+      branches = allBranchesData;
     }
   }
 
-  // Transfers data
+  // Section 6: Student & Cross-Branch Transfers (strictly date-range & branch filtered)
   let formattedTransfers: any[] = [];
   if (activeSection === "transfers") {
     const branchMap = new Map(allBranchesData.map((b) => [b.id, b.name]));
 
-    // Filter cross-branch vouchers directly in SQL instead of loading every voucher in the database
     const [rawTransfers, crossBranchVoucherIdRows] = await Promise.all([
       prisma.enrollmentTransfer.findMany({
+        where: {
+          transferredAt: { gte: periodStartUtc, lte: periodEndUtc },
+          ...(targetBranchId
+            ? {
+                OR: [
+                  { fromEnrollment: { class: { branchId: targetBranchId } } },
+                  { toEnrollment: { class: { branchId: targetBranchId } } },
+                ],
+              }
+            : {}),
+        },
         include: {
           fromEnrollment: {
             include: {
@@ -402,14 +551,30 @@ export default async function FinancePage(props: PageProps) {
         },
         orderBy: { transferredAt: "desc" },
       }),
-      prisma.$queryRaw<Array<{ id: number }>>`
-        SELECT id
-        FROM "Voucher"
-        WHERE "isVoided" = false
-          AND amount > 0
-          AND "issuingBranchId" <> "targetBranchId"
-        ORDER BY "issuedAt" DESC
-      `,
+      targetBranchId
+        ? prisma.$queryRaw<Array<{ id: number }>>`
+            SELECT id
+            FROM "Voucher"
+            WHERE "isVoided" = false
+              AND "isRefund" = false
+              AND amount > 0
+              AND "issuingBranchId" <> "targetBranchId"
+              AND "issuedAt" >= ${periodStartUtc}
+              AND "issuedAt" <= ${periodEndUtc}
+              AND ("issuingBranchId" = ${targetBranchId} OR "targetBranchId" = ${targetBranchId})
+            ORDER BY "issuedAt" DESC
+          `
+        : prisma.$queryRaw<Array<{ id: number }>>`
+            SELECT id
+            FROM "Voucher"
+            WHERE "isVoided" = false
+              AND "isRefund" = false
+              AND amount > 0
+              AND "issuingBranchId" <> "targetBranchId"
+              AND "issuedAt" >= ${periodStartUtc}
+              AND "issuedAt" <= ${periodEndUtc}
+            ORDER BY "issuedAt" DESC
+          `,
     ]);
 
     const crossBranchIds = crossBranchVoucherIdRows.map((r) => r.id);
@@ -453,7 +618,7 @@ export default async function FinancePage(props: PageProps) {
       const groupName = v.class?.name || v.workshop?.title || "—";
       const paymentTypeLabel = getPaymentTypeLabel(v.paymentType, locale);
       const noteLabel =
-        locale === "ar"
+        isAr
           ? `وصل #${v.number} (${paymentTypeLabel}) - دفعة بين الفروع`
           : `Reçu #${v.number} (${paymentTypeLabel}) - Paiement inter-branches`;
 
@@ -484,96 +649,23 @@ export default async function FinancePage(props: PageProps) {
     });
   }
 
-  // Selected period bounds anchored strictly to Africa/Algiers from dashboardData
-  const periodDateFromStr = dashboardData.dateFrom;
-  const periodDateToStr = dashboardData.dateTo;
-  const periodStartUtc = getAlgiersDayBounds(periodDateFromStr).startUtc;
-  const periodEndUtc = getAlgiersDayBounds(periodDateToStr).endUtc;
-  const isSingleDaySelection = periodDateFromStr === periodDateToStr;
+  // Authoritative Top KPIs (strictly date-range & branch-based, per owner accounting rules)
+  const netRevenueSum = Number(dashboardData?.summary?.netRevenue || 0);
+  const grossRevenueSum = Number(dashboardData?.summary?.grossRevenue || 0);
+  const refundsSum = Number(dashboardData?.summary?.refunds || 0);
+  const missingSum = Number(dashboardData?.summary?.missing || 0);
+  const surplusSum = Number(dashboardData?.summary?.surplus || 0);
+  const hasRevenueAdjustments = refundsSum > 0 || missingSum > 0 || surplusSum > 0;
 
-  const [fromYearNum, fromMonthNum] = periodDateFromStr.split("-").map(Number);
-  const [toYearNum, toMonthNum] = periodDateToStr.split("-").map(Number);
-  const fromYearMonth = fromYearNum * 12 + fromMonthNum;
-  const toYearMonth = toYearNum * 12 + toMonthNum;
+  // Operating school cashout (SCHOOL_MONTH_BENEFICE + INSCRIPTION_FEES; CAISSE_NOIRE tracked separately)
+  const totalOperatingCashout = treasurySummary.outcomes.totalOperatingCashout;
+  const totalCaisseNoireOutcomes = treasurySummary.outcomes.totalCaisseNoireOutcomes;
+  const expensesBySource = treasurySummary.outcomes.bySource;
+  const netProfitSum = netRevenueSum - totalOperatingCashout;
 
-  const expensesBySource = {
-    SCHOOL_MONTH_BENEFICE: 0,
-    INSCRIPTION_FEES: 0,
-    CAISSE_NOIRE: 0,
-  };
-
-  const filteredPeriodExpenses = formattedExpenses.filter((e) => {
-    const d = new Date(e.date);
-    const inDateRange = d >= periodStartUtc && d <= periodEndUtc;
-    const inBranch = selectedBranchParam === "all" || e.branchId === selectedBranchParam;
-    return inDateRange && inBranch;
-  });
-
-  const totalDailyExpensesSum = filteredPeriodExpenses.reduce((sum, e) => {
-    expensesBySource[e.fundingSource] += e.amount;
-    return sum + e.amount;
-  }, 0);
-
-  const filteredPeriodStaffPayrolls = formattedStaffPayrolls.filter((p) => {
-    if (p.status !== "PAID") return false;
-    if (selectedBranchParam !== "all" && p.branchId !== selectedBranchParam) return false;
-    if (isSingleDaySelection) {
-      return Boolean(p.paidAt && new Date(p.paidAt) >= periodStartUtc && new Date(p.paidAt) <= periodEndUtc);
-    }
-    const ym = p.year * 12 + p.month;
-    return ym >= fromYearMonth && ym <= toYearMonth;
-  });
-
-  const totalStaffPayrollSum = filteredPeriodStaffPayrolls.reduce((sum, p) => {
-    const net = Math.max(0, p.amount - (p.advance || 0) + (p.bonus || 0));
-    expensesBySource[p.fundingSource] += net;
-    return sum + net;
-  }, 0);
-
-  // Confirmed Teacher Payslips (PAID/VALIDATED/CONFIRMED) filtered strictly by selected period & branch
-  const confirmedTeacherPayslips = await prisma.payslip.findMany({
-    where: {
-      personType: "TEACHER",
-      PayrollRun: {
-        status: { in: ["PAID", "VALIDATED", "CONFIRMED"] },
-        ...(isSingleDaySelection
-          ? { periodEnd: { gte: periodStartUtc, lte: periodEndUtc } }
-          : {
-              periodEnd: { gte: periodStartUtc },
-              periodStart: { lte: periodEndUtc },
-            }),
-      },
-    },
-    select: {
-      netAmount: true,
-      fundingSource: true,
-      PayslipBranchLine: {
-        select: {
-          branchId: true,
-          amount: true,
-        },
-      },
-    },
-  });
-
-  const totalTeacherPayrollSum = confirmedTeacherPayslips.reduce((sum, p) => {
-    const fullNet = Number(p.netAmount);
-    let effectiveAmount = fullNet;
-    if (selectedBranchParam !== "all") {
-      const allLinesTotal = p.PayslipBranchLine.reduce((acc, bl) => acc + Number(bl.amount), 0);
-      const branchLineTotal = p.PayslipBranchLine
-        .filter((bl) => bl.branchId === selectedBranchParam)
-        .reduce((acc, bl) => acc + Number(bl.amount), 0);
-      effectiveAmount = allLinesTotal > 0 ? fullNet * (branchLineTotal / allLinesTotal) : 0;
-    }
-    const src = normalizeOutcomeFundingSource((p as any).fundingSource);
-    expensesBySource[src] += effectiveAmount;
-    return sum + effectiveAmount;
-  }, 0);
-
-  const totalRevenueSum = Number(dashboardData?.summary?.grossRevenue || 0);
-  const totalAllDecaissed = totalDailyExpensesSum + totalStaffPayrollSum + totalTeacherPayrollSum;
-  const netProfitSum = totalRevenueSum - totalAllDecaissed;
+  const cnPeriodBalance = treasurySummary.caisseNoire.netBalance;
+  const cnPeriodDeposited = treasurySummary.caisseNoire.totalDeposited;
+  const cnPeriodWithdrawn = treasurySummary.caisseNoire.totalWithdrawn;
 
   const buildSectionHref = (section: string, extra?: Record<string, string>) => {
     const qs = new URLSearchParams();
@@ -614,8 +706,8 @@ export default async function FinancePage(props: PageProps) {
           <GlobalFinanceTopActions
             branches={allBranchesData}
             initialBranchId={String(selectedBranchParam)}
-            initialDateFrom={effectiveDateFrom || dashboardData?.dateFrom}
-            initialDateTo={effectiveDateTo || dashboardData?.dateTo}
+            initialDateFrom={periodDateFromStr}
+            initialDateTo={periodDateToStr}
             locale={locale}
           />
 
@@ -691,14 +783,27 @@ export default async function FinancePage(props: PageProps) {
         </div>
       </Card>
 
-      {/* Top 4 KPI Cards (Bilingual Layout) */}
+      {/* Unified Page-Level Date Range & Branch Filter Bar (applies to ALL 6 sections & KPIs) */}
+      <RevenueFilterBar
+        branches={allBranchesData}
+        selectedBranchId={selectedBranchParam}
+        periodMode={dashboardData.periodMode}
+        dateFrom={periodDateFromStr}
+        dateTo={periodDateToStr}
+        showExportButton={activeSection === "revenue"}
+      />
+
+      {/* Top 4 KPI Cards (Strictly Date-Range & Branch Synchronized) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Card 1: Chiffre d'Affaires */}
+        {/* Card 1: Revenu Net */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-muted uppercase tracking-wider">
-              {t("turnover")}
-            </span>
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+                {t("netRevenueCardTitle")}
+              </span>
+              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+            </div>
             <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
               <TrendingUp className="w-5 h-5" />
             </div>
@@ -709,26 +814,44 @@ export default async function FinancePage(props: PageProps) {
               className="inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono text-gray-900 tabular-nums"
             >
               <span className="text-xl xl:text-2xl whitespace-nowrap">
-                {totalRevenueSum.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")}
+                {Math.round(netRevenueSum).toLocaleString(numLocale)}
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
             <p className="text-form-helper text-muted mt-1">{t("turnoverDesc")}</p>
+            {hasRevenueAdjustments && (
+              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+                <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                  {isAr ? "خام:" : "Brut:"} {Math.round(grossRevenueSum).toLocaleString(numLocale)}
+                </span>
+                {refundsSum > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
+                    {isAr ? "استرجاع:" : "Remb:"} -{Math.round(refundsSum).toLocaleString(numLocale)}
+                  </span>
+                )}
+                {missingSum > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
+                    {isAr ? "عجز:" : "Manque:"} -{Math.round(missingSum).toLocaleString(numLocale)}
+                  </span>
+                )}
+                {surplusSum > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                    {isAr ? "فائض:" : "Surplus:"} +{Math.round(surplusSum).toLocaleString(numLocale)}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </Card>
 
-        {/* Card 2: Dépenses Totales */}
+        {/* Card 2: Dépenses Totales (École — Operating Cashouts) */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-col min-w-0">
               <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 {t("totalExpensesLabel")}
               </span>
-              <span className="text-[10px] font-mono text-muted">
-                {periodDateFromStr === periodDateToStr
-                  ? periodDateFromStr
-                  : `${periodDateFromStr} → ${periodDateToStr}`}
-              </span>
+              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
             <div className="w-9 h-9 rounded-xl bg-danger-light/50 text-danger flex items-center justify-center shrink-0">
               <TrendingDown className="w-5 h-5" />
@@ -740,14 +863,14 @@ export default async function FinancePage(props: PageProps) {
               className="inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono text-danger tabular-nums"
             >
               <span className="text-xl xl:text-2xl whitespace-nowrap">
-                - {Math.round(totalAllDecaissed).toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")}
+                - {Math.round(totalOperatingCashout).toLocaleString(numLocale)}
               </span>
               <span className="text-xs font-normal text-danger-soft whitespace-nowrap">{t("currency")}</span>
             </div>
             <p className="text-form-helper text-muted mt-1">{t("totalExpensesDesc")}</p>
-            {totalAllDecaissed > 0 && (
+            {(totalOperatingCashout > 0 || totalCaisseNoireOutcomes > 0) && (
               <div className="flex flex-wrap gap-1.5 mt-2">
-                {(["SCHOOL_MONTH_BENEFICE", "INSCRIPTION_FEES", "CAISSE_NOIRE"] as const)
+                {(["SCHOOL_MONTH_BENEFICE", "INSCRIPTION_FEES"] as const)
                   .filter((k) => expensesBySource[k] > 0)
                   .map((k) => {
                     const meta = getOutcomeFundingSourceMeta(k, locale);
@@ -756,10 +879,23 @@ export default async function FinancePage(props: PageProps) {
                         key={k}
                         className={`text-[10px] font-medium px-1.5 py-0.5 rounded border ${meta.pillClass}`}
                       >
-                        {meta.shortLabel}: {Math.round(expensesBySource[k]).toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")}
+                        {meta.shortLabel}: {Math.round(expensesBySource[k]).toLocaleString(numLocale)}
                       </span>
                     );
                   })}
+                {totalCaisseNoireOutcomes > 0 && (
+                  <span
+                    className="text-[10px] font-medium px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200"
+                    title={
+                      isAr
+                        ? "مخصومة من الصندوق الأسود ولا تخصم من أرباح المدرسة"
+                        : "Déduite de la Caisse Noire uniquement (hors bénéfice école)"
+                    }
+                  >
+                    {isAr ? "الصندوق الأسود (منفصل):" : "Caisse Noire (séparé) :"}{" "}
+                    {Math.round(totalCaisseNoireOutcomes).toLocaleString(numLocale)}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -768,9 +904,12 @@ export default async function FinancePage(props: PageProps) {
         {/* Card 3: Bénéfice Net */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-muted uppercase tracking-wider">
-              {t("netProfit")}
-            </span>
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+                {t("netProfit")}
+              </span>
+              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+            </div>
             <div className="w-9 h-9 rounded-xl bg-success-light/50 text-success flex items-center justify-center shrink-0">
               <Coins className="w-5 h-5" />
             </div>
@@ -781,20 +920,31 @@ export default async function FinancePage(props: PageProps) {
               className={`inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${netProfitSum >= 0 ? "text-success-text" : "text-danger"}`}
             >
               <span className="text-xl xl:text-2xl whitespace-nowrap">
-                {netProfitSum.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")}
+                {Math.round(netProfitSum).toLocaleString(numLocale)}
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
             <p className="text-form-helper text-muted mt-1">{t("netProfitDesc")}</p>
+            {treasurySummary.transferredToCaisseNoire > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200 font-mono">
+                  {isAr ? "حُوّل للصندوق الأسود:" : "Transféré → Caisse Noire :"}{" "}
+                  {Math.round(treasurySummary.transferredToCaisseNoire).toLocaleString(numLocale)}
+                </span>
+              </div>
+            )}
           </div>
         </Card>
 
-        {/* Card 4: Caisse Noire */}
+        {/* Card 4: Caisse Noire (Strictly Period-Only: Deposits - Withdrawals) */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-muted uppercase tracking-wider">
-              {t("caisseNoireBalance")}
-            </span>
+            <div className="flex flex-col min-w-0">
+              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+                {t("caisseNoireBalance")}
+              </span>
+              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+            </div>
             <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
               <Wallet className="w-5 h-5" />
             </div>
@@ -802,24 +952,49 @@ export default async function FinancePage(props: PageProps) {
           <div className="mt-4 min-w-0">
             <div
               dir="ltr"
-              className="inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono text-gray-900 tabular-nums"
+              className={`inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${
+                cnPeriodBalance < 0 ? "text-danger" : "text-gray-900"
+              }`}
             >
               <span className="text-xl xl:text-2xl whitespace-nowrap">
-                {caisseNoireData.balance.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")}
+                {Math.round(cnPeriodBalance).toLocaleString(numLocale)}
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1">{t("caisseNoireDesc")}</p>
+            <p className="text-form-helper text-muted mt-1">
+              {isAr ? "صافي حركة الفترة (إيداع - سحب)" : "Mouvement net sur la période"}
+            </p>
+            {(cnPeriodDeposited > 0 || cnPeriodWithdrawn > 0) && (
+              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+                <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                  +{Math.round(cnPeriodDeposited).toLocaleString(numLocale)}
+                </span>
+                <span className="px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
+                  -{Math.round(cnPeriodWithdrawn).toLocaleString(numLocale)}
+                </span>
+              </div>
+            )}
           </div>
         </Card>
       </div>
 
-      {/* SECTION 1: REVENUE DASHBOARD (Zero nested tabs!) */}
+      {/* Dedicated Treasury & Section Balances Panel (reflects all transfers & funding-source deductions) */}
+      <TreasurySectionBalancesPanel
+        sections={treasurySummary.sectionList}
+        branches={allBranchesData}
+        selectedBranchId={selectedBranchParam}
+        dateFrom={periodDateFromStr}
+        dateTo={periodDateToStr}
+        totalTransferredBetweenSections={treasurySummary.totalTransferredBetweenSections}
+        locale={locale}
+      />
+
+      {/* SECTION 1: REVENUE DASHBOARD (Raw collected sales, filter bar mounted above) */}
       {activeSection === "revenue" && dashboardData && (
-        <DailyRevenueDashboard data={dashboardData} />
+        <DailyRevenueDashboard data={dashboardData} hideFilterBar />
       )}
 
-      {/* SECTION 2: CONSOLIDATED PAYROLL (Streamlined into 3 clear tabs) */}
+      {/* SECTION 2: CONSOLIDATED PAYROLL (Strictly date-range & branch filtered) */}
       {activeSection === "payroll" && (
         <div className="space-y-6">
           {/* Payroll Sub-tab Navigation: Runs, Deductions, Rates */}
@@ -859,6 +1034,9 @@ export default async function FinancePage(props: PageProps) {
           {/* Client Interactive Tab Views */}
           <PayrollClientTabs
             currentTab={currentTab}
+            activeDateFrom={periodDateFromStr}
+            activeDateTo={periodDateToStr}
+            selectedBranchId={selectedBranchParam}
             overviewData={overviewData}
             financialReport={
               financialReport
@@ -900,6 +1078,7 @@ export default async function FinancePage(props: PageProps) {
               teacherName: teacherMap.get(p.personId) || p.personId,
               periodStart: p.PayrollRun.periodStart.toISOString(),
               periodEnd: p.PayrollRun.periodEnd.toISOString(),
+              paidAt: p.paidAt ? p.paidAt.toISOString() : null,
               status: p.PayrollRun.status,
               sessionsCount: p.sessionsCount || 0,
               grossAmount: Number(p.grossAmount),
@@ -974,43 +1153,55 @@ export default async function FinancePage(props: PageProps) {
         </div>
       )}
 
-      {/* SECTION 3: DAILY EXPENSES */}
+      {/* SECTION 3: DAILY EXPENSES (Strictly date-range & branch filtered) */}
       {activeSection === "expenses" && (
         <DailyExpensesSection
           expenses={formattedExpenses}
           branches={allBranchesData}
+          selectedBranchId={selectedBranchParam}
+          dateFrom={periodDateFromStr}
+          dateTo={periodDateToStr}
           locale={locale}
         />
       )}
 
-      {/* SECTION 4: CAISSE NOIRE */}
-      {activeSection === "caisseNoire" && (
+      {/* SECTION 4: CAISSE NOIRE (Strictly period-only) */}
+      {activeSection === "caisseNoire" && caisseNoireData && (
         <CaisseNoireSection
           balance={caisseNoireData.balance}
           totalDeposited={caisseNoireData.totalDeposited}
           totalWithdrawn={caisseNoireData.totalWithdrawn}
           transactions={caisseNoireData.recentTransactions}
+          dateFrom={periodDateFromStr}
+          dateTo={periodDateToStr}
           locale={locale}
         />
       )}
 
-      {/* SECTION 5: STAFF PAYROLL */}
+      {/* SECTION 5: STAFF PAYROLL (Strictly date-range & branch filtered) */}
       {activeSection === "staff" && (
         <StaffPayrollSection
           staffMembers={formattedStaff}
           payrollLogs={formattedStaffPayrolls}
           staffAdvances={formattedStaffAdvances}
           branches={allBranchesData}
+          selectedBranchId={selectedBranchParam}
+          dateFrom={periodDateFromStr}
+          dateTo={periodDateToStr}
           locale={locale}
         />
       )}
 
-      {/* SECTION 6: TRANSFERRED MONEY */}
+      {/* SECTION 6: TRANSFERRED MONEY (Strictly date-range & branch filtered) */}
       {activeSection === "transfers" && (
         <TransferredMoneySection
           transfers={formattedTransfers}
           sectionTransfers={formattedSectionTransfers}
           branches={allBranchesData}
+          selectedBranchId={selectedBranchParam}
+          dateFrom={periodDateFromStr}
+          dateTo={periodDateToStr}
+          initialSubTab={searchParams.subTab === "SECTIONS" ? "SECTIONS" : "STUDENTS"}
           locale={locale}
         />
       )}

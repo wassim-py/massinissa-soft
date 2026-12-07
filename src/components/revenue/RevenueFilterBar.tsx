@@ -14,6 +14,7 @@ interface RevenueFilterBarProps {
   periodMode: "daily" | "weekly" | "monthly";
   dateFrom: string;
   dateTo: string;
+  showExportButton?: boolean;
 }
 
 export default function RevenueFilterBar({
@@ -22,6 +23,7 @@ export default function RevenueFilterBar({
   periodMode,
   dateFrom,
   dateTo,
+  showExportButton = true,
 }: RevenueFilterBarProps) {
   const t = useTranslations("finance");
   const locale = useLocale();
@@ -260,16 +262,18 @@ export default function RevenueFilterBar({
             </div>
           )}
 
-          <ExportButton
-            type="daily_revenue"
-            options={{
-              branchId: selectedBranchId === "all" ? "all" : selectedBranchId,
-              dateFrom,
-              dateTo,
-              periodMode,
-            }}
-            className="h-8 text-xs px-3 rounded-lg shadow-xs"
-          />
+          {showExportButton && (
+            <ExportButton
+              type="daily_revenue"
+              options={{
+                branchId: selectedBranchId === "all" ? "all" : selectedBranchId,
+                dateFrom,
+                dateTo,
+                periodMode,
+              }}
+              className="h-8 text-xs px-3 rounded-lg shadow-xs"
+            />
+          )}
         </div>
       </div>
     </Card>

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
-import Link from "next/link";
+import React, { useState, useMemo, useEffect } from "react";
+import { Link } from "@/i18n/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { format } from "date-fns";
 import { arDZ } from "date-fns/locale";
@@ -49,6 +50,10 @@ interface TransferredMoneySectionProps {
   transfers: TransferredRecord[];
   sectionTransfers?: SectionTransferItem[];
   branches: Array<{ id: number; name: string }>;
+  selectedBranchId?: number | "all";
+  dateFrom?: string;
+  dateTo?: string;
+  initialSubTab?: "STUDENTS" | "SECTIONS";
   locale?: string;
 }
 
@@ -56,51 +61,49 @@ export default function TransferredMoneySection({
   transfers,
   sectionTransfers = [],
   branches,
+  selectedBranchId = "all",
+  dateFrom,
+  dateTo,
+  initialSubTab = "STUDENTS",
   locale: propLocale,
 }: TransferredMoneySectionProps) {
   const t = useTranslations("finance");
   const hookLocale = useLocale();
   const locale = propLocale || hookLocale || "fr";
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
 
-  const [activeSubTab, setActiveSubTab] = useState<"STUDENTS" | "SECTIONS">("STUDENTS");
+  const [activeSubTab, setActiveSubTab] = useState<"STUDENTS" | "SECTIONS">(initialSubTab);
   const [isSectionModalOpen, setIsSectionModalOpen] = useState(false);
 
   const [search, setSearch] = useState("");
-  const [selectedBranch, setSelectedBranch] = useState<string>("ALL");
+  const [selectedBranch, setSelectedBranch] = useState<string>(
+    selectedBranchId === "all" ? "ALL" : String(selectedBranchId)
+  );
   const [transferType, setTransferType] = useState<"ALL" | "CROSS_BRANCH" | "INTRA_BRANCH">("ALL");
   const [sortOrder, setSortOrder] = useState<"DESC" | "ASC">("DESC");
+
+  // Keep local filters synced with top-level RevenueFilterBar & URL subTab
+  useEffect(() => {
+    setSelectedBranch(selectedBranchId === "all" ? "ALL" : String(selectedBranchId));
+  }, [selectedBranchId]);
+
+  useEffect(() => {
+    setActiveSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const handleSwitchSubTab = (tab: "STUDENTS" | "SECTIONS") => {
+    setActiveSubTab(tab);
+    const params = new URLSearchParams(Array.from(searchParams.entries()));
+    params.set("subTab", tab);
+    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
 
   const formatDZD = (num: number) =>
     locale === "ar"
       ? `${num.toLocaleString("ar-DZ")} دج`
       : `${num.toLocaleString("fr-DZ")} DZD`;
-
-  // Summary Metrics across all records
-  const metrics = useMemo(() => {
-    let totalAmount = 0;
-    let totalCrossBranchAmount = 0;
-    let totalSessions = 0;
-    let crossBranchCount = 0;
-
-    transfers.forEach((tr) => {
-      const amt = Number(tr.amount || 0);
-      const sess = Number(tr.transferredSessions || 0);
-      totalAmount += amt;
-      totalSessions += sess;
-      if (tr.isCrossBranch) {
-        totalCrossBranchAmount += amt;
-        crossBranchCount++;
-      }
-    });
-
-    return {
-      totalAmount,
-      totalCrossBranchAmount,
-      totalSessions,
-      totalCount: transfers.length,
-      crossBranchCount,
-    };
-  }, [transfers]);
 
   // Filtered and sorted transfers
   const filteredTransfers = useMemo(() => {
@@ -142,6 +145,33 @@ export default function TransferredMoneySection({
       });
   }, [transfers, search, selectedBranch, transferType, sortOrder]);
 
+  // Summary Metrics reactively computed from filteredTransfers
+  const metrics = useMemo(() => {
+    let totalAmount = 0;
+    let totalCrossBranchAmount = 0;
+    let totalSessions = 0;
+    let crossBranchCount = 0;
+
+    filteredTransfers.forEach((tr) => {
+      const amt = Number(tr.amount || 0);
+      const sess = Number(tr.transferredSessions || 0);
+      totalAmount += amt;
+      totalSessions += sess;
+      if (tr.isCrossBranch) {
+        totalCrossBranchAmount += amt;
+        crossBranchCount++;
+      }
+    });
+
+    return {
+      totalAmount,
+      totalCrossBranchAmount,
+      totalSessions,
+      totalCount: filteredTransfers.length,
+      crossBranchCount,
+    };
+  }, [filteredTransfers]);
+
   return (
     <div className="space-y-6">
       {/* Top Header Card */}
@@ -157,9 +187,14 @@ export default function TransferredMoneySection({
                   {t("transfersTitle")}
                 </h2>
                 <Badge variant="primary" size="sm">
-                  {activeSubTab === "STUDENTS" ? transfers.length : sectionTransfers.length}{" "}
+                  {activeSubTab === "STUDENTS" ? filteredTransfers.length : sectionTransfers.length}{" "}
                   {t("transfersCountUnit")}
                 </Badge>
+                {dateFrom && dateTo && (
+                  <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-slate-700">
+                    {dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`}
+                  </span>
+                )}
               </div>
               <p className="text-form-helper text-muted mt-0.5">
                 {t("transfersSubtitle")}
@@ -171,7 +206,7 @@ export default function TransferredMoneySection({
           <div className="flex items-center bg-surface-muted border border-border p-1 rounded-xl text-xs font-semibold shrink-0">
             <button
               type="button"
-              onClick={() => setActiveSubTab("STUDENTS")}
+              onClick={() => handleSwitchSubTab("STUDENTS")}
               className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeSubTab === "STUDENTS"
                   ? "bg-primary text-white shadow-xs"
@@ -182,7 +217,7 @@ export default function TransferredMoneySection({
             </button>
             <button
               type="button"
-              onClick={() => setActiveSubTab("SECTIONS")}
+              onClick={() => handleSwitchSubTab("SECTIONS")}
               className={`px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
                 activeSubTab === "SECTIONS"
                   ? "bg-primary text-white shadow-xs"
@@ -277,6 +312,8 @@ export default function TransferredMoneySection({
         <SectionTransfersHistoryTable
           transfers={sectionTransfers}
           branches={branches}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
           onOpenNewTransfer={() => setIsSectionModalOpen(true)}
           locale={locale}
         />
@@ -478,6 +515,7 @@ export default function TransferredMoneySection({
         <SectionTransferModal
           isOpen={isSectionModalOpen}
           onClose={() => setIsSectionModalOpen(false)}
+          defaultBranchId={selectedBranchId === "all" ? "" : String(selectedBranchId)}
           branches={branches}
           locale={locale}
         />

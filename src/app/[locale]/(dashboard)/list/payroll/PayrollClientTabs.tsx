@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import Link from "next/link";
+import { Link } from "@/i18n/navigation";
 import {
   confirmTeacherPayslipAction,
   deletePayrollRunAction,
@@ -29,7 +29,12 @@ import { Button } from "@/components/ui/Button";
 import { FormField, Input, Select } from "@/components/ui/FormField";
 import { DataTable } from "@/components/ui/DataTable";
 import { useTranslations, useLocale } from "next-intl";
-import { formatUtcPeriodDate } from "@/lib/algiersDate";
+import {
+  formatUtcPeriodDate,
+  formatAlgiersDate,
+  getAlgiersTodayDateString,
+  getAlgiersDateInfo,
+} from "@/lib/algiersDate";
 import {
   Info,
   Trash2,
@@ -50,6 +55,9 @@ import {
 
 interface Props {
   currentTab: string;
+  activeDateFrom?: string;
+  activeDateTo?: string;
+  selectedBranchId?: number | "all";
   financialReport?: {
     periodStart: string | Date;
     periodEnd: string | Date;
@@ -176,6 +184,7 @@ interface Props {
     id: number;
     periodStart: string;
     periodEnd: string;
+    paidAt?: string | null;
     status: string;
     totalGross: number;
     totalAdvances: number;
@@ -192,6 +201,7 @@ interface Props {
     teacherName: string;
     periodStart: string;
     periodEnd: string;
+    paidAt?: string | null;
     status: string;
     sessionsCount: number;
     grossAmount: number;
@@ -256,6 +266,9 @@ interface Props {
 
 export default function PayrollClientTabs({
   currentTab,
+  activeDateFrom,
+  activeDateTo,
+  selectedBranchId = "all",
   overviewData,
   financialReport,
   payrollRuns,
@@ -339,12 +352,12 @@ export default function PayrollClientTabs({
     : 3.5;
   const [pcRatePerPage, setPcRatePerPage] = useState(initialRate);
   const [pcCostAmount, setPcCostAmount] = useState(20 * initialRate);
-  const [pcDate, setPcDate] = useState(new Date().toISOString().split("T")[0]);
+  const [pcDate, setPcDate] = useState(() => getAlgiersTodayDateString());
 
   // 3. Salary advance form
   const [saTeacherId, setSaTeacherId] = useState(teachers[0]?.id || "");
   const [saAmount, setSaAmount] = useState(2000);
-  const [saDate, setSaDate] = useState(new Date().toISOString().split("T")[0]);
+  const [saDate, setSaDate] = useState(() => getAlgiersTodayDateString());
   const [saRemarque, setSaRemarque] = useState("");
   const [saFundingSource, setSaFundingSource] = useState<OutcomeFundingSource>("SCHOOL_MONTH_BENEFICE");
   const [payslipFundingSources, setPayslipFundingSources] = useState<Record<number, OutcomeFundingSource>>({});
@@ -362,11 +375,13 @@ export default function PayrollClientTabs({
 
   const formatDate = (iso: string) => {
     try {
-      return new Date(iso).toLocaleDateString(locale === "ar" ? "ar-DZ" : "fr-DZ", {
-        year: "numeric",
-        month: "short",
-        day: "numeric",
-      });
+      return (
+        formatAlgiersDate(iso, locale === "ar" ? "ar-DZ" : "fr-DZ", {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+        }) || iso
+      );
     } catch {
       return iso;
     }
@@ -631,19 +646,24 @@ export default function PayrollClientTabs({
                   <Badge variant="primary" size="sm" className="font-semibold">
                     {filteredPayslips.length} {locale === "ar" ? "كشف" : "fiche(s)"}
                   </Badge>
+                  {activeDateFrom && activeDateTo && (
+                    <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-slate-700">
+                      {activeDateFrom === activeDateTo ? activeDateFrom : `${activeDateFrom} → ${activeDateTo}`}
+                    </span>
+                  )}
                 </div>
                 <CardDescription className="text-form-helper text-muted mt-1">
                   {locale === "ar"
-                    ? "كشوف الرواتب المحفوظة من ملفات الأساتذة."
-                    : "Fiches de paie générées depuis les profils enseignants."}
+                    ? "كشوف الرواتب المؤكدة حسب تاريخ الدفع والمسودات ضمن الفترة المحددة."
+                    : "Fiches confirmées selon leur date de paiement et brouillons de la période sélectionnée."}
                 </CardDescription>
               </div>
 
               {/* Master Accumulated Owner Report Print Button */}
               <div className="flex items-center gap-2 flex-wrap">
                 <PrintMasterOwnerReportButton
-                  periodStart={periodFilterStart || undefined}
-                  periodEnd={periodFilterEnd || undefined}
+                  periodStart={periodFilterStart || activeDateFrom || undefined}
+                  periodEnd={periodFilterEnd || activeDateTo || undefined}
                   payslipIds={
                     filteredPayslips.length > 0
                       ? filteredPayslips.map((p) => p.id)
@@ -776,7 +796,12 @@ export default function PayrollClientTabs({
                         </td>
                         <td className="p-3.5 font-bold text-gray-900">{p.teacherName}</td>
                         <td className="p-3.5 text-muted text-xs">
-                          {formatPeriodDate(p.periodStart)} → {formatPeriodDate(p.periodEnd)}
+                          <div>{formatPeriodDate(p.periodStart)} → {formatPeriodDate(p.periodEnd)}</div>
+                          {isConfirmed && p.paidAt && (
+                            <div className="text-[10px] text-emerald-700 font-mono mt-0.5">
+                              {locale === "ar" ? "دفع:" : "Payé le :"} {formatDate(p.paidAt)}
+                            </div>
+                          )}
                         </td>
                         <td className="p-3.5 text-center font-mono font-bold">{p.sessionsCount}</td>
                         <td className="p-3.5">
@@ -1090,22 +1115,23 @@ export default function PayrollClientTabs({
             </CardContent>
           </Card>
 
-          {/* Card 4: Per-Branch Comparison */}
+          {/* Card 4: Per-Branch Comparison (Strictly synced with active period & branch) */}
           {overviewData.branchBreakdown.length > 0 && (() => {
             const confirmedSlips = filteredPayslips.filter(
               (p) => p.status === "PAID" || p.status === "VALIDATED" || p.status === "CONFIRMED"
             );
-            const reactiveBranchBreakdown = overviewData.branchBreakdown.map((b) => {
+            const scopedBranches =
+              selectedBranchId !== "all"
+                ? overviewData.branchBreakdown.filter((b) => b.branchId === Number(selectedBranchId))
+                : overviewData.branchBreakdown;
+
+            const reactiveBranchBreakdown = scopedBranches.map((b) => {
               const payslipsDeductionForBranch = confirmedSlips.reduce((sum, p) => {
                 const lines = (p.branchLines || []).filter((bl) => bl.branchId === b.branchId);
                 return sum + lines.reduce((acc, bl) => acc + Number(bl.amount || 0), 0);
               }, 0);
 
-              const hasFilters = Boolean(searchTeacher || periodFilterStart || periodFilterEnd);
-              const finalPayrollCost = hasFilters
-                ? payslipsDeductionForBranch
-                : (payslipsDeductionForBranch > 0 ? payslipsDeductionForBranch : (b.payrollCost || 0));
-
+              const finalPayrollCost = payslipsDeductionForBranch;
               const finalMargin = b.revenue - finalPayrollCost;
 
               return {
@@ -1284,13 +1310,25 @@ export default function PayrollClientTabs({
 
               {/* Table */}
               <Card className="border-border shadow-xs bg-surface">
-                <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
-                  <CardTitle className="text-section-title font-bold text-gray-900">
-                    {t("salaryAdvancesLogTitle")}
-                  </CardTitle>
-                  <Badge variant="danger" size="sm">
-                    {salaryAdvances.length} {locale === "ar" ? "تسبيق" : "avance(s)"}
-                  </Badge>
+                <CardHeader className="p-5 border-b border-border flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <CardTitle className="text-section-title font-bold text-gray-900">
+                      {t("salaryAdvancesLogTitle")}
+                    </CardTitle>
+                    {activeDateFrom && activeDateTo && (
+                      <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-slate-700">
+                        {activeDateFrom === activeDateTo ? activeDateFrom : `${activeDateFrom} → ${activeDateTo}`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="danger" size="sm">
+                      {salaryAdvances.length} {locale === "ar" ? "تسبيق" : "avance(s)"}
+                    </Badge>
+                    <span className="text-xs font-mono font-bold text-danger bg-danger-light/40 border border-danger-soft px-2.5 py-0.5 rounded-full" dir="ltr">
+                      - {formatDZD(salaryAdvances.reduce((s, a) => s + a.amount, 0))}
+                    </span>
+                  </div>
                 </CardHeader>
                 <CardContent className="p-5">
                   <DataTable
@@ -1329,7 +1367,7 @@ export default function PayrollClientTabs({
                                   id: a.id,
                                   personId: a.personId,
                                   amount: a.amount,
-                                  date: new Date(a.date).toISOString().split("T")[0],
+                                  date: getAlgiersDateInfo(a.date).dateStr,
                                   fundingSource: normalizeOutcomeFundingSource(a.fundingSource),
                                   remarque: a.remarque || "",
                                 })
@@ -1385,7 +1423,7 @@ export default function PayrollClientTabs({
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="p-5">
-                  <form onSubmit={handleCreatePhotocopyCharge} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
+                  <form onSubmit={handleCreatePhotocopyCharge} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
                     <FormField label={`${t("teacher")}:`}>
                       <Select
                         value={pcTeacherId}
@@ -1449,6 +1487,16 @@ export default function PayrollClientTabs({
                       />
                     </FormField>
 
+                    <FormField label={`${t("date")}:`}>
+                      <Input
+                        type="date"
+                        value={pcDate}
+                        onChange={(e) => setPcDate(e.target.value)}
+                        className="font-mono text-xs"
+                        required
+                      />
+                    </FormField>
+
                     <Button
                       type="submit"
                       variant="primary"
@@ -1465,13 +1513,25 @@ export default function PayrollClientTabs({
 
               {/* Table */}
               <Card className="border-border shadow-xs bg-surface">
-                <CardHeader className="p-5 border-b border-border flex flex-row items-center justify-between">
-                  <CardTitle className="text-section-title font-bold text-gray-900">
-                    {t("photocopyLogTitle")}
-                  </CardTitle>
-                  <Badge variant="warning" size="sm">
-                    {photocopyCharges.length} {locale === "ar" ? "عملية" : "opération(s)"}
-                  </Badge>
+                <CardHeader className="p-5 border-b border-border flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <CardTitle className="text-section-title font-bold text-gray-900">
+                      {t("photocopyLogTitle")}
+                    </CardTitle>
+                    {activeDateFrom && activeDateTo && (
+                      <span className="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-surface-subtle border border-border text-slate-700">
+                        {activeDateFrom === activeDateTo ? activeDateFrom : `${activeDateFrom} → ${activeDateTo}`}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="warning" size="sm">
+                      {photocopyCharges.length} {locale === "ar" ? "عملية" : "opération(s)"} ({photocopyCharges.reduce((s, c) => s + c.pages, 0)} p.)
+                    </Badge>
+                    <span className="text-xs font-mono font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full" dir="ltr">
+                      - {formatDZD(photocopyCharges.reduce((s, c) => s + c.costAmount, 0))}
+                    </span>
+                  </div>
                 </CardHeader>
                 <CardContent className="p-5">
                   <DataTable
@@ -1512,7 +1572,7 @@ export default function PayrollClientTabs({
                                   branchId: c.branchId,
                                   pages: c.pages,
                                   costAmount: c.costAmount,
-                                  date: new Date(c.date).toISOString().split("T")[0],
+                                  date: getAlgiersDateInfo(c.date).dateStr,
                                 })
                               }
                               title={locale === "ar" ? "تعديل تكلفة النسخ" : "Modifier la charge"}

@@ -11,9 +11,17 @@ import BooksFinanceModal from "@/components/finance/BooksFinanceModal";
 
 interface RevenueSummaryCardsProps {
   summary: RevenueSummary;
+  dateFrom?: string;
+  dateTo?: string;
+  selectedBranchId?: number | "all";
 }
 
-export default function RevenueSummaryCards({ summary }: RevenueSummaryCardsProps) {
+export default function RevenueSummaryCards({
+  summary,
+  dateFrom,
+  dateTo,
+  selectedBranchId = "all",
+}: RevenueSummaryCardsProps) {
   const t = useTranslations("finance");
   const locale = useLocale();
   const searchParams = useSearchParams();
@@ -213,6 +221,9 @@ export default function RevenueSummaryCards({ summary }: RevenueSummaryCardsProp
         <BooksFinanceModal
           isOpen={isBooksModalOpen}
           onClose={() => setIsBooksModalOpen(false)}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          initialBranchId={selectedBranchId === "all" ? "all" : String(selectedBranchId)}
           locale={locale}
         />
       )}

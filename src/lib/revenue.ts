@@ -106,6 +106,44 @@ export interface RevenueDashboardData {
 }
 
 /**
+ * Computes deterministic timeline bucket metadata anchored strictly to Africa/Algiers (UTC+1).
+ */
+function getAlgiersTimelineBucket(
+  d: Date,
+  periodMode: "daily" | "weekly" | "monthly"
+): { bucketKey: string; dateStartStr: string; dateEndStr: string } {
+  const info = getAlgiersDateInfo(d);
+  if (periodMode === "daily") {
+    return {
+      bucketKey: info.dateStr,
+      dateStartStr: info.dateStr,
+      dateEndStr: info.dateStr,
+    };
+  }
+  if (periodMode === "weekly") {
+    const algiersMidnightUtc = new Date(Date.UTC(info.year, info.month - 1, info.day, 0, 0, 0));
+    const dayOfWeek = (algiersMidnightUtc.getUTCDay() + 1) % 7; // Algeria week starts Saturday
+    const startUtc = new Date(algiersMidnightUtc.getTime() - dayOfWeek * 86400000);
+    const endUtc = new Date(startUtc.getTime() + 6 * 86400000);
+    const startStr = startUtc.toISOString().split("T")[0];
+    const endStr = endUtc.toISOString().split("T")[0];
+    return {
+      bucketKey: startStr,
+      dateStartStr: startStr,
+      dateEndStr: endStr,
+    };
+  }
+  // monthly
+  const ymKey = `${String(info.year).padStart(4, "0")}-${String(info.month).padStart(2, "0")}`;
+  const lastDay = new Date(Date.UTC(info.year, info.month, 0)).getUTCDate();
+  return {
+    bucketKey: ymKey,
+    dateStartStr: `${ymKey}-01`,
+    dateEndStr: `${ymKey}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+/**
  * Formats a period key into an Arabic / international readable label.
  * Anchored strictly to Africa/Algiers timezone.
  */
@@ -228,6 +266,7 @@ export async function getDailyRevenueDashboardData(options?: {
           lte: endDate,
         },
         isVoided: false,
+        isRefund: false,
         amount: { gt: 0 },
         ...(targetBranchId ? { issuingBranchId: targetBranchId } : {}),
       },
@@ -375,26 +414,7 @@ export async function getDailyRevenueDashboardData(options?: {
 
   for (const row of ledgerRows) {
     const d = new Date(row.date);
-    let bucketKey: string;
-    let dateStartStr: string;
-    let dateEndStr: string;
-
-    if (periodMode === "daily") {
-      bucketKey = getAlgiersDateInfo(d).dateStr;
-      dateStartStr = bucketKey;
-      dateEndStr = bucketKey;
-    } else if (periodMode === "weekly") {
-      const sw = startOfWeek(d, { weekStartsOn: 6 });
-      const ew = endOfWeek(d, { weekStartsOn: 6 });
-      bucketKey = sw.toISOString().split("T")[0];
-      dateStartStr = bucketKey;
-      dateEndStr = ew.toISOString().split("T")[0];
-    } else {
-      // monthly
-      bucketKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-      dateStartStr = `${bucketKey}-01`;
-      dateEndStr = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().split("T")[0];
-    }
+    const { bucketKey, dateStartStr, dateEndStr } = getAlgiersTimelineBucket(d, periodMode);
 
     let bucket = timelineMap.get(bucketKey);
     if (!bucket) {
@@ -434,25 +454,7 @@ export async function getDailyRevenueDashboardData(options?: {
   for (const m of confirmedMissingRows) {
     if (targetBranchId && m.branchId !== targetBranchId) continue;
     const d = new Date(m.date);
-    let bucketKey: string;
-    let dateStartStr: string;
-    let dateEndStr: string;
-
-    if (periodMode === "daily") {
-      bucketKey = getAlgiersDateInfo(d).dateStr;
-      dateStartStr = bucketKey;
-      dateEndStr = bucketKey;
-    } else if (periodMode === "weekly") {
-      const sw = startOfWeek(d, { weekStartsOn: 6 });
-      const ew = endOfWeek(d, { weekStartsOn: 6 });
-      bucketKey = sw.toISOString().split("T")[0];
-      dateStartStr = bucketKey;
-      dateEndStr = ew.toISOString().split("T")[0];
-    } else {
-      bucketKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-      dateStartStr = `${bucketKey}-01`;
-      dateEndStr = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().split("T")[0];
-    }
+    const { bucketKey, dateStartStr, dateEndStr } = getAlgiersTimelineBucket(d, periodMode);
 
     let bucket = timelineMap.get(bucketKey);
     if (!bucket) {
@@ -482,25 +484,7 @@ export async function getDailyRevenueDashboardData(options?: {
   for (const s of confirmedSurplusRows) {
     if (targetBranchId && s.branchId !== targetBranchId) continue;
     const d = new Date(s.date);
-    let bucketKey: string;
-    let dateStartStr: string;
-    let dateEndStr: string;
-
-    if (periodMode === "daily") {
-      bucketKey = getAlgiersDateInfo(d).dateStr;
-      dateStartStr = bucketKey;
-      dateEndStr = bucketKey;
-    } else if (periodMode === "weekly") {
-      const sw = startOfWeek(d, { weekStartsOn: 6 });
-      const ew = endOfWeek(d, { weekStartsOn: 6 });
-      bucketKey = sw.toISOString().split("T")[0];
-      dateStartStr = bucketKey;
-      dateEndStr = ew.toISOString().split("T")[0];
-    } else {
-      bucketKey = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
-      dateStartStr = `${bucketKey}-01`;
-      dateEndStr = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().split("T")[0];
-    }
+    const { bucketKey, dateStartStr, dateEndStr } = getAlgiersTimelineBucket(d, periodMode);
 
     let bucket = timelineMap.get(bucketKey);
     if (!bucket) {
@@ -769,6 +753,7 @@ export async function getDailyBranchLedgerData(
       where: {
         issuedAt: { gte: startOfDay, lte: endOfDay },
         isVoided: false,
+        isRefund: false,
         amount: { gt: 0 },
         OR: [
           { issuingBranchId: branchId },

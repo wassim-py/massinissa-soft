@@ -153,7 +153,14 @@ export default function RevenuePaymentsTable({ vouchers }: RevenuePaymentsTableP
         }
         if (selectedType === "INSCRIPTION" && v.paymentType !== "INSCRIPTION") return false;
         if (selectedType === "BOOK" && v.paymentType !== "BOOK") return false;
-        if (selectedType === "FORMATION" && v.paymentType !== "WORKSHOP" && v.paymentType !== "FORMATION") return false;
+        if (
+          selectedType === "FORMATION" &&
+          v.paymentType !== "WORKSHOP" &&
+          v.paymentType !== "FORMATION" &&
+          !v.class?.isFormation
+        ) {
+          return false;
+        }
       }
 
       // Branch filter
@@ -300,6 +307,15 @@ export default function RevenuePaymentsTable({ vouchers }: RevenuePaymentsTableP
                 }`}
               >
                 {t("bookCol")}
+              </button>
+              <button
+                type="button"
+                onClick={() => { setSelectedType("FORMATION"); setPage(1); }}
+                className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                  selectedType === "FORMATION" ? "bg-primary text-white shadow-xs" : "text-muted hover:text-gray-900"
+                }`}
+              >
+                {t("atelierFormationCol")}
               </button>
             </div>
 
@@ -496,11 +512,23 @@ export default function RevenuePaymentsTable({ vouchers }: RevenuePaymentsTableP
       {filteredVouchers.length > 0 && (
         <div className="p-4 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-muted">
           <div>
-            Affichage de <span className="font-semibold text-gray-900">{(currentPage - 1) * pageSize + 1}</span> à{" "}
-            <span className="font-semibold text-gray-900">
-              {Math.min(currentPage * pageSize, filteredVouchers.length)}
-            </span>{" "}
-            sur <span className="font-semibold text-gray-900">{filteredVouchers.length}</span> reçus
+            {locale === "ar" ? (
+              <>
+                عرض <span className="font-semibold text-gray-900">{(currentPage - 1) * pageSize + 1}</span> إلى{" "}
+                <span className="font-semibold text-gray-900">
+                  {Math.min(currentPage * pageSize, filteredVouchers.length)}
+                </span>{" "}
+                من أصل <span className="font-semibold text-gray-900">{filteredVouchers.length}</span> وصل
+              </>
+            ) : (
+              <>
+                Affichage de <span className="font-semibold text-gray-900">{(currentPage - 1) * pageSize + 1}</span> à{" "}
+                <span className="font-semibold text-gray-900">
+                  {Math.min(currentPage * pageSize, filteredVouchers.length)}
+                </span>{" "}
+                sur <span className="font-semibold text-gray-900">{filteredVouchers.length}</span> reçus
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

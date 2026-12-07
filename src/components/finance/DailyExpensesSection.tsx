@@ -4,9 +4,10 @@ import React, { useState } from "react";
 import { Plus, Trash2, Edit2, DollarSign, Loader2 } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { createDailyExpenseAction, updateDailyExpenseAction, deleteDailyExpenseAction } from "@/lib/financeActions";
-import { toast } from "sonner";
+import { toast } from "react-toastify";
 import { useRouter } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
+import { getAlgiersTodayDateString, getAlgiersDateInfo, formatAlgiersDate } from "@/lib/algiersDate";
 import { OutcomeFundingSourceSelect, FundingSourceBadge } from "@/components/finance/OutcomeFundingSourceSelect";
 import {
   OUTCOME_FUNDING_SOURCES,
@@ -30,10 +31,20 @@ export interface ExpenseItem {
 interface DailyExpensesSectionProps {
   expenses: ExpenseItem[];
   branches: Array<{ id: number; name: string }>;
+  selectedBranchId?: number | "all";
+  dateFrom?: string;
+  dateTo?: string;
   locale?: string;
 }
 
-export default function DailyExpensesSection({ expenses, branches, locale: propLocale }: DailyExpensesSectionProps) {
+export default function DailyExpensesSection({
+  expenses,
+  branches,
+  selectedBranchId = "all",
+  dateFrom,
+  dateTo,
+  locale: propLocale,
+}: DailyExpensesSectionProps) {
   const router = useRouter();
   const t = useTranslations("finance");
   const hookLocale = useLocale();
@@ -54,11 +65,12 @@ export default function DailyExpensesSection({ expenses, branches, locale: propL
   const [editingId, setEditingId] = useState<number | null>(null);
 
   // Form state
+  const defaultBranchValue = selectedBranchId !== "all" ? String(selectedBranchId) : "all";
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("GENERAL");
-  const [branchId, setBranchId] = useState<string>("all");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [branchId, setBranchId] = useState<string>(defaultBranchValue);
+  const [date, setDate] = useState(() => getAlgiersTodayDateString());
   const [fundingSource, setFundingSource] = useState<OutcomeFundingSource>("SCHOOL_MONTH_BENEFICE");
   const [sourceFilter, setSourceFilter] = useState<"ALL" | OutcomeFundingSource>("ALL");
   const [isLoading, setIsLoading] = useState(false);
@@ -69,8 +81,8 @@ export default function DailyExpensesSection({ expenses, branches, locale: propL
     setAmount("");
     setDescription("");
     setCategory("GENERAL");
-    setBranchId("all");
-    setDate(new Date().toISOString().split("T")[0]);
+    setBranchId(defaultBranchValue);
+    setDate(getAlgiersTodayDateString());
     setFundingSource("SCHOOL_MONTH_BENEFICE");
     setIsModalOpen(true);
   };
@@ -81,7 +93,7 @@ export default function DailyExpensesSection({ expenses, branches, locale: propL
     setDescription(exp.description);
     setCategory(exp.category);
     setBranchId(exp.branchId ? String(exp.branchId) : "all");
-    setDate(new Date(exp.date).toISOString().split("T")[0]);
+    setDate(getAlgiersDateInfo(exp.date).dateStr);
     setFundingSource(normalizeOutcomeFundingSource(exp.fundingSource));
     setIsModalOpen(true);
   };
@@ -171,7 +183,12 @@ export default function DailyExpensesSection({ expenses, branches, locale: propL
       {/* Top Bar */}
       <Card className="p-4 border-border/80 shadow-xs bg-surface flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
+            {(dateFrom || dateTo) && (
+              <span className="text-[11px] font-mono font-semibold px-2.5 py-1 rounded-full bg-surface-subtle border border-border text-slate-700">
+                {dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`}
+              </span>
+            )}
             <input
               type="text"
               placeholder={t("searchExpense")}
@@ -179,7 +196,7 @@ export default function DailyExpensesSection({ expenses, branches, locale: propL
               onChange={(e) => setSearch(e.target.value)}
               className="px-3.5 py-2 text-xs border border-border rounded-lg bg-surface text-gray-900 focus:outline-hidden focus:ring-2 focus:ring-primary/20 focus:border-primary w-full sm:w-64"
             />
-            <span className="text-xs font-semibold text-muted hidden sm:inline">
+            <span className="text-xs font-semibold text-muted">
               {t("filteredTotal")}{" "}
               <strong className="text-danger font-mono text-sm">
                 {totalFilteredAmount.toLocaleString(numLocale)} {t("currency")}
@@ -256,7 +273,7 @@ export default function DailyExpensesSection({ expenses, branches, locale: propL
                 {filteredExpenses.map((exp) => (
                   <tr key={exp.id} className="hover:bg-surface-subtle/80 transition-colors">
                     <td className="py-3 px-4 text-muted font-mono text-xs whitespace-nowrap">
-                      {new Date(exp.date).toLocaleDateString(numLocale)}
+                      {formatAlgiersDate(exp.date, numLocale)}
                     </td>
                     <td className="py-3 px-4 font-medium text-gray-900">
                       {exp.description}
