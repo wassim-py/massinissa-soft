@@ -11944,16 +11944,19 @@ async function syncWorkshopParticipantTotals(
     }
   }
 
-  const netPaid = Math.max(0, totalPaid - totalRefunded);
+  const cashNetPaid = Math.max(0, totalPaid - totalRefunded);
+  const ccpPaid = participant.isCcpPaid ? Math.max(0, Number(participant.ccpPaidAmount || 0)) : 0;
+  const effectiveNetPaid = cashNetPaid + ccpPaid;
   const preservePaused =
     !options?.reactivateIfSuspended &&
     (participant.status === "SUSPENDED" || participant.status === "INACTIVE");
 
   let nextStatus = participant.status;
-  if (totalRefunded > 0 && netPaid <= 0) {
+  if (totalRefunded > 0 && effectiveNetPaid <= 0) {
     nextStatus = "REFUNDED";
   } else if (!preservePaused) {
-    nextStatus = netPaid >= workshopPrice ? "PAID_IN_FULL" : "OWED";
+    nextStatus =
+      workshopPrice <= 0 || effectiveNetPaid >= workshopPrice - 0.01 ? "PAID_IN_FULL" : "OWED";
   }
 
   return tx.workshopParticipant.update({
@@ -11966,11 +11969,37 @@ async function syncWorkshopParticipantTotals(
   });
 }
 
-export const searchStudentsForWorkshopAction = async (query: string) => {
+const WORKSHOP_SEARCH_STRIP_REGEX = "[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]";
+const WORKSHOP_SEARCH_TRANSLATE_FROM = "أإآٱةىئؤéèêëàâäçïîôöùûü";
+const WORKSHOP_SEARCH_TRANSLATE_TO = "ااااهييوeeeeaaaciioouuu";
+
+function normalizeWorkshopSearchText(str: string): string {
+  return str
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u06D6-\u06ED\u0640]/g, "")
+    .replace(/[أإآٱ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/[ىئ]/g, "ي")
+    .replace(/ؤ/g, "و")
+    .replace(/[éèêë]/g, "e")
+    .replace(/[àâä]/g, "a")
+    .replace(/ç/g, "c")
+    .replace(/[ïî]/g, "i")
+    .replace(/[ôö]/g, "o")
+    .replace(/[ùûü]/g, "u")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function escapeSqlLike(str: string): string {
+  return str.replace(/[!%_]/g, "!$&");
+}
+
+export const searchStudentsForWorkshopAction = async (query: string, workshopId?: number) => {
   try {
     const session = await getAuthSession();
     if (
-      !session.userId ||
+      (!session.userId && !session.rawRole) ||
       (!session.isOwner && !session.isOwnerOrAdmin && !session.can("view", "workshops"))
     ) {
       return [];
@@ -11979,27 +12008,119 @@ export const searchStudentsForWorkshopAction = async (query: string) => {
     const clean = query.trim();
     if (!clean) return [];
 
-    const students = await prisma.student.findMany({
-      where: {
-        ...(!session.isOwner && session.branchIds.length > 0
-          ? { registeredBranchId: { in: session.branchIds } }
-          : {}),
-        OR: [
-          { name: { contains: clean, mode: "insensitive" } },
-          { phone: { contains: clean, mode: "insensitive" } },
-        ],
-      },
-      select: {
-        id: true,
-        name: true,
-        phone: true,
-        sex: true,
-        globalNumber: true,
-        registeredBranch: { select: { name: true } },
-      },
-      orderBy: { name: "asc" },
-      take: 15,
-    });
+    const normFull = normalizeWorkshopSearchText(clean);
+    const tokens = normFull.split(" ").filter(Boolean);
+    const normCompact = normFull.replace(/\s+/g, "");
+    const cleanNumeric = clean.replace(/\D/g, "");
+    const phoneTail = cleanNumeric.length >= 9 ? cleanNumeric.slice(-8) : "";
+
+    const normNameSql = Prisma.sql`translate(lower(regexp_replace(s.name, ${WORKSHOP_SEARCH_STRIP_REGEX}, '', 'g')), ${WORKSHOP_SEARCH_TRANSLATE_FROM}, ${WORKSHOP_SEARCH_TRANSLATE_TO})`;
+
+    const orClauses: Prisma.Sql[] = [];
+
+    if (tokens.length > 0) {
+      const tokenClauses = tokens.map(
+        (tok) => Prisma.sql`${normNameSql} LIKE ${"%" + escapeSqlLike(tok) + "%"} ESCAPE '!'`
+      );
+      orClauses.push(Prisma.sql`(${Prisma.join(tokenClauses, " AND ")})`);
+      if (normCompact.length >= 3) {
+        orClauses.push(
+          Prisma.sql`replace(${normNameSql}, ' ', '') LIKE ${"%" + escapeSqlLike(normCompact) + "%"} ESCAPE '!'`
+        );
+      }
+    }
+
+    if (cleanNumeric.length > 0) {
+      orClauses.push(Prisma.sql`CAST(s."globalNumber" AS TEXT) = ${cleanNumeric}`);
+      orClauses.push(
+        Prisma.sql`CAST(s."globalNumber" AS TEXT) LIKE ${escapeSqlLike(cleanNumeric) + "%"} ESCAPE '!'`
+      );
+      if (cleanNumeric.length >= 2) {
+        orClauses.push(
+          Prisma.sql`regexp_replace(COALESCE(s.phone, ''), '[^0-9]', '', 'g') LIKE ${"%" + escapeSqlLike(cleanNumeric) + "%"} ESCAPE '!'`
+        );
+        orClauses.push(
+          Prisma.sql`EXISTS (SELECT 1 FROM "ParentPhoneNumber" pp WHERE pp."studentId" = s.id AND regexp_replace(pp.phone, '[^0-9]', '', 'g') LIKE ${"%" + escapeSqlLike(cleanNumeric) + "%"} ESCAPE '!')`
+        );
+      }
+      if (phoneTail.length === 8) {
+        orClauses.push(
+          Prisma.sql`regexp_replace(COALESCE(s.phone, ''), '[^0-9]', '', 'g') LIKE ${"%" + escapeSqlLike(phoneTail) + "%"} ESCAPE '!'`
+        );
+        orClauses.push(
+          Prisma.sql`EXISTS (SELECT 1 FROM "ParentPhoneNumber" pp WHERE pp."studentId" = s.id AND regexp_replace(pp.phone, '[^0-9]', '', 'g') LIKE ${"%" + escapeSqlLike(phoneTail) + "%"} ESCAPE '!')`
+        );
+      }
+    } else if (clean.length >= 2) {
+      orClauses.push(
+        Prisma.sql`(s.phone IS NOT NULL AND s.phone ILIKE ${"%" + escapeSqlLike(clean) + "%"} ESCAPE '!')`
+      );
+    }
+
+    if (orClauses.length === 0) return [];
+
+    const validWorkshopId =
+      workshopId !== undefined && Number.isFinite(Number(workshopId)) && Number(workshopId) > 0
+        ? Number(workshopId)
+        : null;
+
+    const rows = await prisma.$queryRaw<
+      Array<{
+        id: string;
+        name: string;
+        phone: string | null;
+        parentPhone: string | null;
+        sex: string | null;
+        globalNumber: number;
+        branchName: string | null;
+        isAlreadyInWorkshop: boolean;
+      }>
+    >(Prisma.sql`
+      SELECT
+        s.id,
+        s.name,
+        s.phone,
+        s.sex,
+        s."globalNumber",
+        b.name AS "branchName",
+        (
+          SELECT pp.phone
+          FROM "ParentPhoneNumber" pp
+          WHERE pp."studentId" = s.id
+          ORDER BY pp.id ASC
+          LIMIT 1
+        ) AS "parentPhone",
+        ${
+          validWorkshopId !== null
+            ? Prisma.sql`EXISTS (SELECT 1 FROM "WorkshopParticipant" wp WHERE wp."workshopId" = ${validWorkshopId} AND wp."studentId" = s.id)`
+            : Prisma.sql`false`
+        } AS "isAlreadyInWorkshop"
+      FROM "Student" s
+      LEFT JOIN "Branch" b ON b.id = s."registeredBranchId"
+      WHERE (${Prisma.join(orClauses, " OR ")})
+      ORDER BY
+        CASE
+          WHEN ${cleanNumeric.length > 0 ? Prisma.sql`CAST(s."globalNumber" AS TEXT) = ${cleanNumeric}` : Prisma.sql`false`} THEN 0
+          WHEN ${normFull.length > 0 ? Prisma.sql`${normNameSql} = ${normFull}` : Prisma.sql`false`} THEN 1
+          WHEN ${normFull.length > 0 ? Prisma.sql`${normNameSql} LIKE ${escapeSqlLike(normFull) + "%"} ESCAPE '!'` : Prisma.sql`false`} THEN 2
+          WHEN ${cleanNumeric.length > 0 ? Prisma.sql`CAST(s."globalNumber" AS TEXT) LIKE ${escapeSqlLike(cleanNumeric) + "%"} ESCAPE '!'` : Prisma.sql`false`} THEN 3
+          ELSE 4
+        END,
+        s.name ASC,
+        s."globalNumber" ASC
+      LIMIT 30
+    `);
+
+    const students = rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      phone: r.phone,
+      parentPhone: r.parentPhone || null,
+      sex: r.sex || "MALE",
+      globalNumber: Number(r.globalNumber),
+      registeredBranch: r.branchName ? { name: r.branchName } : null,
+      isAlreadyInWorkshop: Boolean(r.isAlreadyInWorkshop),
+    }));
 
     return serializeForClient(students);
   } catch (err) {
@@ -12342,11 +12463,24 @@ async function registerWorkshopParticipantTx(
     cleanPhone: string | null;
     participantGender: "MALE" | "FEMALE";
     initialAmount: number;
+    isCcpPaid: boolean;
+    ccpPaidAmount: number;
     issuedBy: string;
   }
 ) {
-  const { workshop, branchId, cleanName, cleanPhone, participantGender, initialAmount, issuedBy } = params;
+  const {
+    workshop,
+    branchId,
+    cleanName,
+    cleanPhone,
+    participantGender,
+    initialAmount,
+    isCcpPaid,
+    ccpPaidAmount,
+    issuedBy,
+  } = params;
   const workshopPrice = Number(workshop.totalPrice);
+  const effectiveCcpAmount = isCcpPaid ? Math.max(0, ccpPaidAmount) : 0;
 
   let student = params.studentId
     ? await tx.student.findUnique({ where: { id: params.studentId } })
@@ -12391,6 +12525,8 @@ async function registerWorkshopParticipantTx(
     throw new Error("هذا التلميذ مسجل بالفعل في هذه الدورة. / Ce participant est déjà inscrit à cet atelier.");
   }
 
+  // Only cash initialAmount (if provided) creates a voucher and enters DailyLedger.
+  // CCP payments (effectiveCcpAmount) are NEVER added to Voucher or DailyLedger.
   let createdVoucherNumber: number | null = null;
   if (initialAmount > 0) {
     const series = await resolveWorkshopVoucherSeries(tx, branchId, workshop.branchId);
@@ -12400,6 +12536,7 @@ async function registerWorkshopParticipantTx(
     });
     createdVoucherNumber = updatedSeries.currentNumber;
 
+    const totalPaidAfterInitial = initialAmount + effectiveCcpAmount;
     await tx.voucher.create({
       data: {
         seriesId: series.id,
@@ -12411,9 +12548,11 @@ async function registerWorkshopParticipantTx(
         targetBranchId: workshop.branchId,
         paymentType: "WORKSHOP",
         amount: new Prisma.Decimal(initialAmount),
-        isPartial: initialAmount < workshopPrice,
+        isPartial: totalPaidAfterInitial < workshopPrice - 0.01,
         remainingBalance:
-          initialAmount < workshopPrice ? new Prisma.Decimal(workshopPrice - initialAmount) : null,
+          totalPaidAfterInitial < workshopPrice - 0.01
+            ? new Prisma.Decimal(Math.max(0, workshopPrice - totalPaidAfterInitial))
+            : null,
         issuedBy,
         isVoided: false,
         status: "ACTIVE",
@@ -12435,22 +12574,32 @@ async function registerWorkshopParticipantTx(
   });
   const nextChairNumber = (maxChair._max.chairNumber || 0) + 1;
 
-  await tx.workshopParticipant.create({
+  const effectiveTotalPaid = initialAmount + effectiveCcpAmount;
+  const computedStatus =
+    workshopPrice <= 0 || effectiveTotalPaid >= workshopPrice - 0.01 ? "PAID_IN_FULL" : "OWED";
+
+  const createdParticipant = await tx.workshopParticipant.create({
     data: {
       workshopId: workshop.id,
       studentId: student.id,
       gender: participantGender,
       chairNumber: nextChairNumber,
-      status: initialAmount >= workshopPrice ? "PAID_IN_FULL" : "OWED",
-      totalPaid: initialAmount,
-      totalRefunded: 0,
+      status: computedStatus,
+      totalPaid: new Prisma.Decimal(initialAmount),
+      totalRefunded: new Prisma.Decimal(0),
+      isCcpPaid,
+      ccpPaidAmount: new Prisma.Decimal(effectiveCcpAmount),
+      ccpPaidAt: isCcpPaid && effectiveCcpAmount > 0 ? new Date() : null,
+    },
+    include: {
+      Student: { select: { id: true, name: true, phone: true } },
     },
   });
 
-  return { studentId: student.id, createdVoucherNumber };
+  return { studentId: student.id, createdVoucherNumber, participant: createdParticipant };
 }
 
-// Action to register a new participant and optionally record their first payment via Voucher
+// Action to register a new participant (with optional CCP payment, excluded from DailyLedger)
 export const registerParticipant = async (
   currentState: CurrentState,
   data: RegisterParticipantSchema
@@ -12486,12 +12635,26 @@ export const registerParticipant = async (
     }
 
     const initialAmount = parsed.data.amount && parsed.data.amount > 0 ? Number(parsed.data.amount) : 0;
-    const workshopPrice = Number(workshop.totalPrice);
-    if (initialAmount > workshopPrice) {
+    const isCcpPaid = Boolean(parsed.data.isCcpPaid);
+    const ccpPaidAmount =
+      isCcpPaid && parsed.data.ccpPaidAmount !== null && parsed.data.ccpPaidAmount !== undefined
+        ? Number(parsed.data.ccpPaidAmount)
+        : 0;
+
+    if (!Number.isFinite(ccpPaidAmount) || ccpPaidAmount < 0) {
       return {
         success: false,
         error: true,
-        message: `المبلغ المدفوع (${initialAmount} دج) يتجاوز سعر الدورة (${workshopPrice} دج). / Le montant payé (${initialAmount} DZD) dépasse le tarif de l'atelier (${workshopPrice} DZD).`,
+        message: "مبلغ CCP غير صالح. / Montant CCP invalide.",
+      };
+    }
+
+    const workshopPrice = Number(workshop.totalPrice);
+    if (initialAmount + ccpPaidAmount > workshopPrice + 0.01) {
+      return {
+        success: false,
+        error: true,
+        message: `المبلغ المدفوع (${initialAmount + ccpPaidAmount} دج) يتجاوز سعر الدورة (${workshopPrice} دج). / Le montant payé (${initialAmount + ccpPaidAmount} DZD) dépasse le tarif de l'atelier (${workshopPrice} DZD).`,
       };
     }
 
@@ -12504,6 +12667,8 @@ export const registerParticipant = async (
         cleanPhone: parsed.data.phone?.trim() || null,
         participantGender: parsed.data.gender || "MALE",
         initialAmount,
+        isCcpPaid,
+        ccpPaidAmount,
         issuedBy: session.userId || "admin",
       })
     );
@@ -12518,12 +12683,34 @@ export const registerParticipant = async (
       safeRevalidatePath(`/list/attendance`);
       safeRevalidatePath(`/list/attendance/workshop/${workshop.id}`);
     } catch (_) {}
+
+    const serializedParticipant = serializeForClient({
+      id: result.participant.id,
+      workshopId: result.participant.workshopId,
+      studentId: result.participant.studentId,
+      name: result.participant.Student?.name || parsed.data.name.trim(),
+      phone: result.participant.Student?.phone || parsed.data.phone?.trim() || null,
+      gender: result.participant.gender,
+      chairNumber: result.participant.chairNumber,
+      status: result.participant.status,
+      totalPaid: Number(result.participant.totalPaid || 0),
+      totalRefunded: Number(result.participant.totalRefunded || 0),
+      isCcpPaid: result.participant.isCcpPaid,
+      ccpPaidAmount: Number(result.participant.ccpPaidAmount || 0),
+      ccpPaidAt: result.participant.ccpPaidAt,
+      Student: result.participant.Student,
+      payments: [],
+    });
+
     return {
       success: true,
       error: false,
       message: result.createdVoucherNumber
         ? `Participant inscrit avec succès (Reçu #${result.createdVoucherNumber}) / تم تسجيل التلميذ بنجاح وإصدار وصل رقم #${result.createdVoucherNumber}.`
+        : isCcpPaid && ccpPaidAmount > 0
+        ? `Participant inscrit avec paiement CCP (${ccpPaidAmount} DZD) / تم تسجيل التلميذ بنجاح (دفع CCP: ${ccpPaidAmount} دج).`
         : "Participant inscrit avec succès / تم تسجيل التلميذ بنجاح.",
+      participant: serializedParticipant,
     };
   } catch (err: any) {
     console.error("registerParticipant error:", err);
@@ -12535,7 +12722,7 @@ export const registerParticipant = async (
   }
 };
 
-// Action to update an existing participant's details
+// Action to update an existing participant's details (including CCP payment fields)
 export const updateWorkshopParticipant = async (
   currentState: CurrentState,
   data: RegisterParticipantSchema & { id: number } // Reuse schema, but ensure ID is present
@@ -12547,7 +12734,7 @@ export const updateWorkshopParticipant = async (
     const session = await getAuthSession();
     const participant = await prisma.workshopParticipant.findUnique({
       where: { id: Number(data.id) },
-      include: { workshop: { select: { branchId: true } } },
+      include: { workshop: { select: { id: true, branchId: true, totalPrice: true } } },
     });
     if (!participant) {
       return { success: false, error: true, message: "المشارك غير موجود / Participant introuvable." };
@@ -12565,8 +12752,48 @@ export const updateWorkshopParticipant = async (
     }
 
     const participantGender = data.gender || participant.gender;
+    const nextIsCcpPaid =
+      data.isCcpPaid !== undefined ? Boolean(data.isCcpPaid) : Boolean(participant.isCcpPaid);
+    const nextCcpAmount = nextIsCcpPaid
+      ? Number(data.ccpPaidAmount ?? participant.ccpPaidAmount ?? 0)
+      : 0;
+
+    if (!Number.isFinite(nextCcpAmount) || nextCcpAmount < 0) {
+      return {
+        success: false,
+        error: true,
+        message: "مبلغ CCP غير صالح. / Montant CCP invalide.",
+      };
+    }
+
+    const workshopPrice = Number(participant.workshop.totalPrice || 0);
 
     await prisma.$transaction(async (tx) => {
+      // Derive authoritative cash net paid from vouchers to enforce workshopPrice cap
+      const studentVouchers = await tx.voucher.findMany({
+        where: { workshopId: participant.workshopId, studentId: participant.studentId },
+      });
+      let vPaid = 0;
+      let vRefunded = 0;
+      for (const v of studentVouchers) {
+        if (v.isRefund) {
+          if (!v.isVoided) vRefunded += Number(v.amount);
+        } else if (!v.isVoided || v.status === "REFUNDED") {
+          vPaid += Number(v.amount);
+        }
+      }
+      const cashNetPaid =
+        studentVouchers.length > 0
+          ? Math.max(0, vPaid - vRefunded)
+          : Math.max(0, Number(participant.totalPaid || 0) - Number(participant.totalRefunded || 0));
+
+      const maxAllowedCcp = Math.max(0, Math.round((workshopPrice - cashNetPaid) * 100) / 100);
+      if (nextCcpAmount > maxAllowedCcp + 0.01) {
+        throw new Error(
+          `مبلغ CCP (${nextCcpAmount} دج) مع المدفوع نقداً (${cashNetPaid} دج) يتجاوز سعر الدورة (${workshopPrice} دج). / Le montant CCP (${nextCcpAmount} DZD) ajouté aux espèces (${cashNetPaid} DZD) dépasse le tarif de l'atelier (${workshopPrice} DZD).`
+        );
+      }
+
       await tx.student.update({
         where: { id: participant.studentId },
         data: {
@@ -12599,24 +12826,43 @@ export const updateWorkshopParticipant = async (
         chairNumber = (maxChair._max.chairNumber || 0) + 1;
       }
 
+      const nextCcpPaidAt =
+        !nextIsCcpPaid || nextCcpAmount <= 0
+          ? null
+          : participant.ccpPaidAt || new Date();
+
       await tx.workshopParticipant.update({
         where: { id: participant.id },
         data: {
           gender: participantGender,
           chairNumber: chairNumber,
+          isCcpPaid: nextIsCcpPaid,
+          ccpPaidAmount: new Prisma.Decimal(nextCcpAmount),
+          ccpPaidAt: nextCcpPaidAt,
         },
       });
+
+      await syncWorkshopParticipantTotals(tx, participant.workshopId, participant.studentId);
     });
 
     try {
+      await revalidateFinancialRoutes({
+        workshopId: participant.workshopId,
+        studentId: participant.studentId,
+        branchId: participant.workshop.branchId,
+      });
       safeRevalidatePath(`/list/workshops/${participant.workshopId}`);
       safeRevalidatePath(`/list/attendance/workshop/${participant.workshopId}`);
       safeRevalidatePath(`/list/students/${participant.studentId}`);
     } catch (_) {}
     return { success: true, error: false, message: "Participant mis à jour avec succès / تم تحديث معلومات التلميذ بنجاح." };
-  } catch (err) {
+  } catch (err: any) {
     console.log(err);
-    return { success: false, error: true, message: "Échec de la mise à jour / فشل في تحديث معلومات التلميذ." };
+    return {
+      success: false,
+      error: true,
+      message: err?.message || "Échec de la mise à jour / فشل في تحديث معلومات التلميذ.",
+    };
   }
 };
 
@@ -12713,8 +12959,10 @@ async function executeWorkshopPaymentTx(
   const workshop = participant.workshop;
   const targetBranchId = workshop.branchId;
   const workshopPrice = Number(workshop.totalPrice);
-  const existingNetPaid = Math.max(0, Number(participant.totalPaid) - Number(participant.totalRefunded || 0));
-  const remainingOwed = Math.max(0, workshopPrice - existingNetPaid);
+  const existingCashNetPaid = Math.max(0, Number(participant.totalPaid) - Number(participant.totalRefunded || 0));
+  const existingCcpPaid = participant.isCcpPaid ? Math.max(0, Number(participant.ccpPaidAmount || 0)) : 0;
+  const existingNetPaid = existingCashNetPaid + existingCcpPaid;
+  const remainingOwed = Math.max(0, Math.round((workshopPrice - existingNetPaid) * 100) / 100);
 
   if (remainingOwed <= 0) {
     throw new Error(
@@ -14099,14 +14347,18 @@ export const exportToExcel = async (
             { header: "Chair Number", key: "chairNumber", width: 15 },
             { header: "Participant Name", key: "name", width: 30 },
             { header: "Gender", key: "gender", width: 15 },
-            { header: "Net Paid", key: "netPaid", width: 15, style: { numFmt: '"DZD"#,##0.00' } },
+            { header: "Cash Net Paid", key: "cashNetPaid", width: 16, style: { numFmt: '"DZD"#,##0.00' } },
+            { header: "CCP Paid", key: "ccpPaid", width: 16, style: { numFmt: '"DZD"#,##0.00' } },
+            { header: "Total Paid", key: "netPaid", width: 16, style: { numFmt: '"DZD"#,##0.00' } },
             { header: "Status", key: "paymentStatus", width: 20 },
             { header: "Sessions Attended", key: "sessionsAttended", width: 20 },
             { header: "Total Sessions", key: "totalSessions", width: 20 },
         ];
 
         const workshopData = workshopDetails.participants.map(p => {
-            const netPaid = Number(p.totalPaid) - Number(p.totalRefunded);
+            const cashNetPaid = Math.max(0, Number(p.totalPaid) - Number(p.totalRefunded));
+            const ccpPaid = p.isCcpPaid ? Math.max(0, Number(p.ccpPaidAmount || 0)) : 0;
+            const netPaid = cashNetPaid + ccpPaid;
             const sessionsAttended = workshopDetails.sessions
                 .flatMap(s => s.attendances)
                 .filter(a => a.studentId === p.studentId && a.status === 'PRESENT').length;
@@ -14115,8 +14367,10 @@ export const exportToExcel = async (
                 chairNumber: p.chairNumber ?? "-",
                 name: p.Student?.name || `Élève #${p.studentId}`,
                 gender: p.gender === "FEMALE" ? "Female / أنثى" : "Male / ذكر",
-                netPaid: netPaid,
-                paymentStatus: p.status,
+                cashNetPaid,
+                ccpPaid,
+                netPaid,
+                paymentStatus: p.isCcpPaid && ccpPaid > 0 ? `${p.status} (CCP)` : p.status,
                 sessionsAttended: sessionsAttended,
                 totalSessions: workshopDetails.sessions.length,
             };

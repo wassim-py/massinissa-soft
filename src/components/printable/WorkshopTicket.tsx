@@ -21,6 +21,7 @@ export type WorkshopTicketPayment = {
   remainingBalance?: number | null;
   refunds?: Array<{ id?: number | string; amount: number }>;
   paymentType?: string | null;
+  isCcp?: boolean | null;
   participant: { name: string; phone?: string | null; chairNumber?: number | null; gender?: string | null };
   workshop: { title: string; totalPrice?: any; branchName?: string };
 };
@@ -91,15 +92,27 @@ export class WorkshopTicket extends React.Component<TicketProps> {
               {isAr ? "دفع جزئي (PARTIEL)" : "Paiement partiel (PARTIEL)"}
             </div>
           )}
+          {payment.isCcp && (
+            <div className="mt-1 inline-block border-2 border-black bg-gray-100 text-black font-extrabold px-2 py-0.5 text-[10px] rounded">
+              {isAr ? "دفع عبر CCP" : "PAIEMENT CCP"}
+            </div>
+          )}
         </div>
 
         <div className="border-t border-b border-dashed border-black my-2 py-2 text-xs space-y-1">
-          <div className="flex justify-between">
-            <span>{isAr ? "رقم الوصل:" : "N° Reçu :"}</span>
-            <span className="font-mono font-bold">
-              {payment.voucherDisplay || `BON ${payment.number || payment.id}`}
-            </span>
-          </div>
+          {payment.isCcp ? (
+            <div className="flex justify-between">
+              <span>{isAr ? "طريقة الدفع:" : "Mode de paiement :"}</span>
+              <span className="font-mono font-bold">CCP</span>
+            </div>
+          ) : (
+            <div className="flex justify-between">
+              <span>{isAr ? "رقم الوصل:" : "N° Reçu :"}</span>
+              <span className="font-mono font-bold">
+                {payment.voucherDisplay || `BON ${payment.number || payment.id}`}
+              </span>
+            </div>
+          )}
           <div className="flex justify-between">
             <span>{isAr ? "التاريخ:" : "Date :"}</span>
             <span>{formatAlgiersDateTime(payment.date, locale) || "—"}</span>
@@ -133,6 +146,10 @@ export class WorkshopTicket extends React.Component<TicketProps> {
                 ? isAr
                   ? "استرداد رسوم الدورة / الورشة"
                   : "Remboursement d'atelier"
+                : payment.isCcp
+                ? isAr
+                  ? "رسوم الورشة / الدورة (CCP)"
+                  : "Frais d'atelier (CCP)"
                 : isAr
                 ? "رسوم الورشة / الدورة"
                 : "Frais d'atelier"}

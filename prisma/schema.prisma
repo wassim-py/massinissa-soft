@@ -281,19 +281,23 @@ model WorkshopSession {
 }
 
 model WorkshopParticipant {
-  id            Int      @id @default(autoincrement())
+  id            Int       @id @default(autoincrement())
   workshopId    Int
   status        String
   studentId     String
-  gender        String   @default("MALE")
+  gender        String    @default("MALE")
   chairNumber   Int?
-  totalPaid     Decimal  @default(0)
-  totalRefunded Decimal  @default(0)
-  Student       Student  @relation(fields: [studentId], references: [id])
-  workshop      Workshop @relation(fields: [workshopId], references: [id])
+  totalPaid     Decimal   @default(0)
+  totalRefunded Decimal   @default(0)
+  isCcpPaid     Boolean   @default(false)
+  ccpPaidAmount Decimal   @default(0)
+  ccpPaidAt     DateTime?
+  Student       Student   @relation(fields: [studentId], references: [id])
+  workshop      Workshop  @relation(fields: [workshopId], references: [id])
 
   @@index([workshopId, gender])
   @@index([studentId])
+  @@index([isCcpPaid, ccpPaidAt])
 }
 
 model WorkshopAttendance {

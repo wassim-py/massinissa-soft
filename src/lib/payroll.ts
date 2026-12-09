@@ -117,6 +117,9 @@ export interface TeacherPayrollCalculation {
     studentName: string;
     workshopPrice: number;
     paidInPeriod: number;
+    cashPaid?: number;
+    ccpPaid?: number;
+    isCcp?: boolean;
     teacherPercentage: number;
     teacherAmount: number;
     schoolAmount: number;
@@ -764,13 +767,16 @@ export async function calculateTeachersPayrollBatch(
           }),
         ])
       : Promise.resolve(null),
-    // Dawarat (Workshops) taught by these teachers, with their WORKSHOP payments in the period
+    // Dawarat (Workshops) taught by these teachers, with their WORKSHOP payments & CCP participants in the period
     needsFormation
       ? prisma.workshop.findMany({
           where: { teacherId: teacherWhere },
           include: {
             Branch: { select: { id: true, name: true } },
-            sessions: { select: { id: true, startsAt: true } },
+            sessions: {
+              select: { id: true, startsAt: true },
+              orderBy: { startsAt: "asc" },
+            },
             vouchers: {
               where: {
                 paymentType: "WORKSHOP",
@@ -784,6 +790,16 @@ export async function calculateTeachersPayrollBatch(
                 student: { select: { id: true, name: true } },
               },
               orderBy: { issuedAt: "asc" },
+            },
+            participants: {
+              where: {
+                isCcpPaid: true,
+                ccpPaidAmount: { gt: 0 },
+                status: { notIn: ["SUSPENDED", "REFUNDED", "INACTIVE"] },
+              },
+              include: {
+                Student: { select: { id: true, name: true } },
+              },
             },
           },
         })
@@ -2319,14 +2335,44 @@ export async function computeTeacherPayrollFromData(params: {
         return d >= startDate && d <= endDate;
       });
 
-      const paidByStudent = new Map<string, { name: string; paid: number }>();
+      const paidByStudent = new Map<
+        string,
+        { name: string; paid: number; cashPaid: number; ccpPaid: number }
+      >();
       for (const v of wsVouchers) {
         const refunded = (v.refunds || []).reduce((s: number, r: any) => s + Number(r.amount || 0), 0);
         const netPaid = Math.max(0, Number(v.amount || 0) - refunded);
         if (netPaid <= 0) continue;
-        const entry = paidByStudent.get(v.studentId) || { name: v.student?.name || v.studentId, paid: 0 };
+        const entry = paidByStudent.get(v.studentId) || {
+          name: v.student?.name || v.studentId,
+          paid: 0,
+          cashPaid: 0,
+          ccpPaid: 0,
+        };
         entry.paid += netPaid;
+        entry.cashPaid += netPaid;
         paidByStudent.set(v.studentId, entry);
+      }
+
+      // Include CCP-paid workshop participants (excluded from DailyLedger, included in Teacher Payroll)
+      const fallbackWorkshopSessionDate = ws.sessions?.[0]?.startsAt
+        ? new Date(ws.sessions[0].startsAt)
+        : null;
+      for (const p of ws.participants || []) {
+        if (!p.isCcpPaid) continue;
+        const ccpAmt = Math.max(0, Number(p.ccpPaidAmount || 0));
+        if (ccpAmt <= 0) continue;
+        const ccpDate = p.ccpPaidAt ? new Date(p.ccpPaidAt) : fallbackWorkshopSessionDate;
+        if (!ccpDate || ccpDate < startDate || ccpDate > endDate) continue;
+        const entry = paidByStudent.get(p.studentId) || {
+          name: p.Student?.name || p.studentId,
+          paid: 0,
+          cashPaid: 0,
+          ccpPaid: 0,
+        };
+        entry.paid += ccpAmt;
+        entry.ccpPaid += ccpAmt;
+        paidByStudent.set(p.studentId, entry);
       }
 
       let wsTuitionGross = 0;
@@ -2348,6 +2394,9 @@ export async function computeTeacherPayrollFromData(params: {
           studentName: info.name,
           workshopPrice: Number(ws.totalPrice || 0),
           paidInPeriod: paid,
+          cashPaid: Math.round(info.cashPaid * 100) / 100,
+          ccpPaid: Math.round(info.ccpPaid * 100) / 100,
+          isCcp: info.ccpPaid > 0,
           teacherPercentage: workshopTeacherPct,
           teacherAmount: teacherCut,
           schoolAmount: schoolCut,

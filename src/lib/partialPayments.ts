@@ -800,10 +800,12 @@ export async function getPartialPaymentsData(
   for (const p of workshopParticipants) {
     const ws = p.workshop;
     const workshopPrice = Number(ws.totalPrice || 0);
-    const netPaid = Math.max(
+    const cashNetPaid = Math.max(
       0,
       Number(p.totalPaid || 0) - Number(p.totalRefunded || 0)
     );
+    const ccpPaid = p.isCcpPaid ? Math.max(0, Number(p.ccpPaidAmount || 0)) : 0;
+    const netPaid = cashNetPaid + ccpPaid;
     const remaining = Math.round((workshopPrice - netPaid) * 100) / 100;
 
     if (netPaid <= 0 || remaining < 1) continue;
@@ -835,8 +837,14 @@ export async function getPartialPaymentsData(
             branchName,
             isWorkshop: true,
           })
+        : ccpPaid > 0
+        ? "CCP"
         : null,
-      lastPaymentDate: latestV ? latestV.issuedAt.toISOString() : null,
+      lastPaymentDate: latestV
+        ? latestV.issuedAt.toISOString()
+        : p.ccpPaidAt
+        ? p.ccpPaidAt.toISOString()
+        : null,
       participantPayload: {
         id: p.id,
         workshopId: ws.id,
@@ -844,8 +852,11 @@ export async function getPartialPaymentsData(
         gender: p.gender,
         chairNumber: p.chairNumber,
         status: p.status,
-        totalPaid: netPaid,
+        totalPaid: cashNetPaid,
         totalRefunded: 0,
+        isCcpPaid: Boolean(p.isCcpPaid),
+        ccpPaidAmount: ccpPaid,
+        ccpPaidAt: p.ccpPaidAt ? p.ccpPaidAt.toISOString() : null,
         Student: {
           name: p.Student?.name || `#${p.studentId}`,
           phone: p.Student?.phone || null,

@@ -8,9 +8,18 @@ import Image from 'next/image';
 type PrintButtonProps = {
     payment: WorkshopTicketPayment;
     amountOwedByParticipant: number;
+    variant?: "icon" | "button";
+    label?: string;
+    className?: string;
 };
 
-const PrintWorkshopTicketButton = ({ payment, amountOwedByParticipant }: PrintButtonProps) => {
+const PrintWorkshopTicketButton = ({
+  payment,
+  amountOwedByParticipant,
+  variant = "icon",
+  label,
+  className = "",
+}: PrintButtonProps) => {
   const locale = useLocale();
   const isAr = locale === "ar";
 
@@ -38,7 +47,13 @@ const PrintWorkshopTicketButton = ({ payment, amountOwedByParticipant }: PrintBu
           <head>
             <meta charset="utf-8">
             <base href="${window.location.origin}/">
-            <title>${isAr ? 'طباعة وصل الورشة' : 'Reçu Atelier'} ${payment.voucherDisplay ? `- ${payment.voucherDisplay}` : `#BON ${payment.id}`}</title>
+            <title>${
+              payment.isCcp
+                ? isAr
+                  ? "طباعة وصل CCP للدورة"
+                  : "Reçu CCP Atelier"
+                : `${isAr ? "طباعة وصل الورشة" : "Reçu Atelier"} ${payment.voucherDisplay ? `- ${payment.voucherDisplay}` : `#BON ${payment.id}`}`
+            }</title>
             <script src="https://cdn.tailwindcss.com"></script>
             <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
             <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
@@ -108,12 +123,26 @@ const PrintWorkshopTicketButton = ({ payment, amountOwedByParticipant }: PrintBu
     }
   };
 
+  if (variant === "button") {
+    return (
+      <button
+        type="button"
+        onClick={handlePrint}
+        className={`inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold rounded-lg bg-primary text-white hover:bg-primary/90 shadow-xs transition-colors cursor-pointer ${className}`}
+        title={isAr ? "طباعة الوصل" : "Imprimer le reçu"}
+      >
+        <Image src="/print.png" alt={isAr ? "طباعة" : "Imprimer"} width={15} height={15} className="brightness-0 invert" />
+        <span>{label || (payment.isCcp ? (isAr ? "طباعة وصل CCP" : "Imprimer reçu CCP") : (isAr ? "طباعة الوصل" : "Imprimer le reçu"))}</span>
+      </button>
+    );
+  }
+
   return (
     <div>
       <button 
         type="button"
         onClick={handlePrint} 
-        className="w-7 h-7 flex items-center justify-center rounded-full bg-gray-200 hover:bg-gray-300 transition-colors cursor-pointer"
+        className={`w-7 h-7 flex items-center justify-center rounded-full bg-gray-200 hover:bg-gray-300 transition-colors cursor-pointer ${className}`}
         title={isAr ? "طباعة الوصل" : "Imprimer le reçu"}
       >
         <Image src="/print.png" alt={isAr ? "طباعة" : "Imprimer"} width={14} height={14} />

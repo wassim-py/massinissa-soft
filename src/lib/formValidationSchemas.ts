@@ -300,16 +300,23 @@ export const workshopSchema = z.object({
 
 export type WorkshopSchema = z.infer<typeof workshopSchema>;
 
-// UPDATED: Schema for registering a new participant with required gender and no email
+// UPDATED: Schema for registering a new participant with required gender, optional CCP payment, and no email
 export const registerParticipantSchema = z.object({
   workshopId: z.coerce.number(),
   studentId: z.string().optional(),
   name: z.string().trim().min(1, { message: "الاسم الكامل مطلوب!" }),
   gender: z.enum(["MALE", "FEMALE"], { errorMap: () => ({ message: "الجنس مطلوب!" }) }),
   phone: z.string().optional(),
-  // Initial payment fields are optional
+  // Optional legacy initial payment fields (kept optional for backward compatibility)
   amount: z.coerce.number().min(0, { message: "يجب أن يكون المبلغ 0 أو أكثر." }).optional(),
   notes: z.string().optional(),
+  // CCP payment fields (excluded from DailyLedger; participant payment status depends on this value)
+  isCcpPaid: z.boolean().optional(),
+  ccpPaidAmount: z.coerce
+    .number()
+    .min(0, { message: "يجب أن يكون مبلغ CCP يساوي 0 أو أكثر." })
+    .optional()
+    .nullable(),
 });
 
 export type RegisterParticipantSchema = z.infer<typeof registerParticipantSchema>;

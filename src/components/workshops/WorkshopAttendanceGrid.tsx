@@ -353,6 +353,9 @@ export default function WorkshopAttendanceGrid({
                 workshopId: workshop.id,
                 totalPaid: 0 as any,
                 totalRefunded: 0 as any,
+                isCcpPaid: false,
+                ccpPaidAmount: 0 as any,
+                ccpPaidAt: null,
                 status: "ACTIVE",
               }))}
               existingRecords={selectedSessionForModal.attendances as any}

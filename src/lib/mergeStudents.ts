@@ -270,7 +270,20 @@ export async function mergeStudents(
         const combinedRefunded = new Decimal(existing.totalRefunded.toString()).plus(
           new Decimal(part.totalRefunded.toString())
         );
-        const netPaid = combinedPaid.minus(combinedRefunded);
+        const combinedCcpPaid = new Decimal(
+          existing.isCcpPaid ? existing.ccpPaidAmount.toString() : "0"
+        ).plus(new Decimal(part.isCcpPaid ? part.ccpPaidAmount.toString() : "0"));
+        const combinedIsCcpPaid = Boolean(existing.isCcpPaid || part.isCcpPaid);
+        const combinedCcpPaidAt =
+          combinedIsCcpPaid && combinedCcpPaid.gt(0)
+            ? existing.ccpPaidAt && part.ccpPaidAt
+              ? existing.ccpPaidAt < part.ccpPaidAt
+                ? existing.ccpPaidAt
+                : part.ccpPaidAt
+              : existing.ccpPaidAt || part.ccpPaidAt || new Date()
+            : null;
+        const cashNetPaid = Decimal.max(new Decimal(0), combinedPaid.minus(combinedRefunded));
+        const netPaid = cashNetPaid.plus(combinedCcpPaid);
         const ws = await tx.workshop.findUnique({
           where: { id: part.workshopId },
           select: { totalPrice: true },
@@ -288,6 +301,9 @@ export async function mergeStudents(
           data: {
             totalPaid: combinedPaid,
             totalRefunded: combinedRefunded,
+            isCcpPaid: combinedIsCcpPaid,
+            ccpPaidAmount: combinedCcpPaid,
+            ccpPaidAt: combinedCcpPaidAt,
             status: nextStatus,
           },
         });

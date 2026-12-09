@@ -40,14 +40,18 @@ const WorkshopPaymentForm = ({
   const tCommon = useTranslations("common");
 
   const workshopPrice = Number(workshop.totalPrice ?? workshop.price ?? 0);
-  const netAlreadyPaid = Math.max(
+  const cashNetAlreadyPaid = Math.max(
     0,
     Number(participant.totalPaid || 0) - Number(participant.totalRefunded || 0)
   );
+  const ccpAlreadyPaid = participant.isCcpPaid
+    ? Math.max(0, Number(participant.ccpPaidAmount || 0))
+    : 0;
+  const netAlreadyPaid = cashNetAlreadyPaid + ccpAlreadyPaid;
   const computedOwed =
     amountOwedByParticipant !== undefined
       ? amountOwedByParticipant
-      : Math.max(0, workshopPrice - netAlreadyPaid);
+      : Math.max(0, Math.round((workshopPrice - netAlreadyPaid) * 100) / 100);
 
   const defaultAmount =
     data?.amount !== undefined
@@ -180,36 +184,35 @@ const WorkshopPaymentForm = ({
           >
             {locale === "ar" ? "إغلاق" : "Fermer"}
           </Button>
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface-subtle">
-            <span className="text-xs font-semibold text-gray-700">{t("print")}:</span>
-            <PrintWorkshopTicketButton
-              payment={{
-                id: issuedVoucher.number || issuedVoucher.id,
-                number: issuedVoucher.number || issuedVoucher.id,
-                voucherDisplay,
-                amount: Number(issuedVoucher.amount),
-                date: issuedVoucher.issuedAt || new Date(),
-                isVoided: false,
-                isPartial: Boolean(issuedVoucher.isPartial),
-                isRefund: false,
-                status: "ACTIVE",
-                remainingBalance: remainingAfterThis,
-                paymentType: "WORKSHOP",
-                participant: {
-                  name: participantName,
-                  phone: participantPhone,
-                  chairNumber: participant.chairNumber,
-                  gender: participant.gender,
-                },
-                workshop: {
-                  title: workshop.title,
-                  totalPrice: workshopPrice,
-                  branchName,
-                },
-              }}
-              amountOwedByParticipant={remainingAfterThis}
-            />
-          </div>
+          <PrintWorkshopTicketButton
+            variant="button"
+            className="flex-1 h-10"
+            payment={{
+              id: issuedVoucher.number || issuedVoucher.id,
+              number: issuedVoucher.number || issuedVoucher.id,
+              voucherDisplay,
+              amount: Number(issuedVoucher.amount),
+              date: issuedVoucher.issuedAt || new Date(),
+              isVoided: false,
+              isPartial: Boolean(issuedVoucher.isPartial),
+              isRefund: false,
+              status: "ACTIVE",
+              remainingBalance: remainingAfterThis,
+              paymentType: "WORKSHOP",
+              participant: {
+                name: participantName,
+                phone: participantPhone,
+                chairNumber: participant.chairNumber,
+                gender: participant.gender,
+              },
+              workshop: {
+                title: workshop.title,
+                totalPrice: workshopPrice,
+                branchName,
+              },
+            }}
+            amountOwedByParticipant={remainingAfterThis}
+          />
         </div>
       </div>
     );
@@ -265,10 +268,24 @@ const WorkshopPaymentForm = ({
             <span className="text-gray-600">{locale === "ar" ? "سعر الدورة:" : "Prix de l'atelier :"}</span>
             <span className="font-mono font-semibold text-gray-900">{formatDZD(workshopPrice, locale)}</span>
           </div>
-          {netAlreadyPaid > 0 && (
+          {cashNetAlreadyPaid > 0 && (
             <div className="flex justify-between">
-              <span className="text-gray-600">{locale === "ar" ? "المدفوع سابقاً:" : "Déjà payé :"}</span>
-              <span className="font-mono font-semibold text-emerald-700">{formatDZD(netAlreadyPaid, locale)}</span>
+              <span className="text-gray-600">
+                {locale === "ar" ? "المدفوع نقداً سابقاً:" : "Déjà payé (espèces) :"}
+              </span>
+              <span className="font-mono font-semibold text-emerald-700">
+                {formatDZD(cashNetAlreadyPaid, locale)}
+              </span>
+            </div>
+          )}
+          {ccpAlreadyPaid > 0 && (
+            <div className="flex justify-between">
+              <span className="text-gray-600">
+                {locale === "ar" ? "المدفوع عبر CCP:" : "Déjà payé via CCP :"}
+              </span>
+              <span className="font-mono font-semibold text-indigo-700">
+                {formatDZD(ccpAlreadyPaid, locale)}
+              </span>
             </div>
           )}
           <div className="flex justify-between pt-1 border-t border-amber-200/80 font-bold text-amber-900">

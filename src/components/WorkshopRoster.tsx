@@ -16,7 +16,12 @@ import { usePermission } from "@/hooks/usePermission";
 import { Badge } from "@/components/ui/Badge";
 import { CreditCard, PlusCircle } from "lucide-react";
 
-type FullParticipant = WorkshopParticipant & {
+type FullParticipant = Omit<WorkshopParticipant, "totalPaid" | "totalRefunded" | "ccpPaidAmount" | "ccpPaidAt"> & {
+  totalPaid: number | any;
+  totalRefunded: number | any;
+  isCcpPaid?: boolean;
+  ccpPaidAmount?: number | any;
+  ccpPaidAt?: Date | string | null;
   Student?: { name: string; phone: string | null } | null;
   name?: string;
   phone?: string;
@@ -72,7 +77,7 @@ const WorkshopRoster = ({
   const [isParticipantModalOpen, setIsParticipantModalOpen] = useState(false);
   const [participantModalData, setParticipantModalData] = useState<{
     type: "create" | "update";
-    participant?: WorkshopParticipant;
+    participant?: FullParticipant;
   } | null>(null);
 
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -83,7 +88,7 @@ const WorkshopRoster = ({
     setVisibleHistory((prev) => (prev === participantId ? null : participantId));
   };
 
-  const openParticipantModal = (type: "create" | "update", participant?: WorkshopParticipant) => {
+  const openParticipantModal = (type: "create" | "update", participant?: FullParticipant) => {
     setParticipantModalData({ type, participant });
     setIsParticipantModalOpen(true);
   };
@@ -91,7 +96,9 @@ const WorkshopRoster = ({
   const getParticipantBalance = (participant: FullParticipant) => {
     const totalPaid = Number(participant.totalPaid || 0);
     const totalRefunded = Number(participant.totalRefunded || 0);
-    const netPaid = Math.max(0, totalPaid - totalRefunded);
+    const cashNetPaid = Math.max(0, totalPaid - totalRefunded);
+    const ccpPaid = participant.isCcpPaid ? Math.max(0, Number(participant.ccpPaidAmount || 0)) : 0;
+    const netPaid = cashNetPaid + ccpPaid;
     const isRefundedStatus =
       participant.status === "REFUNDED" || (totalRefunded > 0 && netPaid <= 0);
     const isPaidInFull =
@@ -99,7 +106,16 @@ const WorkshopRoster = ({
     const amountOwed = isPaidInFull
       ? 0
       : Math.max(0, Math.round((workshopPrice - netPaid) * 100) / 100);
-    return { totalPaid, totalRefunded, netPaid, isRefundedStatus, isPaidInFull, amountOwed };
+    return {
+      totalPaid,
+      cashNetPaid,
+      ccpPaid,
+      totalRefunded,
+      netPaid,
+      isRefundedStatus,
+      isPaidInFull,
+      amountOwed,
+    };
   };
 
   const openPaymentModal = (
@@ -222,8 +238,9 @@ const WorkshopRoster = ({
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white text-sm">
               {sortedParticipants.map((participant) => {
-                const { netPaid, isRefundedStatus, isPaidInFull, amountOwed } =
+                const { cashNetPaid, ccpPaid, netPaid, isRefundedStatus, isPaidInFull, amountOwed } =
                   getParticipantBalance(participant);
+                const hasCcpPayment = Boolean(participant.isCcpPaid && ccpPaid > 0);
                 const participantName = participant.Student?.name || participant.name || `${t("student")} #${participant.id}`;
                 const participantPhone = participant.Student?.phone || participant.phone || null;
                 const isGirl = participant.gender === "FEMALE";
@@ -280,29 +297,73 @@ const WorkshopRoster = ({
                             {locale === "ar" ? "مسترجع" : "Remboursé"}
                           </Badge>
                         ) : isPaidInFull ? (
-                          <Badge variant="success" size="sm">
-                            {t("paidInFull")}
-                          </Badge>
+                          <div className="flex flex-col items-start gap-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Badge variant="success" size="sm">
+                                {t("paidInFull")}
+                              </Badge>
+                              {hasCcpPayment && (
+                                <Badge
+                                  variant="secondary"
+                                  size="sm"
+                                  className="bg-indigo-100 text-indigo-800 border-indigo-200 font-bold"
+                                >
+                                  {cashNetPaid > 0
+                                    ? locale === "ar"
+                                      ? "CCP + نقدي"
+                                      : "CCP + Espèces"
+                                    : "CCP"}
+                                </Badge>
+                              )}
+                            </div>
+                            {hasCcpPayment && cashNetPaid > 0 && (
+                              <span className="text-[11px] text-gray-500 font-medium">
+                                {locale === "ar"
+                                  ? `CCP: ${ccpPaid.toLocaleString("ar-DZ")} دج • نقدي: ${cashNetPaid.toLocaleString("ar-DZ")} دج`
+                                  : `CCP : ${ccpPaid.toLocaleString("fr-DZ")} DZD • Espèces : ${cashNetPaid.toLocaleString("fr-DZ")} DZD`}
+                              </span>
+                            )}
+                          </div>
                         ) : netPaid > 0 ? (
                           <div className="flex flex-col items-start gap-0.5">
-                            <Badge variant="warning" size="sm">
-                              {locale === "ar"
-                                ? `دفع جزئي — المتبقي: ${amountOwed.toLocaleString("ar-DZ")} دج`
-                                : `Partiel — Reste : ${amountOwed.toLocaleString("fr-DZ")} DZD`}
-                            </Badge>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Badge variant="warning" size="sm">
+                                {locale === "ar"
+                                  ? `دفع جزئي — المتبقي: ${amountOwed.toLocaleString("ar-DZ")} دج`
+                                  : `Partiel — Reste : ${amountOwed.toLocaleString("fr-DZ")} DZD`}
+                              </Badge>
+                              {hasCcpPayment && (
+                                <Badge
+                                  variant="secondary"
+                                  size="sm"
+                                  className="bg-indigo-100 text-indigo-800 border-indigo-200 font-bold"
+                                >
+                                  CCP
+                                </Badge>
+                              )}
+                            </div>
                             <span className="text-[11px] text-gray-500 font-medium">
                               {locale === "ar"
-                                ? `مدفوع: ${netPaid.toLocaleString("ar-DZ")} / ${workshopPrice.toLocaleString("ar-DZ")} دج`
-                                : `Payé : ${netPaid.toLocaleString("fr-DZ")} / ${workshopPrice.toLocaleString("fr-DZ")} DZD`}
+                                ? `مدفوع: ${netPaid.toLocaleString("ar-DZ")} / ${workshopPrice.toLocaleString("ar-DZ")} دج${hasCcpPayment ? ` (CCP: ${ccpPaid.toLocaleString("ar-DZ")} دج)` : ""}`
+                                : `Payé : ${netPaid.toLocaleString("fr-DZ")} / ${workshopPrice.toLocaleString("fr-DZ")} DZD${hasCcpPayment ? ` (CCP : ${ccpPaid.toLocaleString("fr-DZ")} DZD)` : ""}`}
                             </span>
                           </div>
                         ) : (
-                          <div className="flex flex-col items-start gap-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <Badge variant="danger" size="sm">
                               {locale === "ar"
                                 ? `غير مدفوع — المتبقي: ${amountOwed.toLocaleString("ar-DZ")} دج`
                                 : `Non payé — Reste : ${amountOwed.toLocaleString("fr-DZ")} DZD`}
                             </Badge>
+                            {participant.isCcpPaid && (
+                              <Badge
+                                variant="secondary"
+                                size="sm"
+                                className="bg-indigo-50 text-indigo-700 border-indigo-200"
+                              >
+                                CCP (0)
+                              </Badge>
+                            )}
                           </div>
                         )}
                       </td>
@@ -364,6 +425,11 @@ const WorkshopRoster = ({
                                 <span className="font-bold text-green-700">
                                   {netPaid.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} / {workshopPrice.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} DZD
                                 </span>
+                                {hasCcpPayment && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                                    CCP: {ccpPaid.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} DZD
+                                  </span>
+                                )}
                                 {Number(participant.totalRefunded || 0) > 0 && (
                                   <span className="text-xs font-semibold text-red-600">
                                     ({locale === "ar" ? "مسترجع:" : "Remboursé :"}{" "}
@@ -389,7 +455,7 @@ const WorkshopRoster = ({
                               )}
                             </div>
 
-                            {participant.payments && participant.payments.length > 0 ? (
+                            {(participant.payments && participant.payments.length > 0) || hasCcpPayment ? (
                               <div className="overflow-x-auto mt-2">
                                 <table className="min-w-full text-xs border-collapse">
                                   <thead>
@@ -402,7 +468,67 @@ const WorkshopRoster = ({
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y">
-                                    {participant.payments.map((p, idx) => {
+                                    {hasCcpPayment && (
+                                      <tr key={`ccp-${participant.id}`} className="bg-indigo-50/40 hover:bg-indigo-50/70">
+                                        <td className="p-2 font-bold text-indigo-800">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <Badge
+                                              variant="secondary"
+                                              size="sm"
+                                              className="bg-indigo-100 text-indigo-800 border-indigo-300 font-bold"
+                                            >
+                                              CCP
+                                            </Badge>
+                                            <span className="text-[11px] font-medium text-indigo-900">
+                                              {locale === "ar" ? "خارج الصندوق اليومي" : "Hors caisse"}
+                                            </span>
+                                          </div>
+                                        </td>
+                                        <td className="p-2 font-mono font-bold text-indigo-900">
+                                          {ccpPaid.toLocaleString(locale === "ar" ? "ar-DZ" : "fr-DZ")} DZD
+                                        </td>
+                                        <td className="p-2 text-gray-500">
+                                          {participant.ccpPaidAt
+                                            ? formatAlgiersDate(participant.ccpPaidAt, locale) || "—"
+                                            : "—"}
+                                        </td>
+                                        <td className="p-2 text-center">
+                                          <div className="inline-flex justify-center">
+                                            <PrintWorkshopTicketButton
+                                              payment={{
+                                                id: `ccp-${participant.id}`,
+                                                voucherDisplay: "CCP",
+                                                isCcp: true,
+                                                amount: ccpPaid,
+                                                date: participant.ccpPaidAt || new Date(),
+                                                isVoided: false,
+                                                isPartial: amountOwed > 0,
+                                                isRefund: false,
+                                                status: "ACTIVE",
+                                                remainingBalance: amountOwed,
+                                                paymentType: "WORKSHOP",
+                                                participant: {
+                                                  name: participantName,
+                                                  phone: participantPhone,
+                                                  chairNumber: participant.chairNumber,
+                                                  gender: participant.gender,
+                                                },
+                                                workshop: {
+                                                  title: workshop.title,
+                                                  totalPrice: workshopPrice,
+                                                  branchName: (workshop as any).branch?.name,
+                                                },
+                                              }}
+                                              amountOwedByParticipant={amountOwed}
+                                            />
+                                          </div>
+                                        </td>
+                                        <td className="p-2 text-center">
+                                          <span className="text-gray-400">—</span>
+                                        </td>
+                                      </tr>
+                                    )}
+                                    {(participant.payments || []).map((p, idx) => {
                                       const voucherDisplay = formatVoucherDisplay(
                                         {
                                           number: p.number || p.id,
@@ -539,20 +665,34 @@ const WorkshopRoster = ({
       </div>
 
       {/* Add/Update Participant Modal */}
-      {isParticipantModalOpen && (
-        <div className="fixed inset-0 bg-black bg-opacity-60 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-lg shadow-xl relative w-full max-w-md max-h-[90vh] overflow-y-auto">
+      {isParticipantModalOpen && participantModalData && (
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4 overflow-y-auto"
+          onClick={() => setIsParticipantModalOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl relative w-full max-w-lg max-h-[92vh] overflow-y-auto border border-border"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
+              type="button"
               onClick={() => setIsParticipantModalOpen(false)}
-              className="absolute top-4 end-4 text-gray-400 hover:text-gray-600"
+              className="absolute top-4 end-4 text-gray-400 hover:text-gray-600 p-1 rounded-lg hover:bg-gray-100 z-10 cursor-pointer"
             >
-              <Image src="/close.png" alt="close" width={16} height={16} />
+              <Image src="/close.png" alt="close" width={14} height={14} />
             </button>
             <WorkshopParticipantForm
-              type={participantModalData!.type}
+              type={participantModalData.type}
               workshopId={workshop.id}
-              data={participantModalData!.participant}
+              workshopTitle={workshop.title}
+              workshopPrice={workshopPrice}
+              workshopBranchName={(workshop as any).branch?.name}
+              data={participantModalData.participant}
               setOpen={setIsParticipantModalOpen}
+              onRegisterAndPay={(newParticipant) => {
+                setIsParticipantModalOpen(false);
+                openPaymentModal("create", newParticipant as FullParticipant, undefined, false);
+              }}
             />
           </div>
         </div>

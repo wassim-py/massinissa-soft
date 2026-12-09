@@ -1391,7 +1391,23 @@ export default function TeacherPayrollSection({
                     <tbody className="divide-y divide-indigo-100">
                       {currentPayroll.workshopStudentBreakdown.map((wsb, idx) => (
                         <tr key={idx} className="hover:bg-indigo-50/40 transition-colors">
-                          <td className="p-2.5 font-bold text-gray-900">{wsb.studentName}</td>
+                          <td className="p-2.5 font-bold text-gray-900">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{wsb.studentName}</span>
+                              {wsb.isCcp && (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-200"
+                                  title={
+                                    (wsb.cashPaid || 0) > 0
+                                      ? `CCP: ${formatDZD(wsb.ccpPaid || 0)} + ${locale === "ar" ? "نقدي" : "Espèces"}: ${formatDZD(wsb.cashPaid || 0)}`
+                                      : `CCP: ${formatDZD(wsb.ccpPaid || 0)}`
+                                  }
+                                >
+                                  {(wsb.cashPaid || 0) > 0 ? "CCP+" : "CCP"}
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="p-2.5 text-gray-700">{wsb.workshopTitle}</td>
                           <td className="p-2.5 text-end font-mono text-gray-700">{formatDZD(wsb.workshopPrice)}</td>
                           <td className="p-2.5 text-end font-mono font-bold text-indigo-950 bg-indigo-50/50">{formatDZD(wsb.paidInPeriod)}</td>
