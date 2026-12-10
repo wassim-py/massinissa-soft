@@ -415,6 +415,8 @@ export function canAccessMenuItem(role: RoleInput, menuKey: string): boolean {
       );
     case "announcements":
       return true;
+    case "whatsappQueue":
+      return normRole === "branch_admin";
     case "workshops":
       return (
         normRole === "branch_admin" ||
@@ -478,6 +480,7 @@ export function canAccessRoute(role: RoleInput, pathname: string): boolean {
     if (pathWithoutLocale.startsWith("/list/attendance")) return true;
     if (pathWithoutLocale.startsWith("/list/payments")) return true;
     if (pathWithoutLocale.startsWith("/list/announcements")) return true;
+    if (pathWithoutLocale.startsWith("/list/whatsapp-queue")) return true;
     if (pathWithoutLocale.startsWith("/list/workshops")) return true;
     if (pathWithoutLocale.startsWith("/list/formations")) return true;
     if (pathWithoutLocale.startsWith("/list/daily-ledger")) return true;

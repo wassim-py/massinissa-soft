@@ -10,10 +10,16 @@ export const metadata = {
 export default async function WhatsAppQueuePage() {
   const session = await getAuthSession();
 
-  const branches = await prisma.branch.findMany({
-    select: { id: true, name: true },
-    orderBy: { id: "asc" },
-  });
+  const [branches, waConfig] = await Promise.all([
+    prisma.branch.findMany({
+      select: { id: true, name: true },
+      orderBy: { id: "asc" },
+    }),
+    prisma.whatsAppConfig.findUnique({
+      where: { id: "GLOBAL" },
+      select: { mode: true },
+    }),
+  ]);
 
   return (
     <div className="p-4 sm:p-6 w-full">
@@ -21,6 +27,7 @@ export default async function WhatsAppQueuePage() {
         branches={branches}
         isOwner={session.isOwner}
         userBranchIds={session.branchIds}
+        currentMode={waConfig?.mode || "OFF"}
       />
     </div>
   );

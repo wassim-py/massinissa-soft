@@ -33,6 +33,7 @@ interface Props {
   branches: Array<{ id: number; name: string }>;
   isOwner: boolean;
   userBranchIds: number[];
+  currentMode?: "OFF" | "MANUAL" | "AUTO";
 }
 
 export default function WhatsAppQueueClient({
@@ -40,6 +41,7 @@ export default function WhatsAppQueueClient({
   branches,
   isOwner,
   userBranchIds,
+  currentMode = "OFF",
 }: Props) {
   const t = useTranslations("common");
   const locale = useLocale();
@@ -298,9 +300,32 @@ export default function WhatsAppQueueClient({
               <MessageSquare className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-xl font-bold text-gray-900">
-                {isAr ? "صندوق إرسال رسائل واتساب (WhatsApp Outbox)" : "Boîte d'envoi WhatsApp"}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-bold text-gray-900">
+                  {isAr ? "صندوق إرسال رسائل واتساب (WhatsApp Outbox)" : "Boîte d'envoi WhatsApp"}
+                </h1>
+                <span
+                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                    currentMode === "MANUAL"
+                      ? "bg-blue-100 text-blue-800"
+                      : currentMode === "AUTO"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-gray-200 text-gray-700"
+                  }`}
+                >
+                  {currentMode === "MANUAL"
+                    ? isAr
+                      ? "الوضع: يدوي (MANUAL)"
+                      : "Mode : Manuel"
+                    : currentMode === "AUTO"
+                    ? isAr
+                      ? "الوضع: تلقائي (AUTO)"
+                      : "Mode : Automatique"
+                    : isAr
+                    ? "الوضع: معطل (OFF)"
+                    : "Mode : Désactivé (OFF)"}
+                </span>
+              </div>
               <p className="text-xs text-gray-500">
                 {isAr
                   ? "مراجعة وإرسال التنبيهات المجدولة (غيابات، تحذيرات الرصيد، الحصص الخاصة)"

@@ -6,6 +6,8 @@ import { canAccessMenuItem } from "@/lib/permissions";
 
 import SidebarAnnouncementBadge from "./announcements/SidebarAnnouncementBadge";
 import NavPendingIndicator from "./NavPendingIndicator";
+import { MessageCircle } from "lucide-react";
+import prisma from "@/lib/prisma";
 
 const menuConfig = [
   {
@@ -62,6 +64,11 @@ const menuConfig = [
         href: "/list/announcements",
       },
       {
+        icon: "whatsapp",
+        key: "whatsappQueue",
+        href: "/list/whatsapp-queue",
+      },
+      {
         icon: "/workshop.png",
         key: "workshops",
         href: "/list/workshops",
@@ -95,6 +102,22 @@ const Menu = async () => {
   const rawRole = session.rawRole || "";
   const t = await getTranslations("navigation");
 
+  let waPendingCount = 0;
+  if (session.isOwner || session.isBranchAdmin) {
+    try {
+      waPendingCount = await prisma.whatsAppNotification.count({
+        where: {
+          status: "PENDING_MANUAL",
+          ...(!session.isOwner && session.branchIds.length > 0
+            ? { branchId: { in: session.branchIds } }
+            : {}),
+        },
+      });
+    } catch {
+      waPendingCount = 0;
+    }
+  }
+
   return (
     <nav className="flex flex-col gap-4 text-sm">
       {menuConfig.map((section) => (
@@ -110,15 +133,24 @@ const Menu = async () => {
                   key={item.key}
                   className="flex items-center justify-start gap-3 text-gray-700 hover:text-primary font-medium py-2 px-3 rounded-lg hover:bg-primary-light/70 active:bg-primary-light transition-colors"
                 >
-                  <Image
-                    src={item.icon}
-                    alt=""
-                    width={20}
-                    height={20}
-                    className="shrink-0"
-                  />
+                  {item.icon === "whatsapp" ? (
+                    <MessageCircle className="w-5 h-5 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Image
+                      src={item.icon}
+                      alt=""
+                      width={20}
+                      height={20}
+                      className="shrink-0"
+                    />
+                  )}
                   <span className="text-table-body">{t(item.key)}</span>
                   {item.key === "announcements" && <SidebarAnnouncementBadge />}
+                  {item.key === "whatsappQueue" && waPendingCount > 0 && (
+                    <span className="ms-auto inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-bold bg-emerald-600 text-white">
+                      {waPendingCount > 99 ? "99+" : waPendingCount}
+                    </span>
+                  )}
                   <NavPendingIndicator />
                 </Link>
               );
