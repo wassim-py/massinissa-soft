@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import React, { useState } from "react";
 import { useTranslations } from "next-intl";
@@ -131,14 +131,14 @@ export default function ConfigurationClient({
     },
     {
       key: "inscriptionFee",
-      label: "Frais d'inscription / حقوق التسجيل",
+      label: "Frais d'inscription / Ø­Ù‚ÙˆÙ‚ Ø§Ù„ØªØ³Ø¬ÙŠÙ„",
       icon: Tag,
       count: `${fixedInscriptionFee} / ${formationInscriptionFee} DZD`,
       color: "text-blue-700 bg-blue-50",
     },
     {
       key: "whatsapp",
-      label: "WhatsApp / الربط مع واتساب",
+      label: "WhatsApp / Ø§Ù„Ø±Ø¨Ø· Ù…Ø¹ ÙˆØ§ØªØ³Ø§Ø¨",
       icon: MessageCircle,
       count: "QR & Triggers",
       color: "text-emerald-700 bg-emerald-50",
@@ -235,6 +235,7 @@ export default function ConfigurationClient({
             initialFormationFee={formationInscriptionFee}
           />
         )}
+        {currentTab === "whatsapp" && <WhatsAppSection />}
       </div>
     </div>
   );

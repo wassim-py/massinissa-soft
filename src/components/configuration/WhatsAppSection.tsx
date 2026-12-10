@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useTransition } from "react";
-import Image from "next/image";
+import React, { useState, useEffect, useTransition, useRef, useCallback } from "react";
 import { useTranslations, useLocale } from "next-intl";
 import { toast } from "react-toastify";
 import {
@@ -64,12 +63,14 @@ export default function WhatsAppSection() {
   const [quietHoursEnd, setQuietHoursEnd] = useState("08:00");
 
   const [disconnecting, setDisconnecting] = useState(false);
+  const configLoadedRef = useRef(false);
 
-  // Fetch status on mount and poll if waiting for QR scan
-  const fetchStatus = async () => {
+  // Fetch status on mount and poll liveStatus every 5s without overwriting unsaved form edits
+  const fetchStatus = useCallback(async (forceHydrateForm = false) => {
     try {
       const res = await getWhatsAppStatusAction();
-      if (res.config) {
+      if (res.config && (!configLoadedRef.current || forceHydrateForm)) {
+        configLoadedRef.current = true;
         setMode(res.config.mode);
         setEnableAbsenceTrigger(res.config.enableAbsenceTrigger);
         setEnableCreditZeroTrigger(res.config.enableCreditZeroTrigger);
@@ -97,16 +98,15 @@ export default function WhatsAppSection() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchStatus();
-    // Poll every 5 seconds if not connected to capture QR code scan
+    fetchStatus(true);
     const interval = setInterval(() => {
-      fetchStatus();
+      fetchStatus(false);
     }, 5000);
     return () => clearInterval(interval);
-  }, []);
+  }, [fetchStatus]);
 
   const handleSave = () => {
     startTransition(async () => {
@@ -215,7 +215,7 @@ export default function WhatsAppSection() {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={fetchStatus}
+              onClick={() => fetchStatus(false)}
               className="p-2 border border-gray-200 hover:bg-gray-50 rounded-lg text-gray-600 transition"
               title={isAr ? "تحديث الحالة" : "Actualiser"}
             >
@@ -268,13 +268,12 @@ export default function WhatsAppSection() {
           <div className="pt-6 flex flex-col md:flex-row items-center justify-center gap-8">
             <div className="bg-white p-4 border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center">
               {liveStatus?.qr ? (
-                <div className="relative w-56 h-56">
-                  <Image
+                <div className="relative w-56 h-56 flex items-center justify-center">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
                     src={liveStatus.qr}
                     alt="WhatsApp QR Code"
-                    fill
-                    unoptimized
-                    className="rounded-lg object-contain"
+                    className="w-56 h-56 rounded-lg object-contain"
                   />
                 </div>
               ) : (
