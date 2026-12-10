@@ -22,6 +22,8 @@ import {
   getWhatsAppStatusAction,
   updateWhatsAppConfigAction,
   disconnectWhatsAppSessionAction,
+  requestWhatsAppPairingCodeAction,
+  resetWhatsAppQrAction,
 } from "@/lib/whatsappActions";
 import { WhatsAppMode } from "@prisma/client";
 import { DEFAULT_TEMPLATES } from "@/lib/whatsappTemplates";
@@ -63,6 +65,10 @@ export default function WhatsAppSection() {
   const [quietHoursEnd, setQuietHoursEnd] = useState("08:00");
 
   const [disconnecting, setDisconnecting] = useState(false);
+  const [pairingMethod, setPairingMethod] = useState<"qr" | "phone">("qr");
+  const [phoneInput, setPhoneInput] = useState("");
+  const [requestingCode, setRequestingCode] = useState(false);
+  const [resettingQr, setResettingQr] = useState(false);
   const configLoadedRef = useRef(false);
 
   // Fetch status on mount and poll liveStatus every 5s without overwriting unsaved form edits
@@ -102,11 +108,50 @@ export default function WhatsAppSection() {
 
   useEffect(() => {
     fetchStatus(true);
+  }, [fetchStatus]);
+
+  // Fast 2s polling while waiting to pair (keeps QR fresh & grabs pairing code instantly), 12s once connected
+  useEffect(() => {
+    const intervalMs = liveStatus?.isConnected ? 12000 : 2000;
     const interval = setInterval(() => {
       fetchStatus(false);
-    }, 5000);
+    }, intervalMs);
     return () => clearInterval(interval);
-  }, [fetchStatus]);
+  }, [liveStatus?.isConnected, fetchStatus]);
+
+  const handleRequestPairingCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phoneInput.trim()) return;
+    setRequestingCode(true);
+    try {
+      const res = await requestWhatsAppPairingCodeAction(phoneInput);
+      if (res.success) {
+        toast.info(res.message);
+      } else {
+        toast.error(res.message);
+      }
+    } catch {
+      toast.error("Erreur lors de la génération du code");
+    } finally {
+      setRequestingCode(false);
+    }
+  };
+
+  const handleResetQr = async () => {
+    setResettingQr(true);
+    try {
+      const res = await resetWhatsAppQrAction();
+      if (res.success) {
+        toast.info(res.message);
+      } else {
+        toast.error(res.message);
+      }
+    } catch {
+      toast.error("Erreur de réinitialisation");
+    } finally {
+      setResettingQr(false);
+    }
+  };
 
   const handleSave = () => {
     startTransition(async () => {
@@ -264,67 +309,201 @@ export default function WhatsAppSection() {
             </div>
           </div>
         ) : (
-          /* DISCONNECTED QR CODE SCAN VIEW */
-          <div className="pt-6 flex flex-col md:flex-row items-center justify-center gap-8">
-            <div className="bg-white p-4 border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center">
-              {liveStatus?.qr ? (
-                <div className="relative w-56 h-56 flex items-center justify-center">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={liveStatus.qr}
-                    alt="WhatsApp QR Code"
-                    className="w-56 h-56 rounded-lg object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="w-56 h-56 flex flex-col items-center justify-center text-gray-400 bg-gray-50 rounded-lg">
-                  <QrCode className="w-12 h-12 animate-pulse mb-2 text-gray-300" />
-                  <span className="text-xs text-center px-4">
-                    {liveStatus?.bridgeOnline
-                      ? isAr
-                        ? "جارٍ توليد رمز QR من خادم واتساب..."
-                        : "Génération du QR Code en cours..."
-                      : isAr
-                      ? "جسر واتساب غير مشغّل على الحاسوب الرئيسي. شغّل INSTALLER_ET_DEMARRER_PONT_WA.bat أولاً."
-                      : "Pont WhatsApp hors ligne. Lancez INSTALLER_ET_DEMARRER_PONT_WA.bat sur le PC principal."}
-                  </span>
-                </div>
-              )}
-              <span className="text-[11px] text-gray-400 mt-3 font-mono">
-                {isAr ? "يتجدد الرمز تلقائياً كل 20 ثانية" : "Renouvellement auto toutes les 20s"}
-              </span>
+          /* DISCONNECTED PAIRING VIEW (QR CODE OR 8-DIGIT PHONE CODE) */
+          <div className="pt-6 space-y-5">
+            {/* Method Switcher */}
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPairingMethod("qr")}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                  pairingMethod === "qr"
+                    ? "bg-gray-900 text-white shadow-xs"
+                    : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                }`}
+              >
+                <QrCode className="w-4 h-4" />
+                {isAr ? "مسح رمز QR" : "Scanner le QR Code"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPairingMethod("phone")}
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${
+                  pairingMethod === "phone"
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                }`}
+              >
+                <Smartphone className="w-4 h-4" />
+                {isAr
+                  ? "الربط برقم الهاتف (كود 8 أحرف — مستحسن لـ iPhone)"
+                  : "Code par numéro (8 caractères — Recommandé iPhone)"}
+              </button>
             </div>
 
-            <div className="max-w-md space-y-3 text-sm text-gray-600">
-              <h4 className="font-bold text-gray-900 text-base">
-                {isAr ? "خطوات ربط هاتف المؤسسة:" : "Instructions de liaison :"}
-              </h4>
-              <ol className="list-decimal list-inside space-y-2 text-xs text-gray-700">
-                <li>
-                  {isAr
-                    ? "افتح تطبيق واتساب على هاتف إدارة المدرسة."
-                    : "Ouvrez WhatsApp sur le smartphone officiel de l'école."}
-                </li>
-                <li>
-                  {isAr
-                    ? "انتقل إلى الإعدادات > الأجهزة المرتبطة > ربط جهاز."
-                    : "Allez dans Paramètres > Appareils connectés > Connecter un appareil."}
-                </li>
-                <li>
-                  {isAr
-                    ? "وجّه كاميرا الهاتف نحو رمز QR المعروض على الشاشة."
-                    : "Pointez la caméra du téléphone vers le QR Code affiché."}
-                </li>
-              </ol>
-              <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-800 flex items-start gap-2">
-                <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                <p>
-                  {isAr
-                    ? "بفضل التثبيت على سحابة أوراكل (OCI)، تبقى الجلسة محفوظة دائماً دون الحاجة لمسح الرمز مجدداً عند إعادة تشغيل الخادم."
-                    : "Grâce au stockage persistant OCI, la session reste active sans nouveau scan même en cas de redémarrage."}
-                </p>
+            {pairingMethod === "qr" ? (
+              <div className="flex flex-col md:flex-row items-center justify-center gap-8">
+                <div className="bg-white p-4 border-2 border-dashed border-gray-300 rounded-2xl flex flex-col items-center">
+                  {liveStatus?.qr ? (
+                    <div className="relative w-56 h-56 flex items-center justify-center">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={liveStatus.qr}
+                        alt="WhatsApp QR Code"
+                        className="w-56 h-56 rounded-lg object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="w-56 h-56 flex flex-col items-center justify-center text-gray-400 bg-gray-50 rounded-lg">
+                      <QrCode className="w-12 h-12 animate-pulse mb-2 text-gray-300" />
+                      <span className="text-xs text-center px-4">
+                        {liveStatus?.bridgeOnline
+                          ? isAr
+                            ? "جارٍ توليد رمز QR من خادم واتساب..."
+                            : "Génération du QR Code en cours..."
+                          : isAr
+                          ? "جسر واتساب غير مشغّل على الحاسوب الرئيسي. شغّل INSTALLER_ET_DEMARRER_PONT_WA.bat أولاً."
+                          : "Pont WhatsApp hors ligne. Lancez INSTALLER_ET_DEMARRER_PONT_WA.bat sur le PC principal."}
+                      </span>
+                    </div>
+                  )}
+                  <div className="mt-3 flex items-center gap-3">
+                    <span className="text-[11px] text-gray-400 font-mono">
+                      {isAr ? "تحديث فوري كل ثانيتين" : "Sync rapide (2s)"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleResetQr}
+                      disabled={resettingQr}
+                      className="text-[11px] font-bold text-blue-600 hover:underline disabled:opacity-50"
+                    >
+                      {resettingQr
+                        ? isAr
+                          ? "جارٍ التحديث..."
+                          : "Réinitialisation..."
+                        : isAr
+                        ? "توليد رمز جديد"
+                        : "Nouveau QR"}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="max-w-md space-y-3 text-sm text-gray-600">
+                  <h4 className="font-bold text-gray-900 text-base">
+                    {isAr ? "خطوات ربط هاتف المؤسسة:" : "Instructions de liaison :"}
+                  </h4>
+                  <ol className="list-decimal list-inside space-y-2 text-xs text-gray-700">
+                    <li>
+                      {isAr
+                        ? "افتح تطبيق واتساب على هاتف إدارة المدرسة."
+                        : "Ouvrez WhatsApp sur le smartphone officiel de l'école."}
+                    </li>
+                    <li>
+                      {isAr
+                        ? "انتقل إلى الإعدادات > الأجهزة المرتبطة > ربط جهاز."
+                        : "Allez dans Réglages > Appareils connectés > Connecter un appareil."}
+                    </li>
+                    <li>
+                      {isAr
+                        ? "وجّه كاميرا الهاتف نحو رمز QR المعروض على الشاشة."
+                        : "Pointez la caméra du téléphone vers le QR Code affiché."}
+                    </li>
+                  </ol>
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                    <p>
+                      {isAr
+                        ? "إذا ظهر خطأ «تحقق من اتصالك» على iPhone: تأكد أن عدد الأجهزة المرتبطة أقل من 4، أو استخدم خيار «الربط برقم الهاتف (كود 8 أحرف)» أعلاه."
+                        : "Si l'iPhone affiche « Vérifiez votre connexion » : vérifiez que vous avez moins de 4 appareils connectés, ou utilisez l'onglet « Code par numéro » ci-dessus."}
+                    </p>
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              /* 8-DIGIT PHONE PAIRING CODE VIEW (IDEAL FOR IPHONE) */
+              <div className="flex flex-col md:flex-row items-center justify-center gap-8">
+                <div className="bg-gray-50 p-5 border border-gray-200 rounded-2xl w-full max-w-sm space-y-4">
+                  <form onSubmit={handleRequestPairingCode} className="space-y-3">
+                    <label className="block text-xs font-bold text-gray-700">
+                      {isAr
+                        ? "رقم هاتف واتساب المدرسة (مع الصفر أو 213):"
+                        : "Numéro WhatsApp de l'école (ex: 0555123456) :"}
+                    </label>
+                    <input
+                      type="tel"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="0555 12 34 56"
+                      dir="ltr"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm font-mono bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={requestingCode || !phoneInput.trim()}
+                      className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition disabled:opacity-50"
+                    >
+                      {requestingCode
+                        ? isAr
+                          ? "جارٍ توليد الكود..."
+                          : "Génération du code..."
+                        : isAr
+                        ? "توليد كود الربط (8 أحرف)"
+                        : "Générer le code à 8 caractères"}
+                    </button>
+                  </form>
+
+                  {liveStatus?.pairingCode && (
+                    <div className="p-4 bg-white border-2 border-emerald-500 rounded-xl text-center space-y-1">
+                      <span className="text-[11px] font-bold text-emerald-700 uppercase block">
+                        {isAr ? "أدخل هذا الكود في هاتفك الآن:" : "Entrez ce code sur votre iPhone :"}
+                      </span>
+                      <div
+                        className="text-3xl font-black tracking-[0.2em] text-gray-900 font-mono py-2 select-all"
+                        dir="ltr"
+                      >
+                        {liveStatus.pairingCode}
+                      </div>
+                      {liveStatus.pairingPhone && (
+                        <span className="text-[11px] text-gray-500 font-mono" dir="ltr">
+                          +{liveStatus.pairingPhone}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="max-w-md space-y-3 text-sm text-gray-600">
+                  <h4 className="font-bold text-gray-900 text-base">
+                    {isAr ? "كيفية إدخال الكود على iPhone:" : "Comment saisir le code sur iPhone :"}
+                  </h4>
+                  <ol className="list-decimal list-inside space-y-2 text-xs text-gray-700">
+                    <li>
+                      {isAr
+                        ? "أدخل رقم هاتف المدرسة أعلاه واضغط «توليد كود الربط»."
+                        : "Saisissez le numéro WhatsApp de l'école ci-contre et cliquez sur « Générer le code »."}
+                    </li>
+                    <li>
+                      {isAr
+                        ? "على هاتف iPhone: افتح واتساب ← الإعدادات ← الأجهزة المرتبطة ← ربط جهاز."
+                        : "Sur l'iPhone : ouvrez WhatsApp > Réglages > Appareils connectés > Connecter un appareil."}
+                    </li>
+                    <li>
+                      {isAr
+                        ? "في أسفل الشاشة اضغط «الربط برقم الهاتف بدلاً من ذلك» وأدخل الكود الظاهر (8 أحرف)."
+                        : "En bas de l'écran, appuyez sur « Associer avec le numéro de téléphone » et tapez le code affiché (8 caractères)."}
+                    </li>
+                  </ol>
+                  <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-800 flex items-start gap-2">
+                    <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                    <p>
+                      {isAr
+                        ? "تبقى الجلسة محفوظة تلقائياً بعد الربط حتى بعد إعادة تشغيل الحاسوب."
+                        : "Une fois lié, la session reste enregistrée automatiquement même après redémarrage du PC."}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

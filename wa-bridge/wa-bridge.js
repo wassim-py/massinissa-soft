@@ -21,7 +21,10 @@ import QRCode from "qrcode";
 import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
+  fetchLatestWaWebVersion,
   fetchLatestBaileysVersion,
+  makeCacheableSignalKeyStore,
+  Browsers,
 } from "@whiskeysockets/baileys";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -241,14 +244,20 @@ if (!fs.existsSync(AUTH_DIR)) {
 
 let sock = null;
 let currentQrDataUrl = null;
+let currentPairingCode = null;
+let currentPairingPhone = null;
+let pendingPairingPhone = null;
+let cachedWaVersion = null;
 let isConnected = false;
 let connectedPhone = null;
 let connectedName = null;
 let isSyncing = false;
+let pendingImmediateSync = false;
 let isProcessingJobs = false;
 let lastCloudSyncOk = false;
 let lastCloudSyncAt = null;
 let lastCloudError = null;
+let lastDisconnectCode = null;
 
 const sseClients = [];
 
@@ -389,21 +398,45 @@ async function processPulledJobs(jobs) {
   }
 }
 
-async function performDisconnectAndReset() {
-  console.log("[WA Bridge] Executing disconnect command...");
+async function performDisconnectAndReset(pairingPhone = null) {
+  console.log(
+    pairingPhone
+      ? `[WA Bridge] Resetting session for phone pairing code (+${pairingPhone})...`
+      : "[WA Bridge] Executing disconnect/reset command..."
+  );
   try {
-    if (sock) await sock.logout();
+    if (sock) {
+      sock.ev.removeAllListeners();
+      if (isConnected) {
+        await sock.logout().catch(() => {});
+      } else {
+        sock.end(undefined);
+      }
+    }
   } catch {}
+  sock = null;
   isConnected = false;
   connectedPhone = null;
   connectedName = null;
   currentQrDataUrl = null;
+  currentPairingCode = null;
+  currentPairingPhone = pairingPhone || null;
+  pendingPairingPhone = pairingPhone || null;
   try {
     fs.rmSync(AUTH_DIR, { recursive: true, force: true });
     fs.mkdirSync(AUTH_DIR, { recursive: true });
   } catch {}
   broadcastSseEvent("status", { isConnected: false });
-  setTimeout(startSocket, 1500);
+  triggerImmediateSync();
+  setTimeout(startSocket, 500);
+}
+
+function triggerImmediateSync() {
+  if (isSyncing) {
+    pendingImmediateSync = true;
+    return;
+  }
+  syncWithCloud();
 }
 
 async function syncWithCloud() {
@@ -416,6 +449,9 @@ async function syncWithCloud() {
       phone: connectedPhone,
       name: connectedName,
       qr: isConnected ? null : currentQrDataUrl,
+      pairingCode: isConnected ? null : currentPairingCode,
+      pairingPhone: isConnected ? null : currentPairingPhone,
+      lastDisconnectCode: isConnected ? null : lastDisconnectCode,
       pullJobs: isConnected && !isProcessingJobs,
     });
 
@@ -423,9 +459,17 @@ async function syncWithCloud() {
     lastCloudSyncAt = new Date().toLocaleTimeString("fr-FR");
     lastCloudError = null;
 
-    if (data?.command === "DISCONNECT") {
-      await performDisconnectAndReset();
+    if (data?.command === "DISCONNECT" || data?.command === "RESET_SESSION") {
+      await performDisconnectAndReset(null);
       return;
+    }
+
+    if (typeof data?.command === "string" && data.command.startsWith("PAIR_CODE:")) {
+      const targetPhone = cleanPhoneDigits(data.command.slice("PAIR_CODE:".length));
+      if (targetPhone) {
+        await performDisconnectAndReset(targetPhone);
+        return;
+      }
     }
 
     if (isConnected && !isProcessingJobs && Array.isArray(data?.jobs) && data.jobs.length > 0) {
@@ -436,6 +480,10 @@ async function syncWithCloud() {
     lastCloudError = err?.message || "Unreachable";
   } finally {
     isSyncing = false;
+    if (pendingImmediateSync) {
+      pendingImmediateSync = false;
+      setTimeout(syncWithCloud, 50);
+    }
   }
 }
 
@@ -456,80 +504,155 @@ async function trigger24hCloudCron() {
 // ============================================================================
 
 let isStartingSocket = false;
+const silentLogger = pino({ level: "silent" });
+
+async function resolveWaVersion() {
+  if (cachedWaVersion) return cachedWaVersion;
+  try {
+    const live = await fetchLatestWaWebVersion({});
+    if (Array.isArray(live?.version) && live.version.length === 3) {
+      cachedWaVersion = live.version;
+      console.log(`[WA Bridge] Live WhatsApp Web v${cachedWaVersion.join(".")}`);
+      return cachedWaVersion;
+    }
+  } catch {}
+  try {
+    const latest = await fetchLatestBaileysVersion();
+    if (Array.isArray(latest?.version) && latest.version.length === 3) {
+      cachedWaVersion = latest.version;
+      console.log(`[WA Bridge] Baileys WhatsApp Web v${cachedWaVersion.join(".")}`);
+      return cachedWaVersion;
+    }
+  } catch {}
+  console.warn("[WA Bridge] Using bundled WhatsApp Web version");
+  return undefined;
+}
 
 async function startSocket() {
   if (isStartingSocket) return;
   isStartingSocket = true;
 
   try {
+    if (sock) {
+      try {
+        sock.ev.removeAllListeners();
+      } catch {}
+    }
+
     if (!fs.existsSync(AUTH_DIR)) {
       fs.mkdirSync(AUTH_DIR, { recursive: true });
     }
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+    const version = await resolveWaVersion();
 
-    let version;
-    try {
-      const latest = await fetchLatestBaileysVersion();
-      version = latest.version;
-      console.log(`[WA Bridge] WhatsApp Web v${version.join(".")}`);
-    } catch {
-      console.warn("[WA Bridge] Using bundled WhatsApp Web version");
-    }
-
-    sock = makeWASocket({
+    const currentSock = makeWASocket({
       ...(version ? { version } : {}),
-      logger: pino({ level: "silent" }),
-      auth: state,
+      browser: Browsers.macOS("Chrome"),
+      logger: silentLogger,
+      auth: {
+        creds: state.creds,
+        keys: makeCacheableSignalKeyStore(state.keys, silentLogger),
+      },
+      connectTimeoutMs: 60000,
+      defaultQueryTimeoutMs: 60000,
+      keepAliveIntervalMs: 25000,
       generateHighQualityLinkPreview: false,
       syncFullHistory: false,
       markOnlineOnConnect: true,
     });
+    sock = currentSock;
 
-    sock.ev.on("creds.update", saveCreds);
+    currentSock.ev.on("creds.update", saveCreds);
 
-    sock.ev.on("connection.update", async (update) => {
+    let pairingCodeRequested = false;
+
+    currentSock.ev.on("connection.update", async (update) => {
+      if (sock !== currentSock) return;
       const { connection, lastDisconnect, qr } = update;
+
+      // If Owner requested 8-digit phone pairing code, trigger it as soon as socket is ready
+      if (pendingPairingPhone && !pairingCodeRequested && !state.creds.registered && (qr || connection === "connecting")) {
+        pairingCodeRequested = true;
+        const phoneToPair = pendingPairingPhone;
+        setTimeout(async () => {
+          try {
+            if (sock !== currentSock || isConnected) return;
+            const rawCode = await currentSock.requestPairingCode(phoneToPair);
+            const formatted =
+              rawCode && rawCode.length === 8
+                ? `${rawCode.slice(0, 4)}-${rawCode.slice(4)}`
+                : rawCode;
+            currentPairingCode = formatted;
+            currentPairingPhone = phoneToPair;
+            pendingPairingPhone = null;
+            console.log(`[WA Bridge] Code de jumelage genere pour +${phoneToPair} : ${formatted}`);
+            triggerImmediateSync();
+          } catch (pairErr) {
+            console.error("[WA Bridge] requestPairingCode error:", pairErr?.message || pairErr);
+            pendingPairingPhone = null;
+          }
+        }, 1200);
+      }
 
       if (qr) {
         try {
-          currentQrDataUrl = await QRCode.toDataURL(qr);
+          currentQrDataUrl = await QRCode.toDataURL(qr, { width: 320, margin: 2 });
           const asciiQr = await QRCode.toString(qr, { type: "terminal", small: true }).catch(
             () => ""
           );
           if (asciiQr) origLog("\n" + asciiQr);
-          console.log("[WA Bridge] Nouveau QR Code genere -> Synchronisation avec le Cloud...");
+          console.log("[WA Bridge] Nouveau QR Code genere -> Synchronisation immediate avec le Cloud...");
           broadcastSseEvent("qr", { qr: currentQrDataUrl });
-          syncWithCloud();
+          triggerImmediateSync();
         } catch (err) {
           console.error("[WA Bridge] QR generation error:", err.message);
         }
       }
 
       if (connection === "close") {
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
+        lastDisconnectCode = statusCode || null;
+        const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
+        const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
+        const isBadUnregistered =
+          !state.creds.registered && (statusCode === 405 || statusCode === 408 || statusCode === 428);
+
         isConnected = false;
         connectedPhone = null;
         connectedName = null;
-        currentQrDataUrl = null;
-        broadcastSseEvent("status", { isConnected: false });
-        syncWithCloud();
+        if (!isRestartRequired) {
+          currentQrDataUrl = null;
+        }
 
-        const statusCode = lastDisconnect?.error?.output?.statusCode;
-        const loggedOut = statusCode === DisconnectReason.loggedOut;
-        console.log(`[WA Bridge] Connexion fermee (code: ${statusCode}). Reconnexion: ${!loggedOut}`);
+        console.log(
+          `[WA Bridge] Connexion fermee (code: ${statusCode}, restartRequired: ${isRestartRequired}, registered: ${Boolean(state.creds.registered)})`
+        );
 
-        if (loggedOut) {
+        if (isLoggedOut || isBadUnregistered) {
+          currentPairingCode = null;
+          cachedWaVersion = null; // refresh WA Web version on protocol rejection
           try {
             fs.rmSync(AUTH_DIR, { recursive: true, force: true });
             fs.mkdirSync(AUTH_DIR, { recursive: true });
           } catch {}
         }
-        setTimeout(startSocket, 3000);
+
+        broadcastSseEvent("status", { isConnected: false });
+        triggerImmediateSync();
+
+        // Reconnect IMMEDIATELY (200ms) on 515 restartRequired so iPhone pairing handshake completes seamlessly!
+        const reconnectDelay = isRestartRequired ? 200 : 2000;
+        setTimeout(startSocket, reconnectDelay);
       } else if (connection === "open") {
         isConnected = true;
         currentQrDataUrl = null;
-        const userJid = sock?.user?.id || "";
+        currentPairingCode = null;
+        currentPairingPhone = null;
+        pendingPairingPhone = null;
+        lastDisconnectCode = null;
+        const userJid = currentSock?.user?.id || "";
         connectedPhone = userJid.split(":")[0] || userJid.split("@")[0] || null;
-        connectedName = sock?.user?.name || "Massinissa School";
+        connectedName = currentSock?.user?.name || "Massinissa School";
 
         console.log(`[WA Bridge] Connecte a WhatsApp : +${connectedPhone} (${connectedName})`);
         broadcastSseEvent("status", {
@@ -537,12 +660,13 @@ async function startSocket() {
           phone: connectedPhone,
           name: connectedName,
         });
-        syncWithCloud();
+        triggerImmediateSync();
       }
     });
 
     // Forward parent incoming replies to Cloud App
-    sock.ev.on("messages.upsert", async (m) => {
+    currentSock.ev.on("messages.upsert", async (m) => {
+      if (sock !== currentSock) return;
       if (m.type !== "notify") return;
       for (const msg of m.messages) {
         if (msg.key.fromMe) continue;
@@ -562,7 +686,7 @@ async function startSocket() {
     });
   } catch (err) {
     console.error("[WA Bridge] Socket startup error:", err.message);
-    setTimeout(startSocket, 5000);
+    setTimeout(startSocket, 3000);
   } finally {
     isStartingSocket = false;
   }
@@ -783,10 +907,15 @@ server.listen(PORT, "127.0.0.1", () => {
 
   startSocket();
 
-  // Continuous Cloud Sync loop (4s when pairing/busy, 6s when connected)
-  setInterval(() => {
-    syncWithCloud();
-  }, 4500);
+  // Continuous Cloud Sync loop (2s while pairing so QR/code reaches browser instantly, 5s when connected)
+  let syncTimer = null;
+  const scheduleSync = () => {
+    syncTimer = setTimeout(async () => {
+      await syncWithCloud();
+      scheduleSync();
+    }, isConnected ? 5000 : 2000);
+  };
+  scheduleSync();
 
   // Hourly 24h Pre-Lesson Cron trigger (runs 20s after boot, then every 60 min)
   setTimeout(trigger24hCloudCron, 20000);

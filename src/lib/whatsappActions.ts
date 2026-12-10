@@ -7,6 +7,7 @@ import {
   getOrCreateWhatsAppConfig,
   verifyCreditIsStillZeroJit,
   buildStudentPhoneCandidates,
+  normalizeAlgerianPhone,
   PhoneCandidate,
 } from "./whatsappUtils";
 import { WhatsAppMode, WhatsAppTriggerType } from "@prisma/client";
@@ -21,12 +22,24 @@ async function readSyncedBridgeState(): Promise<{
   phone: string | null;
   name: string | null;
   qr: string | null;
+  pairingCode: string | null;
+  pairingPhone: string | null;
+  lastDisconnectCode: number | null;
   bridgeOnline: boolean;
 }> {
   try {
     const row = await prisma.setting.findUnique({ where: { id: STATE_SETTING_KEY } });
     if (!row?.value) {
-      return { isConnected: false, phone: null, name: null, qr: null, bridgeOnline: false };
+      return {
+        isConnected: false,
+        phone: null,
+        name: null,
+        qr: null,
+        pairingCode: null,
+        pairingPhone: null,
+        lastDisconnectCode: null,
+        bridgeOnline: false,
+      };
     }
     const parsed = JSON.parse(row.value);
     const updatedAtMs = parsed.updatedAt ? new Date(parsed.updatedAt).getTime() : 0;
@@ -36,10 +49,22 @@ async function readSyncedBridgeState(): Promise<{
       phone: parsed.phone || null,
       name: parsed.name || null,
       qr: isFresh && !parsed.isConnected ? parsed.qr || null : null,
+      pairingCode: isFresh && !parsed.isConnected ? parsed.pairingCode || null : null,
+      pairingPhone: isFresh && !parsed.isConnected ? parsed.pairingPhone || null : null,
+      lastDisconnectCode: isFresh && parsed.lastDisconnectCode ? Number(parsed.lastDisconnectCode) : null,
       bridgeOnline: isFresh,
     };
   } catch {
-    return { isConnected: false, phone: null, name: null, qr: null, bridgeOnline: false };
+    return {
+      isConnected: false,
+      phone: null,
+      name: null,
+      qr: null,
+      pairingCode: null,
+      pairingPhone: null,
+      lastDisconnectCode: null,
+      bridgeOnline: false,
+    };
   }
 }
 
@@ -67,6 +92,7 @@ export async function getWhatsAppStatusAction() {
       if (res.ok) {
         const data = await res.json();
         liveStatus = {
+          ...liveStatus,
           isConnected: Boolean(data.isConnected),
           phone: data.phone || config.connectedPhone,
           name: data.name || config.connectedName,
@@ -93,7 +119,72 @@ export async function getWhatsAppStatusAction() {
   return {
     isOwner: session.isOwner,
     config,
-    liveStatus: session.isOwner ? liveStatus : { ...liveStatus, qr: null },
+    liveStatus: session.isOwner ? liveStatus : { ...liveStatus, qr: null, pairingCode: null },
+  };
+}
+
+/**
+ * Requests an 8-character WhatsApp pairing code for the school phone number
+ * (bypasses iOS camera QR expiration/handshake issues).
+ * STRICTLY OWNER-ONLY.
+ */
+export async function requestWhatsAppPairingCodeAction(rawPhone: string) {
+  const session = await getAuthSession();
+  if (!session.isOwner) {
+    return { success: false, message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط." };
+  }
+
+  const normPhone = normalizeAlgerianPhone(rawPhone);
+  if (!normPhone) {
+    return {
+      success: false,
+      message:
+        "Numéro de téléphone invalide. Exemple : 0555 12 34 56 ou 213555123456 / رقم الهاتف غير صالح.",
+    };
+  }
+
+  const state = await readSyncedBridgeState();
+  if (!state.bridgeOnline) {
+    return {
+      success: false,
+      message:
+        "Le pont WhatsApp est hors ligne sur le PC principal / جسر واتساب غير متصل على الحاسوب الرئيسي.",
+    };
+  }
+
+  await prisma.setting.upsert({
+    where: { id: CMD_SETTING_KEY },
+    update: { value: `PAIR_CODE:${normPhone}` },
+    create: { id: CMD_SETTING_KEY, value: `PAIR_CODE:${normPhone}` },
+  });
+
+  return {
+    success: true,
+    phone: normPhone,
+    message:
+      "Demande envoyée au pont... Le code à 8 caractères va apparaître dans quelques secondes / تم إرسال الطلب، سيظهر الرمز بعد ثوانٍ.",
+  };
+}
+
+/**
+ * Resets the unpaired WhatsApp session on the bridge to force a clean fresh QR code.
+ * STRICTLY OWNER-ONLY.
+ */
+export async function resetWhatsAppQrAction() {
+  const session = await getAuthSession();
+  if (!session.isOwner) {
+    return { success: false, message: "Action réservée au propriétaire" };
+  }
+
+  await prisma.setting.upsert({
+    where: { id: CMD_SETTING_KEY },
+    update: { value: "RESET_SESSION" },
+    create: { id: CMD_SETTING_KEY, value: "RESET_SESSION" },
+  });
+
+  return {
+    success: true,
+    message: "Réinitialisation en cours... Un nouveau QR Code propre arrive dans ~4 secondes.",
   };
 }
 

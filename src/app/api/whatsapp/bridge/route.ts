@@ -35,6 +35,9 @@ export async function POST(req: NextRequest) {
       const phone = body.phone ? String(body.phone) : null;
       const name = body.name ? String(body.name) : null;
       const qr = !isConnected && body.qr ? String(body.qr) : null;
+      const pairingCode = !isConnected && body.pairingCode ? String(body.pairingCode) : null;
+      const pairingPhone = !isConnected && body.pairingPhone ? String(body.pairingPhone) : null;
+      const lastDisconnectCode = body.lastDisconnectCode ? Number(body.lastDisconnectCode) : null;
       const pullJobs = Boolean(body.pullJobs);
 
       const [config, cmdSetting] = await Promise.all([
@@ -42,12 +45,15 @@ export async function POST(req: NextRequest) {
         prisma.setting.findUnique({ where: { id: CMD_SETTING_KEY } }),
       ]);
 
-      // Persist live heartbeat + QR in Setting so Owner UI on Vercel sees it instantly
+      // Persist live heartbeat + QR + 8-digit pairing code in Setting
       const statePayload = JSON.stringify({
         isConnected,
         phone,
         name,
         qr,
+        pairingCode,
+        pairingPhone,
+        lastDisconnectCode,
         updatedAt: new Date().toISOString(),
       });
 
