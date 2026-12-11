@@ -2072,7 +2072,8 @@
       "otherBranchReadOnly": "Autre siège ({branch}) — Lecture seule",
       "allBranches": "Tous les sièges",
       "myBranchOnly": "Ce siège ({branch})",
-      "sharedTeacherNotice": "enseigne aussi à {branches}"
+      "sharedTeacherNotice": "enseigne aussi à {branches}",
+      "teacherAbsent": "Prof. absent"
     },
     "studentsToWatch": {
       "title": "Élèves à surveiller",

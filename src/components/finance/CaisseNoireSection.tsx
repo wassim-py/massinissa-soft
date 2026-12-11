@@ -27,6 +27,8 @@ export interface CaisseNoireTxItem {
 
 interface CaisseNoireSectionProps {
   balance: number;
+  openingBalance?: number;
+  periodNet?: number;
   totalDeposited: number;
   totalWithdrawn: number;
   transactions: CaisseNoireTxItem[];
@@ -37,6 +39,8 @@ interface CaisseNoireSectionProps {
 
 export default function CaisseNoireSection({
   balance,
+  openingBalance = 0,
+  periodNet,
   totalDeposited,
   totalWithdrawn,
   transactions,
@@ -63,6 +67,7 @@ export default function CaisseNoireSection({
 
   const numLocale = isAr ? "ar-DZ" : "fr-DZ";
   const periodLabel = dateFrom && dateTo ? (dateFrom === dateTo ? dateFrom : `${dateFrom} → ${dateTo}`) : null;
+  const resolvedPeriodNet = periodNet ?? totalDeposited - totalWithdrawn;
 
   const filteredTransactions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -187,17 +192,19 @@ export default function CaisseNoireSection({
 
   return (
     <div className="flex flex-col gap-6 w-full">
-      {/* Overview Cards (Strictly Period-Only) */}
+      {/* Overview Cards (Cumulative Running Balance as of dateTo + Period Deposits/Withdrawals) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Net Period Balance */}
+        {/* Cumulative Running Balance as of dateTo */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <div>
               <span className="text-xs font-semibold text-muted uppercase tracking-wider block">
                 {t("caisseNoireBalance")}
               </span>
-              {periodLabel && (
-                <span className="text-[10px] font-mono text-muted">{periodLabel}</span>
+              {dateTo && (
+                <span className="text-[10px] font-mono text-muted">
+                  {isAr ? `الرصيد الفعلي إلى غاية ${dateTo}` : `Solde cumulé au ${dateTo}`}
+                </span>
               )}
             </div>
             <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
@@ -214,9 +221,24 @@ export default function CaisseNoireSection({
               {balance.toLocaleString(numLocale)}{" "}
               <span className="text-xs font-normal text-muted">{t("currency")}</span>
             </span>
-            <p className="text-form-helper text-muted mt-1">
-              {isAr ? "صافي الفترة (الإيداعات - السحوبات)" : "Net de la période (Dépôts - Retraits)"}
-            </p>
+            <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+              {openingBalance !== 0 && (
+                <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                  {isAr ? "مرحل:" : "Report:"} {openingBalance.toLocaleString(numLocale)} {t("currency")}
+                </span>
+              )}
+              <span
+                className={`px-1.5 py-0.5 rounded border ${
+                  resolvedPeriodNet < 0
+                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                }`}
+              >
+                {isAr ? "صافي الفترة:" : "Net période:"}{" "}
+                {resolvedPeriodNet >= 0 ? "+" : ""}
+                {resolvedPeriodNet.toLocaleString(numLocale)} {t("currency")}
+              </span>
+            </div>
           </div>
         </Card>
 

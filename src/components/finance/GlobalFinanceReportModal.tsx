@@ -482,14 +482,21 @@ export default function GlobalFinanceReportModal({
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <Wallet className="w-4 h-4 text-slate-800" />
-                        {isAr ? "3. حركة الصندوق الأسود للفترة (Caisse Noire)" : "3. Mouvements de la Caisse Noire (Période)"}
+                        {isAr ? "3. الصندوق الأسود (الرصيد الفعلي وحركة الفترة)" : "3. Caisse Noire (Solde Réel & Mouvements)"}
                       </span>
                       <span className="text-xs font-mono font-bold text-slate-800" dir="ltr">
-                        {isAr ? "صافي الفترة: " : "Net période : "}
+                        {isAr ? `الرصيد إلى ${dateTo}: ` : `Solde au ${dateTo} : `}
                         {formatDZD(reportData.caisseNoire.endingBalance)}
                       </span>
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
+                      {reportData.caisseNoire.initialBalance !== 0 && (
+                        <span className="font-semibold text-slate-700 me-1.5">
+                          {isAr
+                            ? `مرحل: ${formatDZD(reportData.caisseNoire.initialBalance)} |`
+                            : `Report : ${formatDZD(reportData.caisseNoire.initialBalance)} |`}
+                        </span>
+                      )}
                       {isAr
                         ? `إيداعات: +${formatDZD(reportData.caisseNoire.totalDeposited)} | سحوبات: -${formatDZD(reportData.caisseNoire.totalWithdrawn)} (${reportData.caisseNoire.transactions.length} عملية)`
                         : `Dépôts : +${formatDZD(reportData.caisseNoire.totalDeposited)} | Retraits : -${formatDZD(reportData.caisseNoire.totalWithdrawn)} (${reportData.caisseNoire.transactions.length} op.)`}
@@ -537,8 +544,14 @@ export default function GlobalFinanceReportModal({
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `${reportData.photocopyDeductions.totalPages} صفحة (${reportData.photocopyDeductions.teachersCount} أستاذ) | المحصّل: ${formatDZD(reportData.photocopyDeductions.collected)}`
-                        : `${reportData.photocopyDeductions.totalPages} pages (${reportData.photocopyDeductions.teachersCount} ens.) | Collecté : ${formatDZD(reportData.photocopyDeductions.collected)}`}
+                        ? `${reportData.photocopyDeductions.totalPages} صفحة (${reportData.photocopyDeductions.teachersCount} أستاذ) | المقتطع من الرواتب: ${formatDZD(reportData.photocopyDeductions.collected)}`
+                        : `${reportData.photocopyDeductions.totalPages} pages (${reportData.photocopyDeductions.teachersCount} ens.) | Récupéré sur paie : ${formatDZD(reportData.photocopyDeductions.collected)}`}
+                      {reportData.photocopyDeductions.chargedAmount > 0 &&
+                        Math.abs(reportData.photocopyDeductions.chargedAmount - reportData.photocopyDeductions.collected) > 0.5 && (
+                          <span className="text-slate-600 ms-1.5">
+                            | {isAr ? "مسجل:" : "Charges saisies :"} {formatDZD(reportData.photocopyDeductions.chargedAmount)}
+                          </span>
+                        )}
                       {reportData.photocopyDeductions.transfersOut > 0 && (
                         <span className="text-amber-800 font-semibold ms-1.5">
                           | {isAr ? "محوّل:" : "Transféré :"} -{formatDZD(reportData.photocopyDeductions.transfersOut)}
@@ -593,8 +606,8 @@ export default function GlobalFinanceReportModal({
                     </div>
                     <p className="text-xs text-gray-500 mt-0.5">
                       {isAr
-                        ? `التكوين: ${formatDZD(reportData.formationBooks.formationTotalAmount)} (${reportData.formationBooks.formationTotalCopies}) | العادي: ${formatDZD(reportData.formationBooks.regularTotalAmount)} (${reportData.formationBooks.regularTotalCopies})`
-                        : `Formation : ${formatDZD(reportData.formationBooks.formationTotalAmount)} (${reportData.formationBooks.formationTotalCopies} ex.) | Réguliers : ${formatDZD(reportData.formationBooks.regularTotalAmount)} (${reportData.formationBooks.regularTotalCopies} ex.)`}
+                        ? `كتب التكوين (للمدرسة): ${formatDZD(reportData.formationBooks.formationTotalAmount)} (${reportData.formationBooks.formationTotalCopies}) | كتب الأساتذة (100% للأستاذ): ${formatDZD(reportData.formationBooks.regularTotalAmount)} (${reportData.formationBooks.regularTotalCopies})`
+                        : `Formation (part école) : ${formatDZD(reportData.formationBooks.formationTotalAmount)} (${reportData.formationBooks.formationTotalCopies} ex.) | Réguliers (100% prof) : ${formatDZD(reportData.formationBooks.regularTotalAmount)} (${reportData.formationBooks.regularTotalCopies} ex.)`}
                       {reportData.formationBooks.transfersOut > 0 && (
                         <span className="text-amber-700 font-semibold ms-1.5">
                           | {isAr ? "محوّل:" : "Transféré :"} -{formatDZD(reportData.formationBooks.transfersOut)}
@@ -628,7 +641,7 @@ export default function GlobalFinanceReportModal({
                 {includeCaisseNoire && (
                   <div className="text-right">
                     <p className="text-[10px] text-slate-400">
-                      {isAr ? "صافي الصندوق الأسود للفترة :" : "Solde Net Période Caisse Noire :"}
+                      {isAr ? `الرصيد الفعلي للصندوق الأسود (إلى ${dateTo}):` : `Solde Réel Caisse Noire (au ${dateTo}) :`}
                     </p>
                     <p
                       className={`text-base font-bold font-mono ${

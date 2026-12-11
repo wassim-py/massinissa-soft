@@ -347,25 +347,35 @@ export async function getCaisseNoireSummary(options?: {
   const dateToStr = options?.dateTo || options?.dateFrom || null;
 
   let where: Prisma.CaisseNoireTransactionWhereInput = {};
+  let startUtc: Date | null = null;
   if (hasDateRange && dateFromStr && dateToStr) {
     const orderedFrom = dateFromStr <= dateToStr ? dateFromStr : dateToStr;
     const orderedTo = dateFromStr <= dateToStr ? dateToStr : dateFromStr;
+    startUtc = getAlgiersDayBounds(orderedFrom).startUtc;
     where = {
       date: {
-        gte: getAlgiersDayBounds(orderedFrom).startUtc,
+        gte: startUtc,
         lte: getAlgiersDayBounds(orderedTo).endUtc,
       },
     };
   }
 
-  const transactions = await prisma.caisseNoireTransaction.findMany({
-    where,
-    orderBy: [{ date: "desc" }, { id: "desc" }],
-    ...(hasDateRange ? {} : { take: 200 }),
-    include: {
-      sectionTransfers: { select: { id: true } },
-    },
-  });
+  const [transactions, openingRows] = await Promise.all([
+    prisma.caisseNoireTransaction.findMany({
+      where,
+      orderBy: [{ date: "desc" }, { id: "desc" }],
+      ...(hasDateRange ? {} : { take: 200 }),
+      include: {
+        sectionTransfers: { select: { id: true } },
+      },
+    }),
+    hasDateRange && startUtc
+      ? prisma.caisseNoireTransaction.findMany({
+          where: { date: { lt: startUtc } },
+          select: { type: true, amount: true },
+        })
+      : Promise.resolve([]),
+  ]);
 
   const txIds = transactions.map((t) => t.id);
 
@@ -408,25 +418,36 @@ export async function getCaisseNoireSummary(options?: {
         select: { type: true, amount: true },
       });
 
-  let balance = 0;
+  let openingBalance = 0;
+  for (const r of openingRows) {
+    const amt = Number(r.amount);
+    openingBalance += r.type === "DEPOSIT" ? amt : -amt;
+  }
+
+  let periodNet = 0;
   let totalDeposited = 0;
   let totalWithdrawn = 0;
 
   for (const t of totalsRows) {
     const amt = Number(t.amount);
     if (t.type === "DEPOSIT") {
-      balance += amt;
+      periodNet += amt;
       totalDeposited += amt;
     } else {
-      balance -= amt;
+      periodNet -= amt;
       totalWithdrawn += amt;
     }
   }
 
+  // Cumulative balance as of dateTo (openingBalance + periodDeposits - periodWithdrawals)
+  const balance = Math.round((openingBalance + periodNet + Number.EPSILON) * 100) / 100;
+
   return {
     balance,
-    totalDeposited,
-    totalWithdrawn,
+    openingBalance: Math.round((openingBalance + Number.EPSILON) * 100) / 100,
+    periodNet: Math.round((periodNet + Number.EPSILON) * 100) / 100,
+    totalDeposited: Math.round((totalDeposited + Number.EPSILON) * 100) / 100,
+    totalWithdrawn: Math.round((totalWithdrawn + Number.EPSILON) * 100) / 100,
     recentTransactions: transactions.map((t) => {
       let linkedOrigin: CaisseNoireTxOrigin = "MANUAL";
       if (t.sectionTransfers.length > 0) linkedOrigin = "TRANSFER";
@@ -2494,7 +2515,7 @@ export interface GlobalFinanceReportData {
     transfersIn: number;
     transfersOut: number;
     netChange: number;
-    endingBalance: number; // Strictly periodDeposits - periodWithdrawals
+    endingBalance: number; // Cumulative balance as of dateTo (initialBalance + periodDeposits - periodWithdrawals)
     transactions: Array<{
       id: number;
       date: string;
@@ -2505,7 +2526,8 @@ export interface GlobalFinanceReportData {
     }>;
   };
   photocopyDeductions: {
-    collected: number;
+    collected: number; // Confirmed recovered from paid teacher payslips
+    chargedAmount: number; // Raw PhotocopyCharge incurred in period
     transfersOut: number;
     transfersIn: number;
     totalAmount: number; // Net after transfers
@@ -2599,20 +2621,23 @@ export async function getGlobalFinanceReportDataAction(options: {
         dateTo: orderedTo,
         branchId: isAllBranches ? "all" : branchFilterNum!,
       }),
-      // 1. FORMATION INCOMES (strictly excluding INSCRIPTION & BOOK to prevent double counting,
-      //    and properly combining issuingBranchFilter with OR via AND)
+      // 1. FORMATION INCOMES (strictly excluding INSCRIPTION & BOOK, including REFUNDED vouchers so refunds subtract once)
       prisma.voucher.findMany({
         where: {
-          isVoided: false,
           isRefund: false,
           amount: { gt: 0 },
           paymentType: { notIn: ["INSCRIPTION", "BOOK"] },
           issuedAt: { gte: startDate, lte: endDate },
           ...issuingBranchFilter,
-          OR: [
-            { class: { isFormation: true } },
-            { workshopId: { not: null } },
-            { paymentType: { in: ["WORKSHOP", "FORMATION"] } },
+          AND: [
+            { OR: [{ isVoided: false }, { status: "REFUNDED" }] },
+            {
+              OR: [
+                { class: { isFormation: true } },
+                { workshopId: { not: null } },
+                { paymentType: { in: ["WORKSHOP", "FORMATION"] } },
+              ],
+            },
           ],
         },
         include: {
@@ -2624,9 +2649,9 @@ export async function getGlobalFinanceReportDataAction(options: {
       prisma.voucher.findMany({
         where: {
           paymentType: "INSCRIPTION",
-          isVoided: false,
           isRefund: false,
           amount: { gt: 0 },
+          OR: [{ isVoided: false }, { status: "REFUNDED" }],
           issuedAt: { gte: startDate, lte: endDate },
           ...issuingBranchFilter,
         },
@@ -2634,7 +2659,7 @@ export async function getGlobalFinanceReportDataAction(options: {
           class: { include: { branch: { select: { name: true } } } },
         },
       }),
-      // 3. CAISSE NOIRE (strictly period-only per owner rule)
+      // 3. CAISSE NOIRE (period transactions; running balance computed via treasurySummary)
       prisma.caisseNoireTransaction.findMany({
         where: {
           date: { gte: startDate, lte: endDate },
@@ -2655,9 +2680,9 @@ export async function getGlobalFinanceReportDataAction(options: {
       prisma.voucher.findMany({
         where: {
           paymentType: "BOOK",
-          isVoided: false,
           isRefund: false,
           amount: { gt: 0 },
+          OR: [{ isVoided: false }, { status: "REFUNDED" }],
           issuedAt: { gte: startDate, lte: endDate },
           ...issuingBranchFilter,
         },
@@ -2754,16 +2779,16 @@ export async function getGlobalFinanceReportDataAction(options: {
       byBranch: Array.from(inscriptionBranchMap.values()),
     };
 
-    // 3. CAISSE NOIRE (strictly period-only)
+    // 3. CAISSE NOIRE (cumulative running balance as of dateTo + period movements)
     const cnSec = treasurySummary.sections.CAISSE_NOIRE;
     const caisseNoire = {
-      initialBalance: 0,
+      initialBalance: treasurySummary.caisseNoire.openingBalance,
       totalDeposited: treasurySummary.caisseNoire.totalDeposited,
       totalWithdrawn: treasurySummary.caisseNoire.totalWithdrawn,
       transfersIn: cnSec.transfersIn,
       transfersOut: cnSec.transfersOut,
-      netChange: treasurySummary.caisseNoire.netBalance,
-      endingBalance: treasurySummary.caisseNoire.netBalance,
+      netChange: treasurySummary.caisseNoire.periodNet,
+      endingBalance: treasurySummary.caisseNoire.endingBalance,
       transactions: periodCnTxs.map((t) => ({
         id: t.id,
         date: t.date.toISOString(),
@@ -2793,6 +2818,7 @@ export async function getGlobalFinanceReportDataAction(options: {
     const pcSec = treasurySummary.sections.PHOTOCOPY_DEDUCTIONS;
     const photocopyDeductions = {
       collected: pcSec.grossCollected,
+      chargedAmount: pcSec.details?.pendingPhotocopyCharges || 0,
       transfersOut: pcSec.transfersOut,
       transfersIn: pcSec.transfersIn,
       totalAmount: pcSec.netBalance,

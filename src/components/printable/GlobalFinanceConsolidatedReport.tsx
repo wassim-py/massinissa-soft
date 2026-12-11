@@ -281,14 +281,18 @@ export function GlobalFinanceConsolidatedReport({
           <div className="flex items-center justify-between mb-2 pb-1 border-b border-slate-300">
             <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-slate-900 inline-block"></span>
-              {isAr ? "3. حركة الصندوق الأسود للفترة (Caisse Noire)" : "3. Mouvements de la Caisse Noire (Période)"}
+              {isAr ? "3. الصندوق الأسود (الرصيد الفعلي وحركة الفترة)" : "3. Caisse Noire (Solde Réel & Mouvements de la Période)"}
             </h2>
             <span className="text-xs font-mono font-bold text-slate-800">
-              Net Période : {formatDZD(data.caisseNoire.endingBalance)}
+              Solde Réel au {data.dateTo} : {formatDZD(data.caisseNoire.endingBalance)}
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 mb-3 text-center text-xs">
+          <div className="grid grid-cols-4 gap-2 mb-3 text-center text-xs">
+            <div className="p-2 bg-slate-50 border border-slate-200 rounded">
+              <span className="text-[10px] text-slate-600 block">Report Initial</span>
+              <span className="font-mono font-bold text-slate-800">{formatDZD(data.caisseNoire.initialBalance)}</span>
+            </div>
             <div className="p-2 bg-emerald-50 border border-emerald-200 rounded">
               <span className="text-[10px] text-emerald-600 block">Dépôts Période</span>
               <span className="font-mono font-bold text-emerald-700">+{formatDZD(data.caisseNoire.totalDeposited)}</span>
@@ -298,7 +302,7 @@ export function GlobalFinanceConsolidatedReport({
               <span className="font-mono font-bold text-rose-700">-{formatDZD(data.caisseNoire.totalWithdrawn)}</span>
             </div>
             <div className="p-2 bg-slate-900 text-white rounded">
-              <span className="text-[10px] text-slate-300 block">Solde Net Période</span>
+              <span className="text-[10px] text-slate-300 block">Solde Réel au {data.dateTo}</span>
               <span className="font-mono font-bold text-emerald-400">{formatDZD(data.caisseNoire.endingBalance)}</span>
             </div>
           </div>
@@ -379,10 +383,15 @@ export function GlobalFinanceConsolidatedReport({
               )}
             </tbody>
             <tfoot>
-              {(data.photocopyDeductions.transfersOut > 0 || data.photocopyDeductions.transfersIn > 0) && (
+              {(data.photocopyDeductions.transfersOut > 0 ||
+                data.photocopyDeductions.transfersIn > 0 ||
+                Math.abs((data.photocopyDeductions.chargedAmount || 0) - data.photocopyDeductions.collected) > 0.5) && (
                 <tr className="bg-amber-50/60 text-gray-700">
                   <td colSpan={2} className="border border-gray-300 p-2">
-                    Récupéré brut : {formatDZD(data.photocopyDeductions.collected)}
+                    Récupéré sur paies confirmées : {formatDZD(data.photocopyDeductions.collected)}
+                    {data.photocopyDeductions.chargedAmount > 0 &&
+                      Math.abs(data.photocopyDeductions.chargedAmount - data.photocopyDeductions.collected) > 0.5 &&
+                      ` | Charges saisies : ${formatDZD(data.photocopyDeductions.chargedAmount)}`}
                     {data.photocopyDeductions.transfersOut > 0 && ` | Transféré : -${formatDZD(data.photocopyDeductions.transfersOut)}`}
                     {data.photocopyDeductions.transfersIn > 0 && ` | Reçu : +${formatDZD(data.photocopyDeductions.transfersIn)}`}
                   </td>
@@ -393,7 +402,7 @@ export function GlobalFinanceConsolidatedReport({
               )}
               <tr className="bg-amber-100/70 font-bold border-t-2 border-amber-300">
                 <td className="border border-gray-300 p-2 text-gray-900 uppercase">
-                  Solde Net Récupération Photocopies (après transferts)
+                  Solde Net Récupération Photocopies (confirmé, après transferts)
                 </td>
                 <td className="border border-gray-300 p-2 text-center font-mono">
                   {data.photocopyDeductions.totalPages} pages
@@ -422,11 +431,11 @@ export function GlobalFinanceConsolidatedReport({
 
           <div className="grid grid-cols-2 gap-2 mb-3 text-center text-xs">
             <div className="p-2 bg-indigo-50 border border-indigo-200 rounded">
-              <span className="text-[10px] text-indigo-700 block">Livres de Formation ({data.formationBooks.formationTotalCopies} ex.)</span>
+              <span className="text-[10px] text-indigo-700 block">Livres de Formation — Part École 100% ({data.formationBooks.formationTotalCopies} ex.)</span>
               <span className="font-mono font-bold text-indigo-900">{formatDZD(data.formationBooks.formationTotalAmount)}</span>
             </div>
             <div className="p-2 bg-slate-50 border border-slate-200 rounded">
-              <span className="text-[10px] text-slate-600 block">Manuels Réguliers Enseignants ({data.formationBooks.regularTotalCopies} ex.)</span>
+              <span className="text-[10px] text-slate-600 block">Manuels Réguliers — Part Enseignants 100% ({data.formationBooks.regularTotalCopies} ex., reversé sur paie)</span>
               <span className="font-mono font-bold text-slate-900">{formatDZD(data.formationBooks.regularTotalAmount)}</span>
             </div>
           </div>
@@ -483,10 +492,10 @@ export function GlobalFinanceConsolidatedReport({
               )}
               <tr className="bg-indigo-100/70 font-bold border-t-2 border-indigo-300">
                 <td colSpan={3} className="border border-gray-300 p-2 text-gray-900 uppercase">
-                  Solde Net Ventes de Livres (après transferts)
+                  Solde Net Livres de Formation — Part École (après transferts)
                 </td>
                 <td className="border border-gray-300 p-2 text-center font-mono">
-                  {data.formationBooks.totalCopies} exemplaires
+                  {data.formationBooks.formationTotalCopies} ex. formation
                 </td>
                 <td className="border border-gray-300 p-2 text-right font-mono text-indigo-900">
                   {formatDZD(data.formationBooks.totalAmount)}
@@ -561,7 +570,7 @@ export function GlobalFinanceConsolidatedReport({
             )}
             {selections.includeFormationBooks && (
               <div className="bg-slate-800 p-2.5 rounded">
-                <span className="text-[10px] text-slate-400 block">Livres & Manuels</span>
+                <span className="text-[10px] text-slate-400 block">Livres Formation (École)</span>
                 <span className="font-mono font-bold text-indigo-300 text-sm whitespace-nowrap">{formatSignedDZD(data.formationBooks.totalAmount)}</span>
               </div>
             )}
@@ -579,7 +588,7 @@ export function GlobalFinanceConsolidatedReport({
             {selections.includeCaisseNoire && (
               <div className="text-right">
                 <p className="text-xs text-slate-400">
-                  {isAr ? "صافي الصندوق الأسود للفترة :" : "Solde Net Période Caisse Noire :"}
+                  {isAr ? `الرصيد الفعلي للصندوق الأسود (إلى ${data.dateTo}) :` : `Solde Réel Caisse Noire (au ${data.dateTo}) :`}
                 </p>
                 <p className="text-base font-bold font-mono text-slate-200 whitespace-nowrap">
                   {formatDZD(data.caisseNoire.endingBalance)}

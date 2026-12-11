@@ -348,6 +348,7 @@ const AdminPage = async () => {
         isExtra: Boolean(l.isExtra),
         isCatchUp: Boolean(l.isCatchUp),
         isFree: Boolean(l.isFree),
+        isTeacherAbsent: Boolean(l.isTeacherAbsent),
         otherBranches: Array.from(otherBranchesSet),
         canTakeAttendance,
         isVisitingGroup,

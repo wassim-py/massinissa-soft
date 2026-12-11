@@ -2072,7 +2072,8 @@
       "otherBranchReadOnly": "فرع آخر ({branch}) — للقراءة فقط",
       "allBranches": "جميع الفروع",
       "myBranchOnly": "هذا الفرع ({branch})",
-      "sharedTeacherNotice": "يدرّس أيضاً في {branches}"
+      "sharedTeacherNotice": "يدرّس أيضاً في {branches}",
+      "teacherAbsent": "الأستاذ غائب"
     },
     "studentsToWatch": {
       "title": "تلاميذ للمتابعة",

@@ -35,6 +35,7 @@ interface SourcePoolState {
   sectionId: string;
   grossCollected: number;
   outcomesDeducted: number;
+  photocopyCarveOut: number;
   transfersOut: number;
   transfersIn: number;
   available: number;
@@ -108,6 +109,7 @@ export default function SectionTransferModal({
             sectionId: res.sectionId,
             grossCollected: res.grossCollected,
             outcomesDeducted: res.outcomesDeducted,
+            photocopyCarveOut: res.details?.photocopyCarveOut || 0,
             transfersOut: res.transfersOut,
             transfersIn: res.transfersIn,
             available: res.available,
@@ -321,6 +323,11 @@ export default function SectionTransferModal({
                   {sourcePool.outcomesDeducted > 0 && (
                     <span className="text-danger">
                       {isAr ? "مصاريف:" : "Sorties :"} -{formatDZD(sourcePool.outcomesDeducted)}
+                    </span>
+                  )}
+                  {sourcePool.photocopyCarveOut > 0 && (
+                    <span className="text-amber-700">
+                      {isAr ? "تصوير معزول:" : "Photocopies :"} -{formatDZD(sourcePool.photocopyCarveOut)}
                     </span>
                   )}
                   {sourcePool.transfersOut > 0 && (

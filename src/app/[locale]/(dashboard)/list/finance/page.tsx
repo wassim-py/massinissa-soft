@@ -661,11 +661,15 @@ export default async function FinancePage(props: PageProps) {
   const totalOperatingCashout = treasurySummary.outcomes.totalOperatingCashout;
   const totalCaisseNoireOutcomes = treasurySummary.outcomes.totalCaisseNoireOutcomes;
   const expensesBySource = treasurySummary.outcomes.bySource;
-  const netProfitSum = netRevenueSum - totalOperatingCashout;
+  const operatingProfitBeforeTransfers = netRevenueSum - totalOperatingCashout;
+  const netTransferredToCaisseNoire = treasurySummary.netTransferredToCaisseNoire;
+  const netProfitSum = operatingProfitBeforeTransfers - netTransferredToCaisseNoire;
 
-  const cnPeriodBalance = treasurySummary.caisseNoire.netBalance;
+  const cnEndingBalance = treasurySummary.caisseNoire.endingBalance;
+  const cnOpeningBalance = treasurySummary.caisseNoire.openingBalance;
   const cnPeriodDeposited = treasurySummary.caisseNoire.totalDeposited;
   const cnPeriodWithdrawn = treasurySummary.caisseNoire.totalWithdrawn;
+  const cnPeriodNet = treasurySummary.caisseNoire.periodNet;
 
   const buildSectionHref = (section: string, extra?: Record<string, string>) => {
     const qs = new URLSearchParams();
@@ -901,7 +905,7 @@ export default async function FinancePage(props: PageProps) {
           </div>
         </Card>
 
-        {/* Card 3: Bénéfice Net */}
+        {/* Card 3: Bénéfice Net / Reste en Caisse École (after transfers to Caisse Noire) */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-col min-w-0">
@@ -924,26 +928,46 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1">{t("netProfitDesc")}</p>
-            {treasurySummary.transferredToCaisseNoire > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                <span className="text-[10px] font-medium px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200 font-mono">
-                  {isAr ? "حُوّل للصندوق الأسود:" : "Transféré → Caisse Noire :"}{" "}
-                  {Math.round(treasurySummary.transferredToCaisseNoire).toLocaleString(numLocale)}
+            <p className="text-form-helper text-muted mt-1">
+              {treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0
+                ? isAr
+                  ? "المتبقي في خزينة المدرسة بعد التحويلات"
+                  : "Reste en caisse école (après transferts CN)"
+                : t("netProfitDesc")}
+            </p>
+            {(treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0) && (
+              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+                <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                  {isAr ? "قبل التحويل:" : "Avant transfert:"}{" "}
+                  {Math.round(operatingProfitBeforeTransfers).toLocaleString(numLocale)}
                 </span>
+                {treasurySummary.transferredToCaisseNoire > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200">
+                    {isAr ? "→ الصندوق الأسود:" : "→ Caisse Noire:"} -
+                    {Math.round(treasurySummary.transferredToCaisseNoire).toLocaleString(numLocale)}
+                  </span>
+                )}
+                {treasurySummary.transferredFromCaisseNoire > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                    {isAr ? "← الصندوق الأسود:" : "← Caisse Noire:"} +
+                    {Math.round(treasurySummary.transferredFromCaisseNoire).toLocaleString(numLocale)}
+                  </span>
+                )}
               </div>
             )}
           </div>
         </Card>
 
-        {/* Card 4: Caisse Noire (Strictly Period-Only: Deposits - Withdrawals) */}
+        {/* Card 4: Caisse Noire (Cumulative Running Balance as of dateTo + Period Movement Pills) */}
         <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
           <div className="flex items-center justify-between gap-2">
             <div className="flex flex-col min-w-0">
               <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 {t("caisseNoireBalance")}
               </span>
-              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+              <span className="text-[10px] font-mono text-muted">
+                {isAr ? `إلى غاية ${periodDateToStr}` : `Au ${periodDateToStr}`}
+              </span>
             </div>
             <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
               <Wallet className="w-5 h-5" />
@@ -953,25 +977,36 @@ export default async function FinancePage(props: PageProps) {
             <div
               dir="ltr"
               className={`inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${
-                cnPeriodBalance < 0 ? "text-danger" : "text-gray-900"
+                cnEndingBalance < 0 ? "text-danger" : "text-gray-900"
               }`}
             >
               <span className="text-xl xl:text-2xl whitespace-nowrap">
-                {Math.round(cnPeriodBalance).toLocaleString(numLocale)}
+                {Math.round(cnEndingBalance).toLocaleString(numLocale)}
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
             <p className="text-form-helper text-muted mt-1">
-              {isAr ? "صافي حركة الفترة (إيداع - سحب)" : "Mouvement net sur la période"}
+              {isAr
+                ? `الرصيد التراكمي الفعلي (صافي الفترة: ${cnPeriodNet >= 0 ? "+" : ""}${Math.round(cnPeriodNet).toLocaleString(numLocale)})`
+                : `Solde cumulé réel (période : ${cnPeriodNet >= 0 ? "+" : ""}${Math.round(cnPeriodNet).toLocaleString(numLocale)})`}
             </p>
-            {(cnPeriodDeposited > 0 || cnPeriodWithdrawn > 0) && (
+            {(cnOpeningBalance !== 0 || cnPeriodDeposited > 0 || cnPeriodWithdrawn > 0) && (
               <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
-                <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
-                  +{Math.round(cnPeriodDeposited).toLocaleString(numLocale)}
-                </span>
-                <span className="px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
-                  -{Math.round(cnPeriodWithdrawn).toLocaleString(numLocale)}
-                </span>
+                {cnOpeningBalance !== 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                    {isAr ? "مرحل:" : "Report:"} {Math.round(cnOpeningBalance).toLocaleString(numLocale)}
+                  </span>
+                )}
+                {cnPeriodDeposited > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                    +{Math.round(cnPeriodDeposited).toLocaleString(numLocale)}
+                  </span>
+                )}
+                {cnPeriodWithdrawn > 0 && (
+                  <span className="px-1.5 py-0.5 rounded border bg-rose-50 text-rose-700 border-rose-200">
+                    -{Math.round(cnPeriodWithdrawn).toLocaleString(numLocale)}
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -1165,10 +1200,12 @@ export default async function FinancePage(props: PageProps) {
         />
       )}
 
-      {/* SECTION 4: CAISSE NOIRE (Strictly period-only) */}
+      {/* SECTION 4: CAISSE NOIRE (Cumulative balance as of dateTo + period movements) */}
       {activeSection === "caisseNoire" && caisseNoireData && (
         <CaisseNoireSection
           balance={caisseNoireData.balance}
+          openingBalance={caisseNoireData.openingBalance}
+          periodNet={caisseNoireData.periodNet}
           totalDeposited={caisseNoireData.totalDeposited}
           totalWithdrawn={caisseNoireData.totalWithdrawn}
           transactions={caisseNoireData.recentTransactions}

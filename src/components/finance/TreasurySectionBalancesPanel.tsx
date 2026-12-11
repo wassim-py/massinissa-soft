@@ -136,7 +136,11 @@ export default function TreasurySectionBalancesPanel({
           {sections.map((sec) => {
             const meta = getFinanceSectionMeta(sec.id, locale);
             const hasAdjustments =
-              sec.outcomesDeducted > 0 || sec.transfersOut > 0 || sec.transfersIn > 0;
+              sec.outcomesDeducted > 0 ||
+              sec.transfersOut > 0 ||
+              sec.transfersIn > 0 ||
+              (sec.details?.photocopyCarveOut || 0) > 0 ||
+              (sec.details?.openingBalance || 0) !== 0;
 
             return (
               <div
@@ -159,11 +163,19 @@ export default function TreasurySectionBalancesPanel({
                       <p className="text-[10px] text-muted">
                         {sec.id === "CAISSE_NOIRE"
                           ? isAr
-                            ? "صافي حركة الفترة"
-                            : "Solde net période"
-                          : isAr
-                            ? "الصافي المتبقي"
-                            : "Solde net disponible"}
+                            ? `الرصيد التراكمي إلى ${dateTo}`
+                            : `Solde cumulé au ${dateTo}`
+                          : sec.id === "FORMATION_BOOKS"
+                            ? isAr
+                              ? "كتب التكوين فقط (صافي المدرسة)"
+                              : "Livres Formation (part école)"
+                            : sec.id === "PHOTOCOPY_DEDUCTIONS"
+                              ? isAr
+                                ? "المقتطع فعلياً من الرواتب"
+                                : "Récupéré sur paies confirmées"
+                              : isAr
+                                ? "الصافي المتبقي"
+                                : "Solde net disponible"}
                       </p>
                     </div>
                   </div>
@@ -199,33 +211,76 @@ export default function TreasurySectionBalancesPanel({
 
                 {/* Detailed Breakdown Lines */}
                 <div className="pt-2 border-t border-border/60 space-y-1 text-[11px]">
+                  {sec.id === "CAISSE_NOIRE" &&
+                    sec.details?.openingBalance !== undefined &&
+                    sec.details.openingBalance !== 0 && (
+                      <div className="flex items-center justify-between text-slate-600">
+                        <span>
+                          {isAr ? `الرصيد المرحل (قبل ${dateFrom}):` : `Report antérieur (< ${dateFrom}) :`}
+                        </span>
+                        <span className="font-mono font-semibold text-slate-800" dir="ltr">
+                          {formatDZD(sec.details.openingBalance)}
+                        </span>
+                      </div>
+                    )}
+
                   <div className="flex items-center justify-between text-muted">
                     <span>
                       {sec.id === "CAISSE_NOIRE"
                         ? isAr
-                          ? "إيداعات يدوية:"
-                          : "Dépôts manuels :"
-                        : isAr
-                          ? "المحصل في الفترة:"
-                          : "Collecté (période) :"}
+                          ? "إيداعات يدوية (الفترة):"
+                          : "Dépôts manuels (période) :"
+                        : sec.id === "FORMATION_BOOKS"
+                          ? isAr
+                            ? "مبيعات كتب التكوين:"
+                            : "Livres Formation (période) :"
+                          : sec.id === "PHOTOCOPY_DEDUCTIONS"
+                            ? isAr
+                              ? "المقتطع من الرواتب:"
+                              : "Récupéré sur paie :"
+                            : isAr
+                              ? "المحصل في الفترة:"
+                              : "Collecté (période) :"}
                     </span>
                     <span className="font-mono font-semibold text-gray-800" dir="ltr">
                       {formatDZD(sec.grossCollected)}
                     </span>
                   </div>
 
+                  {sec.id === "GENERAL_TREASURY" &&
+                    (sec.details?.photocopyCarveOut || 0) > 0 && (
+                      <div className="flex items-center justify-between text-amber-800">
+                        <span>
+                          {isAr ? "اقتطاعات تصوير معزولة:" : "Photocopies isolées (paie) :"}
+                        </span>
+                        <span className="font-mono font-semibold" dir="ltr">
+                          - {formatDZD(sec.details!.photocopyCarveOut!)}
+                        </span>
+                      </div>
+                    )}
+
                   {sec.id === "FORMATION_BOOKS" &&
-                    sec.details &&
-                    ((sec.details.formationBooks || 0) > 0 || (sec.details.regularBooks || 0) > 0) && (
-                      <div className="flex items-center justify-between text-[10px] text-indigo-700 bg-indigo-50/50 px-1.5 py-0.5 rounded">
+                    (sec.details?.regularBooks || 0) > 0 && (
+                      <div className="flex items-center justify-between text-[10px] text-slate-600 bg-slate-50 px-1.5 py-0.5 rounded border border-slate-200/70">
                         <span>
-                          {isAr ? "تكوين:" : "Formation :"}{" "}
-                          <strong className="font-mono">{formatDZD(sec.details.formationBooks || 0)}</strong>
+                          {isAr ? "كتب الأساتذة (100% للأستاذ):" : "Manuels ens. (100% prof, hors part école) :"}
                         </span>
+                        <strong className="font-mono" dir="ltr">
+                          {formatDZD(sec.details!.regularBooks!)}
+                        </strong>
+                      </div>
+                    )}
+
+                  {sec.id === "PHOTOCOPY_DEDUCTIONS" &&
+                    (sec.details?.pendingPhotocopyCharges || 0) > 0 &&
+                    Math.abs((sec.details?.pendingPhotocopyCharges || 0) - sec.grossCollected) > 0.5 && (
+                      <div className="flex items-center justify-between text-[10px] text-amber-800 bg-amber-50/60 px-1.5 py-0.5 rounded border border-amber-200/70">
                         <span>
-                          {isAr ? "عادي:" : "Réguliers :"}{" "}
-                          <strong className="font-mono">{formatDZD(sec.details.regularBooks || 0)}</strong>
+                          {isAr ? "فواتير تصوير مسجلة (قيد التسوية):" : "Charges saisies période (à recouvrer) :"}
                         </span>
+                        <strong className="font-mono" dir="ltr">
+                          {formatDZD(sec.details!.pendingPhotocopyCharges!)}
+                        </strong>
                       </div>
                     )}
 

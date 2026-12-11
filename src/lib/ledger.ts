@@ -90,7 +90,10 @@ export async function upsertDailyLedger(
 export async function syncDailyLedgerFromVouchers() {
   const [vouchers, refunds] = await Promise.all([
     prisma.voucher.findMany({
-      where: { isVoided: false, isRefund: false },
+      where: {
+        isRefund: false,
+        OR: [{ isVoided: false }, { status: "REFUNDED" }],
+      },
       include: { class: true },
     }),
     prisma.refund.findMany({

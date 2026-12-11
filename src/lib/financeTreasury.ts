@@ -1,6 +1,7 @@
 import prisma from "./prisma";
 import { Prisma } from "@prisma/client";
 import {
+  getAlgiersDateInfo,
   getAlgiersDayBounds,
   normalizeDateToAlgiersStartOfDay,
 } from "./algiersDate";
@@ -24,6 +25,10 @@ export interface SectionBalanceSummary {
     formationBooks?: number;
     regularBooks?: number;
     refundsDeducted?: number;
+    photocopyCarveOut?: number;
+    pendingPhotocopyCharges?: number;
+    openingBalance?: number;
+    periodNet?: number;
     manualDeposits?: number;
     manualWithdrawals?: number;
     linkedOutcomeWithdrawals?: number;
@@ -33,6 +38,7 @@ export interface SectionBalanceSummary {
 export interface FinanceOutcomesBreakdown {
   dailyExpenses: number;
   staffAdvances: number;
+  unloggedStaffAdvances: number;
   staffPayrollsNet: number;
   teacherAdvances: number;
   teacherPayrollsNet: number;
@@ -50,13 +56,17 @@ export interface FinanceTreasurySummary {
   sectionList: SectionBalanceSummary[];
   outcomes: FinanceOutcomesBreakdown;
   caisseNoire: {
+    openingBalance: number;
     totalDeposited: number;
     totalWithdrawn: number;
-    netBalance: number;
+    periodNet: number;
+    endingBalance: number; // Cumulative balance as of dateTo (openingBalance + periodNet)
+    netBalance: number; // Alias of endingBalance for compatibility
   };
   totalTransferredBetweenSections: number;
   transferredToCaisseNoire: number;
   transferredFromCaisseNoire: number;
+  netTransferredToCaisseNoire: number;
 }
 
 /**
@@ -83,13 +93,16 @@ function round2(n: number): number {
 
 /**
  * Computes unified balances across all 6 finance sections and actual disbursed outcomes,
- * reflecting:
- * - Raw collected inflows (vouchers minus refunds, photocopy charges, discrepancies)
- * - Funding-source outcome deductions (INSCRIPTION_FEES -> Inscription section,
- *   SCHOOL_MONTH_BENEFICE -> General Treasury, CAISSE_NOIRE -> Caisse Noire only)
- * - Section-to-section money transfers (deducted from source, credited to destination)
- * - Payment-date (`paidAt`) filtering for confirmed teacher payslips & paid staff payrolls
- * - Strictly period-only Caisse Noire totals when dateFrom/dateTo are provided
+ * guaranteeing strict 0.00 DZD cash conservation:
+ * - Includes full-refunded vouchers (`status: "REFUNDED"`) in gross so Refund rows subtract once
+ *   (matching DailyLedger exactly and preventing double-subtraction).
+ * - Regular Teacher Books (100% teacher, paid out via Payslip) fold into GENERAL_TREASURY so they
+ *   cancel cleanly against teacher payroll; FORMATION_BOOKS tracks school Formation Books only.
+ * - PHOTOCOPY_DEDUCTIONS tracks confirmed recovered deductions (`Payslip.photocopyDeductions`)
+ *   and carves them out of GENERAL_TREASURY so they are never double-counted.
+ * - Includes unlogged inline `StaffPayroll.advance` amounts when no matching `StaffAdvance` exists.
+ * - Computes Caisse Noire running balance as of `dateTo` (`openingBalance + periodDeposits - periodWithdrawals`).
+ * - Exact identity: sum(5 school sections) === Card 1 (Net Revenue) - Card 2 (Operating Cashout) - netTransferredToCaisseNoire === Card 3 (School Cash Remaining).
  */
 export async function getFinanceTreasurySummary(options?: {
   dateFrom?: string | null;
@@ -116,7 +129,7 @@ export async function getFinanceTreasurySummary(options?: {
   const dateBounds =
     startUtc && endUtc ? { gte: startUtc, lte: endUtc } : undefined;
 
-  // Build confirmed teacher payslip payment-date filter:
+  // Confirmed teacher payslip payment-date filter:
   // Prefer Payslip.paidAt; fall back to PayrollRun.periodEnd only for legacy rows with paidAt = null
   const confirmedPayslipWhere: Prisma.PayslipWhereInput = {
     personType: "TEACHER",
@@ -146,19 +159,20 @@ export async function getFinanceTreasurySummary(options?: {
     surplusConfirmed,
     photocopyCharges,
     dailyExpenses,
-    staffAdvances,
+    allStaffAdvances,
     staffPayrolls,
     teacherAdvances,
     confirmedPayslips,
     sectionTransfers,
+    caisseNoireOpeningTxs,
     caisseNoireTxs,
     teacherBranches,
   ] = await Promise.all([
     prisma.voucher.findMany({
       where: {
-        isVoided: false,
         isRefund: false,
         amount: { gt: 0 },
+        OR: [{ isVoided: false }, { status: "REFUNDED" }],
         ...(dateBounds ? { issuedAt: dateBounds } : {}),
         ...(targetBranchId ? { issuingBranchId: targetBranchId } : {}),
       },
@@ -219,13 +233,18 @@ export async function getFinanceTreasurySummary(options?: {
         caisseNoireTxId: true,
       },
     }),
+    // Fetch all staff advances (scoped by branch if set) so we can both sum period advances
+    // and detect any unlogged inline StaffPayroll.advance not backed by a StaffAdvance row
     prisma.staffAdvance.findMany({
       where: {
-        ...(dateBounds ? { date: dateBounds } : {}),
         ...(targetBranchId ? { staffMember: { branchId: targetBranchId } } : {}),
       },
       select: {
+        staffMemberId: true,
         amount: true,
+        date: true,
+        month: true,
+        year: true,
         fundingSource: true,
         caisseNoireTxId: true,
       },
@@ -237,6 +256,9 @@ export async function getFinanceTreasurySummary(options?: {
         ...(targetBranchId ? { staffMember: { branchId: targetBranchId } } : {}),
       },
       select: {
+        staffMemberId: true,
+        month: true,
+        year: true,
         amount: true,
         advance: true,
         bonus: true,
@@ -259,6 +281,7 @@ export async function getFinanceTreasurySummary(options?: {
       where: confirmedPayslipWhere,
       select: {
         netAmount: true,
+        photocopyDeductions: true,
         fundingSource: true,
         caisseNoireTxId: true,
         PayslipBranchLine: {
@@ -281,6 +304,17 @@ export async function getFinanceTreasurySummary(options?: {
         caisseNoireTxId: true,
       },
     }),
+    hasDateRange && startUtc
+      ? prisma.caisseNoireTransaction.findMany({
+          where: {
+            date: { lt: startUtc },
+          },
+          select: {
+            type: true,
+            amount: true,
+          },
+        })
+      : Promise.resolve([]),
     prisma.caisseNoireTransaction.findMany({
       where: {
         ...(dateBounds ? { date: dateBounds } : {}),
@@ -337,7 +371,8 @@ export async function getFinanceTreasurySummary(options?: {
   // Subtract refunds from the matching pocket
   let inscriptionRefunds = 0;
   let formationRefunds = 0;
-  let booksRefunds = 0;
+  let formationBooksRefunds = 0;
+  let regularBooksRefunds = 0;
   let tuitionRefunds = 0;
 
   for (const r of refunds) {
@@ -350,7 +385,8 @@ export async function getFinanceTreasurySummary(options?: {
     if (v?.paymentType === "INSCRIPTION") {
       inscriptionRefunds += amt;
     } else if (v?.paymentType === "BOOK") {
-      booksRefunds += amt;
+      if (isFormation) formationBooksRefunds += amt;
+      else regularBooksRefunds += amt;
     } else if (isFormation || isWorkshop || v?.paymentType === "WORKSHOP" || v?.paymentType === "FORMATION") {
       formationRefunds += amt;
     } else {
@@ -361,11 +397,15 @@ export async function getFinanceTreasurySummary(options?: {
   const confirmedMissingSum = missingConfirmed.reduce((s, m) => s + Number(m.amount || 0), 0);
   const confirmedSurplusSum = surplusConfirmed.reduce((s, x) => s + Number(x.amount || 0), 0);
 
-  const inscriptionCollected = Math.max(0, inscriptionGross - inscriptionRefunds);
-  const formationCollected = Math.max(0, formationGross - formationRefunds);
-  const booksCollected = Math.max(0, formationBooksGross + regularBooksGross - booksRefunds);
-  const generalTreasuryCollected = tuitionGross - tuitionRefunds - confirmedMissingSum + confirmedSurplusSum;
-  const photocopyCollected = photocopyCharges.reduce((s, c) => s + Number(c.costAmount || 0), 0);
+  // Do NOT clamp with Math.max(0, ...) so cross-day refunds preserve exact 0.00 DZD conservation vs DailyLedger
+  const inscriptionCollected = inscriptionGross - inscriptionRefunds;
+  const formationCollected = formationGross - formationRefunds;
+  const formationBooksCollected = formationBooksGross - formationBooksRefunds;
+  const regularBooksNet = regularBooksGross - regularBooksRefunds;
+  // Regular teacher books (100% teacher-owned) fold into GENERAL_TREASURY where teacher Payslip.netAmount is deducted
+  const generalTreasuryCollected =
+    tuitionGross - tuitionRefunds + regularBooksNet - confirmedMissingSum + confirmedSurplusSum;
+  const rawPhotocopyChargesSum = photocopyCharges.reduce((s, c) => s + Number(c.costAmount || 0), 0);
 
   // 2. Outcomes grouped by funding source
   const bySource: Record<OutcomeFundingSource, number> = {
@@ -376,9 +416,11 @@ export async function getFinanceTreasurySummary(options?: {
 
   let opDailyExpenses = 0;
   let opStaffAdvances = 0;
+  let opUnloggedStaffAdvances = 0;
   let opStaffPayrollsNet = 0;
   let opTeacherAdvances = 0;
   let opTeacherPayrollsNet = 0;
+  let recoveredPhotocopy = 0;
 
   const linkedOutcomeCnTxIds = new Set<number>();
 
@@ -390,19 +432,44 @@ export async function getFinanceTreasurySummary(options?: {
     if (e.caisseNoireTxId) linkedOutcomeCnTxIds.add(e.caisseNoireTxId);
   }
 
-  for (const a of staffAdvances) {
+  // Track logged StaffAdvance totals per (staffMemberId, year, month) to detect unlogged inline StaffPayroll advances
+  const loggedStaffAdvanceRemaining = new Map<string, number>();
+  for (const a of allStaffAdvances) {
     const amt = Number(a.amount || 0);
-    const src = normalizeOutcomeFundingSource(a.fundingSource);
-    bySource[src] += amt;
-    if (src !== "CAISSE_NOIRE") opStaffAdvances += amt;
-    if (a.caisseNoireTxId) linkedOutcomeCnTxIds.add(a.caisseNoireTxId);
+    const advInfo = getAlgiersDateInfo(a.date);
+    const advMonth = a.month ?? advInfo.month;
+    const advYear = a.year ?? advInfo.year;
+    const key = `${a.staffMemberId}|${advYear}|${advMonth}`;
+    loggedStaffAdvanceRemaining.set(key, (loggedStaffAdvanceRemaining.get(key) || 0) + amt);
+
+    const inPeriod = !startUtc || !endUtc || (a.date >= startUtc && a.date <= endUtc);
+    if (inPeriod) {
+      const src = normalizeOutcomeFundingSource(a.fundingSource);
+      bySource[src] += amt;
+      if (src !== "CAISSE_NOIRE") opStaffAdvances += amt;
+      if (a.caisseNoireTxId) linkedOutcomeCnTxIds.add(a.caisseNoireTxId);
+    }
   }
 
   for (const p of staffPayrolls) {
-    const net = Math.max(0, Number(p.amount || 0) - Number(p.advance || 0) + Number(p.bonus || 0));
+    const payrollAdv = Number(p.advance || 0);
+    const net = Math.max(0, Number(p.amount || 0) - payrollAdv + Number(p.bonus || 0));
+    let unloggedAdv = 0;
+    if (payrollAdv > 0) {
+      const key = `${p.staffMemberId}|${p.year}|${p.month}`;
+      const loggedRemaining = loggedStaffAdvanceRemaining.get(key) || 0;
+      const consumedLogged = Math.min(payrollAdv, loggedRemaining);
+      loggedStaffAdvanceRemaining.set(key, loggedRemaining - consumedLogged);
+      unloggedAdv = Math.max(0, payrollAdv - consumedLogged);
+    }
+
+    const totalDisbursed = net + unloggedAdv;
     const src = normalizeOutcomeFundingSource(p.fundingSource);
-    bySource[src] += net;
-    if (src !== "CAISSE_NOIRE") opStaffPayrollsNet += net;
+    bySource[src] += totalDisbursed;
+    if (src !== "CAISSE_NOIRE") {
+      opStaffPayrollsNet += net;
+      opUnloggedStaffAdvances += unloggedAdv;
+    }
     if (p.caisseNoireTxId) linkedOutcomeCnTxIds.add(p.caisseNoireTxId);
   }
 
@@ -426,19 +493,28 @@ export async function getFinanceTreasurySummary(options?: {
 
   for (const slip of confirmedPayslips) {
     const fullNet = Number(slip.netAmount || 0);
-    let effectiveAmt = fullNet;
+    const fullPhoto = Number(slip.photocopyDeductions || 0);
+    let ratio = 1;
     if (targetBranchId) {
       const allLinesTotal = slip.PayslipBranchLine.reduce((acc, bl) => acc + Number(bl.amount || 0), 0);
       const branchLineTotal = slip.PayslipBranchLine
         .filter((bl) => bl.branchId === targetBranchId)
         .reduce((acc, bl) => acc + Number(bl.amount || 0), 0);
-      effectiveAmt = allLinesTotal > 0 ? fullNet * (branchLineTotal / allLinesTotal) : 0;
+      ratio = allLinesTotal > 0 ? branchLineTotal / allLinesTotal : 0;
     }
-    if (effectiveAmt <= 0) continue;
+    const effectiveNet = fullNet * ratio;
+    const effectivePhoto = fullPhoto * ratio;
     const src = normalizeOutcomeFundingSource(slip.fundingSource);
-    bySource[src] += effectiveAmt;
-    if (src !== "CAISSE_NOIRE") opTeacherPayrollsNet += effectiveAmt;
-    if (slip.caisseNoireTxId) linkedOutcomeCnTxIds.add(slip.caisseNoireTxId);
+
+    if (effectiveNet > 0) {
+      bySource[src] += effectiveNet;
+      if (src !== "CAISSE_NOIRE") opTeacherPayrollsNet += effectiveNet;
+      if (slip.caisseNoireTxId) linkedOutcomeCnTxIds.add(slip.caisseNoireTxId);
+    }
+    // Only carve recovered photocopy deductions out of school General Treasury when the payslip is school-funded
+    if (effectivePhoto > 0 && src !== "CAISSE_NOIRE") {
+      recoveredPhotocopy += effectivePhoto;
+    }
   }
 
   const totalOperatingCashout = round2(
@@ -465,7 +541,15 @@ export async function getFinanceTreasurySummary(options?: {
     if (st.caisseNoireTxId) transferCnTxIds.add(st.caisseNoireTxId);
   }
 
-  // 4. Caisse Noire strictly from CaisseNoireTransaction in scope
+  const netTransferredToCaisseNoire = round2(transferredToCaisseNoire - transferredFromCaisseNoire);
+
+  // 4. Caisse Noire: Cumulative Running Balance as of dateTo (openingBalance + periodDeposits - periodWithdrawals)
+  let cnOpeningBalance = 0;
+  for (const tx of caisseNoireOpeningTxs) {
+    const amt = Number(tx.amount || 0);
+    cnOpeningBalance += tx.type === "DEPOSIT" ? amt : -amt;
+  }
+
   let cnTotalDeposited = 0;
   let cnTotalWithdrawn = 0;
   let cnManualDeposits = 0;
@@ -495,7 +579,9 @@ export async function getFinanceTreasurySummary(options?: {
       }
     }
   }
-  const cnNetBalance = round2(cnTotalDeposited - cnTotalWithdrawn);
+
+  const cnPeriodNet = round2(cnTotalDeposited - cnTotalWithdrawn);
+  const cnEndingBalance = round2(cnOpeningBalance + cnPeriodNet);
 
   // 5. Assemble the 6 SectionBalanceSummary objects
   const metaMap = new Map(FINANCE_SECTIONS.map((s) => [s.id, s]));
@@ -506,7 +592,8 @@ export async function getFinanceTreasurySummary(options?: {
     outcomesDeducted: number,
     transfersOut: number,
     transfersIn: number,
-    details?: SectionBalanceSummary["details"]
+    details?: SectionBalanceSummary["details"],
+    netBalanceOverride?: number
   ): SectionBalanceSummary => {
     const meta = metaMap.get(id)!;
     const g = round2(grossCollected);
@@ -521,19 +608,30 @@ export async function getFinanceTreasurySummary(options?: {
       outcomesDeducted: o,
       transfersOut: out,
       transfersIn: inn,
-      netBalance: round2(g - o - out + inn),
+      netBalance: netBalanceOverride !== undefined ? round2(netBalanceOverride) : round2(g - o - out + inn),
       details,
     };
   };
+
+  const genTOut = transfersOutMap["GENERAL_TREASURY"] || 0;
+  const genTIn = transfersInMap["GENERAL_TREASURY"] || 0;
+  const genNetBalance = round2(
+    generalTreasuryCollected - bySource.SCHOOL_MONTH_BENEFICE - recoveredPhotocopy - genTOut + genTIn
+  );
 
   const sections: Record<FinanceSectionId, SectionBalanceSummary> = {
     GENERAL_TREASURY: buildSection(
       "GENERAL_TREASURY",
       generalTreasuryCollected,
       bySource.SCHOOL_MONTH_BENEFICE,
-      transfersOutMap["GENERAL_TREASURY"] || 0,
-      transfersInMap["GENERAL_TREASURY"] || 0,
-      { refundsDeducted: round2(tuitionRefunds) }
+      genTOut,
+      genTIn,
+      {
+        refundsDeducted: round2(tuitionRefunds + regularBooksRefunds),
+        regularBooks: round2(regularBooksNet),
+        photocopyCarveOut: round2(recoveredPhotocopy),
+      },
+      genNetBalance
     ),
     INSCRIPTION_FEES: buildSection(
       "INSCRIPTION_FEES",
@@ -553,22 +651,25 @@ export async function getFinanceTreasurySummary(options?: {
     ),
     FORMATION_BOOKS: buildSection(
       "FORMATION_BOOKS",
-      booksCollected,
+      formationBooksCollected,
       0,
       transfersOutMap["FORMATION_BOOKS"] || 0,
       transfersInMap["FORMATION_BOOKS"] || 0,
       {
         formationBooks: round2(formationBooksGross),
         regularBooks: round2(regularBooksGross),
-        refundsDeducted: round2(booksRefunds),
+        refundsDeducted: round2(formationBooksRefunds),
       }
     ),
     PHOTOCOPY_DEDUCTIONS: buildSection(
       "PHOTOCOPY_DEDUCTIONS",
-      photocopyCollected,
+      recoveredPhotocopy,
       0,
       transfersOutMap["PHOTOCOPY_DEDUCTIONS"] || 0,
-      transfersInMap["PHOTOCOPY_DEDUCTIONS"] || 0
+      transfersInMap["PHOTOCOPY_DEDUCTIONS"] || 0,
+      {
+        pendingPhotocopyCharges: round2(rawPhotocopyChargesSum),
+      }
     ),
     CAISSE_NOIRE: buildSection(
       "CAISSE_NOIRE",
@@ -577,10 +678,13 @@ export async function getFinanceTreasurySummary(options?: {
       cnTransferWithdrawals,
       cnTransferDeposits,
       {
+        openingBalance: round2(cnOpeningBalance),
+        periodNet: cnPeriodNet,
         manualDeposits: round2(cnManualDeposits),
         manualWithdrawals: round2(cnManualWithdrawals),
         linkedOutcomeWithdrawals: round2(cnOutcomeWithdrawals),
-      }
+      },
+      cnEndingBalance
     ),
   };
 
@@ -603,6 +707,7 @@ export async function getFinanceTreasurySummary(options?: {
     outcomes: {
       dailyExpenses: round2(opDailyExpenses),
       staffAdvances: round2(opStaffAdvances),
+      unloggedStaffAdvances: round2(opUnloggedStaffAdvances),
       staffPayrollsNet: round2(opStaffPayrollsNet),
       teacherAdvances: round2(opTeacherAdvances),
       teacherPayrollsNet: round2(opTeacherPayrollsNet),
@@ -615,12 +720,16 @@ export async function getFinanceTreasurySummary(options?: {
       },
     },
     caisseNoire: {
+      openingBalance: round2(cnOpeningBalance),
       totalDeposited: round2(cnTotalDeposited),
       totalWithdrawn: round2(cnTotalWithdrawn),
-      netBalance: cnNetBalance,
+      periodNet: cnPeriodNet,
+      endingBalance: cnEndingBalance,
+      netBalance: cnEndingBalance,
     },
     totalTransferredBetweenSections: round2(totalTransferredBetweenSections),
     transferredToCaisseNoire: round2(transferredToCaisseNoire),
     transferredFromCaisseNoire: round2(transferredFromCaisseNoire),
+    netTransferredToCaisseNoire,
   };
 }

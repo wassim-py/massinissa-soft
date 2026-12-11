@@ -1,15 +1,21 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { Link } from "@/i18n/navigation";
+import { Link, useRouter } from "@/i18n/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import {
+  ATTENDANCE_BROADCAST_CHANNEL,
+  ATTENDANCE_UPDATED_EVENT,
+  type AttendanceChangeDetail,
+} from "@/lib/attendanceEvents";
+import {
   Clock,
   CheckCircle2,
   UserCheck,
+  UserX,
   Building,
   Lock,
   MapPin,
@@ -28,6 +34,7 @@ export interface DashboardLessonItem {
   isExtra: boolean;
   isCatchUp: boolean;
   isFree: boolean;
+  isTeacherAbsent?: boolean;
   otherBranches?: string[];
   canTakeAttendance: boolean;
   homeBranchName?: string;
@@ -56,6 +63,7 @@ export default function UpcomingLessons({
   );
   const t = useTranslations("dashboard.upcomingLessons");
   const locale = useLocale();
+  const router = useRouter();
 
   // Heartbeat timer updating every 15 seconds while visible so lessons move out of upcoming as time passes
   useEffect(() => {
@@ -89,6 +97,43 @@ export default function UpcomingLessons({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, []);
+
+  // Refresh server data when teacher absence is toggled (same tab or cross-tab)
+  useEffect(() => {
+    const handleAbsenceChange = (detail?: AttendanceChangeDetail) => {
+      if (detail?.source === "teacher-absence-toggle") {
+        router.refresh();
+      }
+    };
+
+    const onCustomEvent = (event: Event) => {
+      const customEvent = event as CustomEvent<AttendanceChangeDetail>;
+      handleAbsenceChange(customEvent.detail);
+    };
+
+    window.addEventListener(ATTENDANCE_UPDATED_EVENT, onCustomEvent);
+
+    let channel: BroadcastChannel | null = null;
+    try {
+      if ("BroadcastChannel" in window) {
+        channel = new BroadcastChannel(ATTENDANCE_BROADCAST_CHANNEL);
+        channel.onmessage = (event: MessageEvent<AttendanceChangeDetail>) => {
+          handleAbsenceChange(event.data);
+        };
+      }
+    } catch {
+      // Ignore BroadcastChannel errors in restricted contexts
+    }
+
+    return () => {
+      window.removeEventListener(ATTENDANCE_UPDATED_EVENT, onCustomEvent);
+      try {
+        channel?.close();
+      } catch {
+        // Ignore close errors
+      }
+    };
+  }, [router]);
 
 
   // Filter lessons by branch if selected
@@ -231,12 +276,17 @@ export default function UpcomingLessons({
               currentTime > 0 &&
               new Date(lesson.endsAt).getTime() <= currentTime;
             const isDifferentBranch = lesson.branchId !== activeBranchId;
+            const isTeacherAbsent = Boolean(lesson.isTeacherAbsent);
 
             return (
               <div
-                key={lesson.id}
+                key={`${lesson.id}_${lesson.dateStr || ""}`}
                 className={`p-3.5 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                  hasEnded
+                  isTeacherAbsent
+                    ? hasEnded
+                      ? "bg-red-50/50 border-red-300/80 opacity-75"
+                      : "bg-red-50/90 border-red-400 ring-1 ring-red-200/70 hover:border-red-500 hover:shadow-xs"
+                    : hasEnded
                     ? "bg-surface-subtle/40 border-border/50 opacity-60"
                     : hasStarted
                     ? "bg-amber-50/40 border-amber-200/80"
@@ -246,12 +296,20 @@ export default function UpcomingLessons({
                 {/* Left: Lesson info */}
                 <div className="flex flex-col gap-1.5 flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="font-mono text-xs font-bold text-gray-900 bg-surface-subtle px-2 py-0.5 rounded border border-border/80">
+                    <span
+                      className={`font-mono text-xs font-bold px-2 py-0.5 rounded border ${
+                        isTeacherAbsent
+                          ? "text-red-900 bg-red-100/90 border-red-300"
+                          : "text-gray-900 bg-surface-subtle border-border/80"
+                      }`}
+                    >
                       {formatTimeSlot(lesson.startsAt, lesson.endsAt)}
                     </span>
                     <Badge
                       variant={
-                        hasEnded
+                        isTeacherAbsent
+                          ? "danger"
+                          : hasEnded
                           ? "neutral"
                           : hasStarted
                           ? "warning"
@@ -266,6 +324,13 @@ export default function UpcomingLessons({
                           : "Terminée"
                         : getRelativeTime(lesson.startsAt)}
                     </Badge>
+
+                    {isTeacherAbsent && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] leading-4 font-bold rounded-full bg-red-600 text-white shadow-xs select-none whitespace-nowrap">
+                        <UserX className="w-3 h-3 shrink-0" />
+                        <span>{t("teacherAbsent")}</span>
+                      </span>
+                    )}
 
                     {/* Branch Badge if viewing all branches or if from different branch */}
                     {(branchFilter === "all" || isDifferentBranch) && (
@@ -314,15 +379,33 @@ export default function UpcomingLessons({
                   </div>
 
                   <div>
-                    <h4 className="text-sm font-bold text-gray-900 truncate">
+                    <h4
+                      className={`text-sm font-bold truncate ${
+                        isTeacherAbsent ? "text-red-950" : "text-gray-900"
+                      }`}
+                    >
                       {lesson.className}
                     </h4>
-                    <div className="flex items-center gap-2 text-xs text-muted mt-0.5 flex-wrap">
+                    <div
+                      className={`flex items-center gap-2 text-xs mt-0.5 flex-wrap ${
+                        isTeacherAbsent ? "text-red-800/85" : "text-muted"
+                      }`}
+                    >
                       <span>
-                        <strong className="text-gray-700">
+                        <strong
+                          className={
+                            isTeacherAbsent ? "text-red-950" : "text-gray-700"
+                          }
+                        >
                           {t("teacher")}:
                         </strong>{" "}
-                        {lesson.teacherName}
+                        <span
+                          className={
+                            isTeacherAbsent ? "font-semibold text-red-700" : undefined
+                          }
+                        >
+                          {lesson.teacherName}
+                        </span>
                         {lesson.otherBranches &&
                           lesson.otherBranches.length > 0 && (
                             <span className="text-[11px] text-amber-700 font-normal ms-1 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200/60">
@@ -334,7 +417,11 @@ export default function UpcomingLessons({
                       </span>
                       <span>•</span>
                       <span>
-                        <strong className="text-gray-700">
+                        <strong
+                          className={
+                            isTeacherAbsent ? "text-red-950" : "text-gray-700"
+                          }
+                        >
                           {t("room")}:
                         </strong>{" "}
                         {lesson.classroomName || "—"}
@@ -360,15 +447,33 @@ export default function UpcomingLessons({
                     >
                       <Button
                         size="sm"
-                        variant={hasEnded ? "outline" : "primary"}
+                        variant={
+                          isTeacherAbsent
+                            ? hasEnded
+                              ? "soft-danger"
+                              : "danger"
+                            : hasEnded
+                            ? "outline"
+                            : "primary"
+                        }
                         leftIcon={<UserCheck className="w-3.5 h-3.5" />}
                       >
                         {t("takeAttendance")}
                       </Button>
                     </Link>
                   ) : (
-                    <div className="inline-flex items-center gap-1.5 text-xs text-muted bg-surface-subtle border border-border/80 px-2.5 py-1.5 rounded-lg font-medium">
-                      <Lock className="w-3.5 h-3.5 text-muted-dark" />
+                    <div
+                      className={`inline-flex items-center gap-1.5 text-xs border px-2.5 py-1.5 rounded-lg font-medium ${
+                        isTeacherAbsent
+                          ? "text-red-800 bg-red-100/80 border-red-300"
+                          : "text-muted bg-surface-subtle border-border/80"
+                      }`}
+                    >
+                      <Lock
+                        className={`w-3.5 h-3.5 ${
+                          isTeacherAbsent ? "text-red-600" : "text-muted-dark"
+                        }`}
+                      />
                       <span>
                         {t("otherBranchReadOnly", {
                           branch: lesson.branchName,
