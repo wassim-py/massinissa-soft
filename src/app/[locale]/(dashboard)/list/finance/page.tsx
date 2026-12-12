@@ -806,7 +806,7 @@ export default async function FinancePage(props: PageProps) {
               <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 {t("netRevenueCardTitle")}
               </span>
-              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+              <span className="hidden sm:block text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
             <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
               <TrendingUp className="w-5 h-5" />
@@ -824,7 +824,7 @@ export default async function FinancePage(props: PageProps) {
             </div>
             <p className="text-form-helper text-muted mt-1">{t("turnoverDesc")}</p>
             {hasRevenueAdjustments && (
-              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+              <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
                 <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
                   {isAr ? "خام:" : "Brut:"} {Math.round(grossRevenueSum).toLocaleString(numLocale)}
                 </span>
@@ -855,7 +855,7 @@ export default async function FinancePage(props: PageProps) {
               <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 {t("totalExpensesLabel")}
               </span>
-              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+              <span className="hidden sm:block text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
             <div className="w-9 h-9 rounded-xl bg-danger-light/50 text-danger flex items-center justify-center shrink-0">
               <TrendingDown className="w-5 h-5" />
@@ -873,7 +873,7 @@ export default async function FinancePage(props: PageProps) {
             </div>
             <p className="text-form-helper text-muted mt-1">{t("totalExpensesDesc")}</p>
             {(totalOperatingCashout > 0 || totalCaisseNoireOutcomes > 0) && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
+              <div className="hidden sm:flex flex-wrap gap-1.5 mt-2">
                 {(["SCHOOL_MONTH_BENEFICE", "INSCRIPTION_FEES"] as const)
                   .filter((k) => expensesBySource[k] > 0)
                   .map((k) => {
@@ -912,7 +912,7 @@ export default async function FinancePage(props: PageProps) {
               <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 {t("netProfit")}
               </span>
-              <span className="text-[10px] font-mono text-muted">{periodRangeLabel}</span>
+              <span className="hidden sm:block text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
             <div className="w-9 h-9 rounded-xl bg-success-light/50 text-success flex items-center justify-center shrink-0">
               <Coins className="w-5 h-5" />
@@ -928,7 +928,8 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1">
+            <p className="text-form-helper text-muted mt-1 sm:hidden">{t("netProfitDesc")}</p>
+            <p className="hidden sm:block text-form-helper text-muted mt-1">
               {treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0
                 ? isAr
                   ? "المتبقي في خزينة المدرسة بعد التحويلات"
@@ -936,7 +937,7 @@ export default async function FinancePage(props: PageProps) {
                 : t("netProfitDesc")}
             </p>
             {(treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0) && (
-              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+              <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
                 <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
                   {isAr ? "قبل التحويل:" : "Avant transfert:"}{" "}
                   {Math.round(operatingProfitBeforeTransfers).toLocaleString(numLocale)}
@@ -965,7 +966,7 @@ export default async function FinancePage(props: PageProps) {
               <span className="text-xs font-semibold text-muted uppercase tracking-wider">
                 {t("caisseNoireBalance")}
               </span>
-              <span className="text-[10px] font-mono text-muted">
+              <span className="hidden sm:block text-[10px] font-mono text-muted">
                 {isAr ? `إلى غاية ${periodDateToStr}` : `Au ${periodDateToStr}`}
               </span>
             </div>
@@ -985,13 +986,14 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1">
+            <p className="text-form-helper text-muted mt-1 sm:hidden">{t("caisseNoireDesc")}</p>
+            <p className="hidden sm:block text-form-helper text-muted mt-1">
               {isAr
                 ? `الرصيد التراكمي الفعلي (صافي الفترة: ${cnPeriodNet >= 0 ? "+" : ""}${Math.round(cnPeriodNet).toLocaleString(numLocale)})`
                 : `Solde cumulé réel (période : ${cnPeriodNet >= 0 ? "+" : ""}${Math.round(cnPeriodNet).toLocaleString(numLocale)})`}
             </p>
             {(cnOpeningBalance !== 0 || cnPeriodDeposited > 0 || cnPeriodWithdrawn > 0) && (
-              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+              <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
                 {cnOpeningBalance !== 0 && (
                   <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
                     {isAr ? "مرحل:" : "Report:"} {Math.round(cnOpeningBalance).toLocaleString(numLocale)}

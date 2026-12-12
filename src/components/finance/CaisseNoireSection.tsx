@@ -202,12 +202,12 @@ export default function CaisseNoireSection({
                 {t("caisseNoireBalance")}
               </span>
               {dateTo && (
-                <span className="text-[10px] font-mono text-muted">
+                <span className="hidden sm:block text-[10px] font-mono text-muted">
                   {isAr ? `الرصيد الفعلي إلى غاية ${dateTo}` : `Solde cumulé au ${dateTo}`}
                 </span>
               )}
             </div>
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
               <Wallet className="w-5 h-5" />
             </div>
           </div>
@@ -221,7 +221,8 @@ export default function CaisseNoireSection({
               {balance.toLocaleString(numLocale)}{" "}
               <span className="text-xs font-normal text-muted">{t("currency")}</span>
             </span>
-            <div className="flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+            <p className="text-form-helper text-muted mt-1 sm:hidden">{t("caisseNoireDesc")}</p>
+            <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
               {openingBalance !== 0 && (
                 <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
                   {isAr ? "مرحل:" : "Report:"} {openingBalance.toLocaleString(numLocale)} {t("currency")}
@@ -250,10 +251,10 @@ export default function CaisseNoireSection({
                 {t("totalDeposited")}
               </span>
               {periodLabel && (
-                <span className="text-[10px] font-mono text-muted">{periodLabel}</span>
+                <span className="hidden sm:block text-[10px] font-mono text-muted">{periodLabel}</span>
               )}
             </div>
-            <div className="w-9 h-9 rounded-xl bg-success-light/50 text-success flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-success-light/50 text-success flex items-center justify-center shrink-0">
               <ArrowDownLeft className="w-5 h-5" />
             </div>
           </div>
@@ -274,10 +275,10 @@ export default function CaisseNoireSection({
                 {t("totalWithdrawn")}
               </span>
               {periodLabel && (
-                <span className="text-[10px] font-mono text-muted">{periodLabel}</span>
+                <span className="hidden sm:block text-[10px] font-mono text-muted">{periodLabel}</span>
               )}
             </div>
-            <div className="w-9 h-9 rounded-xl bg-danger-light/50 text-danger flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-danger-light/50 text-danger flex items-center justify-center shrink-0">
               <ArrowUpRight className="w-5 h-5" />
             </div>
           </div>

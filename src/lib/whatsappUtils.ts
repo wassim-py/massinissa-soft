@@ -35,6 +35,31 @@ export function normalizeAlgerianPhone(rawInput?: string | null): string | null 
 }
 
 /**
+ * Checks if the logged-in user is authorized to pair/scan QR and manage the WhatsApp phone link.
+ * Permitted for:
+ *  - OWNER
+ *  - ANNEX branch admin account
+ */
+export async function canSessionLinkWhatsApp(session: {
+  isOwner: boolean;
+  isBranchAdmin: boolean;
+  branchIds: number[];
+}): Promise<boolean> {
+  if (session.isOwner) return true;
+  if (!session.isBranchAdmin || !Array.isArray(session.branchIds) || session.branchIds.length === 0) {
+    return false;
+  }
+  const annexBranch = await prisma.branch.findFirst({
+    where: {
+      id: { in: session.branchIds },
+      name: { equals: "ANNEX", mode: "insensitive" },
+    },
+    select: { id: true },
+  });
+  return Boolean(annexBranch);
+}
+
+/**
  * Retrieves the global WhatsApp configuration, seeding default templates if missing.
  */
 export async function getOrCreateWhatsAppConfig() {

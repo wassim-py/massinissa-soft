@@ -1,6 +1,7 @@
 import React from "react";
 import prisma from "@/lib/prisma";
 import { getAuthSession } from "@/lib/auth";
+import { canSessionLinkWhatsApp } from "@/lib/whatsappUtils";
 import WhatsAppQueueClient from "@/components/whatsapp/WhatsAppQueueClient";
 
 export const metadata = {
@@ -10,7 +11,7 @@ export const metadata = {
 export default async function WhatsAppQueuePage() {
   const session = await getAuthSession();
 
-  const [branches, waConfig] = await Promise.all([
+  const [branches, waConfig, canLinkWhatsApp] = await Promise.all([
     prisma.branch.findMany({
       select: { id: true, name: true },
       orderBy: { id: "asc" },
@@ -19,6 +20,7 @@ export default async function WhatsAppQueuePage() {
       where: { id: "GLOBAL" },
       select: { mode: true },
     }),
+    canSessionLinkWhatsApp(session),
   ]);
 
   return (
@@ -28,6 +30,7 @@ export default async function WhatsAppQueuePage() {
         isOwner={session.isOwner}
         userBranchIds={session.branchIds}
         currentMode={waConfig?.mode || "OFF"}
+        canLinkWhatsApp={canLinkWhatsApp}
       />
     </div>
   );

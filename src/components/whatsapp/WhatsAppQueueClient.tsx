@@ -27,6 +27,7 @@ import {
   updatePendingNotificationMessageAction,
 } from "@/lib/whatsappActions";
 import { WhatsAppTriggerType } from "@prisma/client";
+import WhatsAppPairingPanel from "./WhatsAppPairingPanel";
 
 interface Props {
   initialBranchId?: number;
@@ -34,6 +35,7 @@ interface Props {
   isOwner: boolean;
   userBranchIds: number[];
   currentMode?: "OFF" | "MANUAL" | "AUTO";
+  canLinkWhatsApp?: boolean;
 }
 
 export default function WhatsAppQueueClient({
@@ -42,6 +44,7 @@ export default function WhatsAppQueueClient({
   isOwner,
   userBranchIds,
   currentMode = "OFF",
+  canLinkWhatsApp = false,
 }: Props) {
   const t = useTranslations("common");
   const locale = useLocale();
@@ -373,6 +376,9 @@ export default function WhatsAppQueueClient({
           </button>
         </div>
       </div>
+
+      {/* WHATSAPP DEVICE PAIRING PANEL (OWNER & ANNEX BRANCH ADMIN ONLY) */}
+      {canLinkWhatsApp && <WhatsAppPairingPanel compactWhenConnected />}
 
       {/* FILTER CONTROLS */}
       <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-sm flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">

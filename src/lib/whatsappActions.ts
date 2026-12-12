@@ -8,6 +8,7 @@ import {
   verifyCreditIsStillZeroJit,
   buildStudentPhoneCandidates,
   normalizeAlgerianPhone,
+  canSessionLinkWhatsApp,
   PhoneCandidate,
 } from "./whatsappUtils";
 import { WhatsAppMode, WhatsAppTriggerType } from "@prisma/client";
@@ -116,22 +117,30 @@ export async function getWhatsAppStatusAction() {
     }
   }
 
+  const canLink = await canSessionLinkWhatsApp(session);
+
   return {
     isOwner: session.isOwner,
+    canLinkWhatsApp: canLink,
     config,
-    liveStatus: session.isOwner ? liveStatus : { ...liveStatus, qr: null, pairingCode: null },
+    liveStatus: canLink ? liveStatus : { ...liveStatus, qr: null, pairingCode: null },
   };
 }
 
 /**
  * Requests an 8-character WhatsApp pairing code for the school phone number
  * (bypasses iOS camera QR expiration/handshake issues).
- * STRICTLY OWNER-ONLY.
+ * Permitted for OWNER and ANNEX branch admin account.
  */
 export async function requestWhatsAppPairingCodeAction(rawPhone: string) {
   const session = await getAuthSession();
-  if (!session.isOwner) {
-    return { success: false, message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط." };
+  const canLink = await canSessionLinkWhatsApp(session);
+  if (!canLink) {
+    return {
+      success: false,
+      message:
+        "Action réservée au propriétaire et à la branche ANNEX / هذا الإجراء متاح للمالك وفرع ANNEX فقط.",
+    };
   }
 
   const normPhone = normalizeAlgerianPhone(rawPhone);
@@ -168,12 +177,16 @@ export async function requestWhatsAppPairingCodeAction(rawPhone: string) {
 
 /**
  * Resets the unpaired WhatsApp session on the bridge to force a clean fresh QR code.
- * STRICTLY OWNER-ONLY.
+ * Permitted for OWNER and ANNEX branch admin account.
  */
 export async function resetWhatsAppQrAction() {
   const session = await getAuthSession();
-  if (!session.isOwner) {
-    return { success: false, message: "Action réservée au propriétaire" };
+  const canLink = await canSessionLinkWhatsApp(session);
+  if (!canLink) {
+    return {
+      success: false,
+      message: "Action réservée au propriétaire et à la branche ANNEX",
+    };
   }
 
   await prisma.setting.upsert({
@@ -273,12 +286,16 @@ export async function updateWhatsAppConfigAction(data: {
 
 /**
  * Disconnects the linked WhatsApp mobile device.
- * STRICTLY OWNER-ONLY.
+ * Permitted for OWNER and ANNEX branch admin account.
  */
 export async function disconnectWhatsAppSessionAction() {
   const session = await getAuthSession();
-  if (!session.isOwner) {
-    return { success: false, message: "Action réservée au propriétaire" };
+  const canLink = await canSessionLinkWhatsApp(session);
+  if (!canLink) {
+    return {
+      success: false,
+      message: "Action réservée au propriétaire et à la branche ANNEX",
+    };
   }
 
   try {
