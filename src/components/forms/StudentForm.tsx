@@ -792,13 +792,6 @@ const StudentForm = ({
               : tStudents("createTitle")
             : tStudents("updateTitle")}
         </h1>
-        {data?.targetClassName && (
-          <p className="text-xs text-muted">
-            {locale === "ar"
-              ? `سيتم تسجيل التلميذ وإضافته مباشرة إلى هذا الفوج`
-              : `L'élève sera inscrit et ajouté directement à ce groupe`}
-          </p>
-        )}
       </div>
 
       {/* PERSONAL INFO SECTION */}
@@ -1229,12 +1222,6 @@ const StudentForm = ({
                 ))}
               </select>
             </div>
-            <span className="text-[11px] text-emerald-600 font-medium flex items-center gap-1">
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              {locale === "ar"
-                ? "الأجهزة الأخرى ستواصل تسجيل الحضور تلقائياً"
-                : "Les autres lecteurs continuent la prise de présence"}
-            </span>
           </div>
         )}
 
@@ -1360,15 +1347,11 @@ const StudentForm = ({
                     : "Enregistrée & Synchro"}
                 </span>
               </div>
-              <p className="text-[11px] text-gray-500">
-                {data?.globalNumber
-                  ? locale === "ar"
-                    ? `رقم الجهاز: #${data.globalNumber} • صالحة في جميع الفروع`
-                    : `ID Appareil : #${data.globalNumber} • Synchronisée sur tous les sièges`
-                  : locale === "ar"
-                  ? "سيتم ربطها برقم التلميذ ومزامنتها في جميع الفروع تلقائياً"
-                  : "Sera associée à l'ID global et synchronisée sur tous les sièges"}
-              </p>
+              {data?.globalNumber && (
+                <p className="text-[11px] text-gray-500 font-mono">
+                  #{data.globalNumber}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
@@ -1408,11 +1391,6 @@ const StudentForm = ({
                   {locale === "ar" ? "غير مسجلة" : "Non enregistrée"}
                 </span>
               </div>
-              <p className="text-[11px] text-gray-500">
-                {locale === "ar"
-                  ? "سجل البصمة مرة واحدة فقط لتعمل تلقائياً في جميع الفروع."
-                  : "Enregistrez l'empreinte une seule fois pour tous les sièges."}
-              </p>
             </div>
 
             <button
@@ -1511,11 +1489,6 @@ const StudentForm = ({
                         ? "تنبيه: تم العثور على ملف تلميذ مماثل"
                         : "Attention : Fiche élève similaire détectée"}
                     </h3>
-                    <p className="text-xs text-muted">
-                      {locale === "ar"
-                        ? "يرجى مراجعة البيانات للمقارنة قبل المتابعة لتفادي التكرار"
-                        : "Veuillez comparer les données pour éviter les doublons."}
-                    </p>
                   </div>
                 </div>
                 <button

@@ -135,7 +135,6 @@ export default function BranchAdminTeacherActions({
           size="sm"
           onClick={() => setIsBookModalOpen(true)}
           className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200"
-          title={t("recordBookTooltip")}
         >
           <Image src="/view.png" alt={t("recordBook")} width={13} height={13} className="opacity-80" />
           <span>{t("recordBook")}</span>
@@ -147,7 +146,6 @@ export default function BranchAdminTeacherActions({
           size="sm"
           onClick={() => setIsPhotocopyModalOpen(true)}
           className="flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200"
-          title={t("recordPhotocopyTooltip")}
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -270,11 +268,6 @@ export default function BranchAdminTeacherActions({
                         </option>
                       ))}
                     </select>
-                    <p className="text-[11px] text-muted">
-                      {locale === "ar"
-                        ? "ملاحظة: لا يتم تحديد أفواج فردية. يغطي الكتاب تلقائياً جميع أفواج هذا الأستاذ في هذا المستوى."
-                        : "Remarque : aucun groupe individuel requis. Le livre couvre automatiquement tous les groupes de ce niveau."}
-                    </p>
                   </div>
                 </div>
               )}

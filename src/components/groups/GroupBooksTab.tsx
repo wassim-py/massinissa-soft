@@ -7,7 +7,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import {
   createBookAction,
   updateBookAction,
@@ -673,11 +673,6 @@ export default function GroupBooksTab({
                 <BookOpen className="w-5 h-5 text-primary" />
                 <span>{isAr ? "جدول تسليم ومتابعة الكتب لجميع تلاميذ الفوج" : "Grille de Suivi et Remise des Manuels"}</span>
               </CardTitle>
-              <CardDescription className="text-form-helper text-muted mt-1">
-                {isAr
-                  ? "متابعة شاملة: من استلم أي نسخة، من دفع ولم يستلم، ومن لم يدفع إطلاقاً. اضغط على المربع لتسجيل تسليم أو استرجاع النسخة."
-                  : "Visibilité complète : qui a reçu quelle version, qui a payé sans remise, et qui n'a pas payé. Cochez pour valider la remise."}
-              </CardDescription>
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
@@ -815,11 +810,6 @@ export default function GroupBooksTab({
                   ? "لم يتم تسجيل أي كتاب لهذا الأستاذ في هذا المستوى بعد"
                   : "Aucun livre enregistré pour cet enseignant à ce niveau"}
               </h4>
-              <p className="text-xs text-muted max-w-md">
-                {isAr
-                  ? "عندما يحدد الأستاذ كتاباً للمستوى، اضغط على زر 'إضافة كتاب جديد' وسيظهر فوراً لجميع تلاميذ هذا الفوج وكافة الأفواج المشابهة."
-                  : "Dès que l'enseignant apporte un manuel, cliquez sur 'Ajouter un livre' pour l'activer sur ce groupe et tous ses groupes frères."}
-              </p>
               {!isTrimesterFinished && (
                 <Button
                   variant="primary"

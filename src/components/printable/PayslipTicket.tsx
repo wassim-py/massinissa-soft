@@ -378,7 +378,7 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
       ? `dont ${totalRetroactiveLessons} régul. mois passé`
       : totalRevisionLessons > 0
       ? `dont ${totalRevisionLessons} révision${totalRevisionLessons > 1 ? "s" : ""}`
-      : "présences + absences";
+      : null;
 
   const countKpiCardsCount =
     2 + (totalRetroactiveLessons > 0 ? 1 : 0) + (totalRevisionLessons > 0 ? 1 : 0);
@@ -400,7 +400,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
           <div>
             <h1 className="text-2xl font-black text-gray-900">Massinissa School</h1>
             <p className="text-xs text-gray-600 font-semibold">Siège principal : Constantine - Algérie</p>
-            <p className="text-xs text-gray-500">Système de paie consolidée et gestion multi-branches</p>
           </div>
         </div>
         <div className="text-right">
@@ -474,9 +473,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
             <div className="font-black text-white">
               {renderKpiDzd(Number(data.netAmount), true, 'text-blue-200')}
             </div>
-            <span className="text-[10px] text-blue-200 block leading-snug">
-              net de déductions
-            </span>
           </div>
         </div>
       ) : (
@@ -498,9 +494,11 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                   <span className={`${getKpiCountFontClass(payableMetricDisplay)} font-black text-blue-950 font-mono block mt-0.5 leading-tight`}>
                     {payableMetricDisplay}
                   </span>
-                  <span className="text-[10px] text-blue-700 font-semibold block leading-snug mt-0.5">
-                    {payableMetricSubtitle}
-                  </span>
+                  {payableMetricSubtitle && (
+                    <span className="text-[10px] text-blue-700 font-semibold block leading-snug mt-0.5">
+                      {payableMetricSubtitle}
+                    </span>
+                  )}
                 </div>
 
                 {totalRetroactiveLessons > 0 && (
@@ -538,11 +536,11 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                   <span className={`${getKpiCountFontClass(courseMetricDisplay)} font-bold text-gray-900 font-mono block mt-0.5 leading-tight`}>
                     {courseMetricDisplay}
                   </span>
-                  <span className="text-[10px] text-gray-500 block leading-snug mt-0.5">
-                    {totalFreeSessions > 0
-                      ? `dont ${totalFreeSessions} gratuite${totalFreeSessions > 1 ? "s" : ""}`
-                      : "dispensées"}
-                  </span>
+                  {totalFreeSessions > 0 && (
+                    <span className="text-[10px] text-gray-500 block leading-snug mt-0.5">
+                      {`dont ${totalFreeSessions} gratuite${totalFreeSessions > 1 ? "s" : ""}`}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -561,9 +559,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                   <div className="font-bold text-gray-900">
                     {renderKpiDzd(effectiveCoursesGross, true, 'text-gray-600')}
                   </div>
-                  <span className="text-[10px] text-gray-500 block leading-snug mt-0.5">
-                    brut des séances
-                  </span>
                 </div>
 
                 <div className="bg-blue-900 text-white p-2.5 rounded-md border border-blue-950 min-w-0 overflow-hidden flex flex-col justify-between">
@@ -573,9 +568,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                   <div className="font-black text-white">
                     {renderKpiDzd(Number(data.netAmount), true, 'text-blue-200')}
                   </div>
-                  <span className="text-[10px] text-blue-200 block leading-snug mt-0.5">
-                    net de déductions
-                  </span>
                 </div>
               </div>
             </div>
@@ -594,9 +586,11 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                 <span className={`${getKpiCountFontClass(payableMetricDisplay)} font-black text-blue-950 font-mono block mt-0.5 leading-tight`}>
                   {payableMetricDisplay}
                 </span>
-                <span className="text-[10px] text-blue-700 font-semibold block leading-snug mt-0.5">
-                  {payableMetricSubtitle}
-                </span>
+                {payableMetricSubtitle && (
+                  <span className="text-[10px] text-blue-700 font-semibold block leading-snug mt-0.5">
+                    {payableMetricSubtitle}
+                  </span>
+                )}
               </div>
 
               <div className="bg-white border border-gray-200 p-2.5 rounded-md min-w-0 overflow-hidden flex flex-col justify-between">
@@ -606,11 +600,11 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                 <span className={`${getKpiCountFontClass(courseMetricDisplay)} font-bold text-gray-900 font-mono block mt-0.5 leading-tight`}>
                   {courseMetricDisplay}
                 </span>
-                <span className="text-[10px] text-gray-500 block leading-snug mt-0.5">
-                  {totalFreeSessions > 0
-                    ? `dont ${totalFreeSessions} gratuite${totalFreeSessions > 1 ? "s" : ""}`
-                    : "dispensées"}
-                </span>
+                {totalFreeSessions > 0 && (
+                  <span className="text-[10px] text-gray-500 block leading-snug mt-0.5">
+                    {`dont ${totalFreeSessions} gratuite${totalFreeSessions > 1 ? "s" : ""}`}
+                  </span>
+                )}
               </div>
 
               <div className="bg-white border border-gray-200 p-2.5 rounded-md min-w-0 overflow-hidden flex flex-col justify-between">
@@ -620,9 +614,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                 <div className="font-bold text-gray-900">
                   {renderKpiDzd(effectiveCoursesGross, false, 'text-gray-600')}
                 </div>
-                <span className="text-[10px] text-gray-500 block leading-snug mt-0.5">
-                  brut des séances
-                </span>
               </div>
 
               <div className="bg-blue-900 text-white p-2.5 rounded-md border border-blue-950 min-w-0 overflow-hidden flex flex-col justify-between">
@@ -632,9 +623,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
                 <div className="font-black text-white">
                   {renderKpiDzd(Number(data.netAmount), false, 'text-blue-200')}
                 </div>
-                <span className="text-[10px] text-blue-200 block leading-snug mt-0.5">
-                  net de déductions
-                </span>
               </div>
             </div>
           )}
@@ -1041,7 +1029,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
           <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
             <h2 className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
               <span>Répartition des séances par groupe / classe</span>
-              <span className="text-xs font-normal text-gray-500">(Détail par groupe pédagogique)</span>
             </h2>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs text-blue-800 font-bold bg-blue-50 px-2.5 py-0.5 rounded border border-blue-200">
@@ -1156,7 +1143,6 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
         <div className="flex justify-between items-center mb-2">
           <h2 className="text-sm font-bold text-gray-900 flex items-center gap-1">
             <span>Synthèse des séances par succursale</span>
-            <span className="text-xs font-normal text-gray-500">(Transparence - paiement unique)</span>
           </h2>
           <div className="flex items-center gap-2">
             <span className="text-xs text-blue-700 font-semibold bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
@@ -1359,22 +1345,18 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
       )}
 
       {/* Section 3: SEPARATED FREE LESSONS (Highlighted in ORANGE) */}
-      {showFreeSessions && hasCoursesSelected && (
+      {showFreeSessions && hasCoursesSelected && (freeLessons.length > 0 || totalFreeSessions > 0) && (
       <div className="mb-6 border-2 border-orange-400 bg-orange-50/40 rounded-lg p-3.5 shadow-2xs">
         <div className="flex justify-between items-center bg-orange-500 text-white font-bold px-3 py-2 rounded-md mb-2.5 shadow-xs">
           <div className="flex items-center gap-2">
             <span className="text-xs font-black uppercase tracking-wider">
-              Séances gratuites dispensées (Non facturées aux élèves)
+              Séances gratuites
             </span>
           </div>
           <span className="bg-white text-orange-950 font-black px-2.5 py-0.5 text-xs rounded-full shadow-2xs">
             {totalFreeSessions} séance{totalFreeSessions > 1 ? 's' : ''} gratuite{totalFreeSessions > 1 ? 's' : ''}
           </span>
         </div>
-
-        <p className="text-[11px] text-orange-900 mb-2.5 font-medium">
-          Note explicative : Ces séances ont été dispensées à titre gratuit. Elles sont présentées séparément des séances régulières payantes et ne débitent aucun crédit d&apos;heures sur les fiches des élèves.
-        </p>
 
         {freeLessons.length > 0 ? (
           <table className="w-full border-collapse text-xs text-left bg-white rounded border border-orange-300 overflow-hidden">

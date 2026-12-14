@@ -175,9 +175,6 @@ export default function FormationPaymentModal({
               <h2 className="text-section-title font-bold text-gray-900">
                 {isRetake ? t("retakePaymentTitle") : t("lumpSumPaymentTitle")}
               </h2>
-              <p className="text-xs text-muted mt-0.5">
-                {t("lumpSumPaymentSubtitle")}
-              </p>
             </div>
           </div>
           <button

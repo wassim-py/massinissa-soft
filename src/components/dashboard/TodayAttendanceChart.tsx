@@ -23,10 +23,10 @@ import {
   BarChart3,
   UserCheck,
   UserX,
+  ArrowUpRight,
   Users,
   ChevronLeft,
   ChevronRight,
-  ArrowUpRight,
   UserPlus,
   Clock,
   Radio,
@@ -326,13 +326,6 @@ export default function TodayAttendanceChart({
                 {t("live")}
               </span>
             </CardTitle>
-            <p className="text-xs sm:text-sm text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span>{t("subtitle")}</span>
-              <span className="text-primary font-semibold inline-flex items-center gap-1">
-                <ArrowUpRight className="w-3.5 h-3.5" />
-                {t("clickToTakeAttendance")}
-              </span>
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -495,9 +488,6 @@ export default function TodayAttendanceChart({
                 </span>
                 {hasOverflow && (
                   <div className="flex items-center gap-1.5">
-                    <span className="hidden md:inline text-xs text-slate-400 me-1">
-                      {t("scrollHint")}
-                    </span>
                     <button
                       type="button"
                       onClick={() => handleScrollStep("prev")}
@@ -828,10 +818,6 @@ export default function TodayAttendanceChart({
                 ? `${Math.round(hoveredTooltip.lesson.rate)}%`
                 : t("notRecordedYet")}
             </span>
-          </div>
-
-          <div className="pt-1 text-center text-xs font-bold text-primary">
-            {t("clickToTakeAttendance")}
           </div>
         </div>
       )}

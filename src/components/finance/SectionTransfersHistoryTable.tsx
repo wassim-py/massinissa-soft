@@ -127,11 +127,6 @@ export default function SectionTransfersHistoryTable({
               </span>
             )}
           </div>
-          <p className="text-xs text-muted mt-0.5">
-            {isAr
-              ? "متابعة تدفقات السيولة بين اقتطاعات التصوير، الصندوق الأسود، التكوين، والخزينة"
-              : "Suivi des flux internes entre déductions, Caisse Noire, formations et trésorerie"}
-          </p>
         </div>
 
         {onOpenNewTransfer && (

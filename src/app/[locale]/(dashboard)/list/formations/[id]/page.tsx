@@ -1059,9 +1059,6 @@ export default async function FormationDetailsPage(props: {
                     ? "اكتملت دورة المستوى النهائي بنجاح!"
                     : "Cycle du niveau final terminé avec succès !"}
                 </h4>
-                <p className="text-xs text-emerald-700 mt-0.5">
-                  {t("enrollInNewFormationDesc")}
-                </p>
               </div>
             </div>
             <FinalLevelEnrollmentButton

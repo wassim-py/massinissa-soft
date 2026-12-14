@@ -94,7 +94,7 @@ export function RealNetTicket({ data }: RealNetTicketProps) {
           <div>
             <h1 className="text-2xl font-black text-gray-900">École Massinissa</h1>
             <p className="text-xs text-gray-600 font-semibold">Siège principal : Constantine - Algérie</p>
-            <p className="text-xs text-gray-500">Direction Financière — Bilan Net Réel d&apos;Exploitation</p>
+    
           </div>
         </div>
         <div className="text-right">
@@ -122,43 +122,7 @@ export function RealNetTicket({ data }: RealNetTicketProps) {
         <div className="text-right">
           <p className="text-gray-500 text-xs">Date d&apos;émission :</p>
           <p className="font-semibold text-gray-800">{formatAlgiersDate(new Date(), 'fr-FR')}</p>
-          <p className="text-xs text-gray-500 mt-0.5">Document comptable de clôture</p>
-        </div>
-      </div>
-
-      {/* Main KPI Flow - Equation */}
-      <div className="mb-6 bg-gray-50 p-4 rounded-xl border border-gray-300">
-        <h2 className="text-xs font-bold text-gray-700 uppercase tracking-wider mb-3">
-          Équation Fondamentale du Résultat Net Réel
-        </h2>
-        <div className="grid grid-cols-5 gap-2 text-center items-center">
-          <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200">
-            <span className="text-[11px] text-emerald-800 font-bold block">1. Recettes Totales</span>
-            <span className="text-xs font-black text-emerald-950 mt-1 block font-mono">{formatDZD(data.totalRevenue)}</span>
-          </div>
-          <span className="text-lg font-black text-gray-500">−</span>
-          <div className="p-2.5 rounded-lg bg-red-50 border border-red-200">
-            <span className="text-[11px] text-red-800 font-bold block">2. Dépenses (Outcomes)</span>
-            <span className="text-xs font-black text-red-950 mt-1 block font-mono">{formatDZD(data.totalOutcomes)}</span>
-          </div>
-          <span className="text-lg font-black text-gray-500">−</span>
-          <div className="p-2.5 rounded-lg bg-orange-50 border border-orange-200">
-            <span className="text-[11px] text-orange-800 font-bold block">3. Paie Enseignants</span>
-            <span className="text-xs font-black text-orange-950 mt-1 block font-mono">{formatDZD(data.totalTeacherPayroll)}</span>
-          </div>
-        </div>
-        <div className="grid grid-cols-3 gap-2 text-center items-center mt-3 pt-3 border-t border-gray-200">
-          <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200">
-            <span className="text-[11px] text-amber-800 font-bold block">4. Paie du Personnel (Staff)</span>
-            <span className="text-xs font-black text-amber-950 mt-1 block font-mono">{formatDZD(data.totalStaffPayroll)}</span>
-          </div>
-          <span className="text-lg font-black text-gray-500">=</span>
-          <div className={`p-3 rounded-xl border-2 text-center ${isProfitable ? 'bg-emerald-100/90 border-emerald-500' : 'bg-red-100 border-red-500'}`}>
-            <span className="text-xs font-black uppercase tracking-wider block text-gray-900">RÉSULTAT NET RÉEL</span>
-            <span className={`text-lg font-black mt-1 block font-mono ${isProfitable ? 'text-emerald-950' : 'text-red-950'}`}>
-              {formatDZD(data.realNet)}
-            </span>
-          </div>
+  
         </div>
       </div>
 
@@ -173,19 +137,19 @@ export function RealNetTicket({ data }: RealNetTicketProps) {
             </tr>
             <tr className="border-b border-gray-200 bg-red-50/40">
               <td className="p-2.5 pl-6 text-gray-700">
-                • Dépenses d&apos;exploitation courantes (Outcomes journaliers : fournitures, loyer, maintenance...)
+                • Dépenses d&apos;exploitation
               </td>
               <td className="p-2.5 text-right font-mono font-bold text-red-700">- {formatDZD(data.totalOutcomes)}</td>
             </tr>
             <tr className="border-b border-gray-200 bg-orange-50/40">
               <td className="p-2.5 pl-6 text-gray-700">
-                • Masse salariale des enseignants (Rémunération des cours dispensés)
+                • Masse salariale des enseignants
               </td>
               <td className="p-2.5 text-right font-mono font-bold text-orange-800">- {formatDZD(data.totalTeacherPayroll)}</td>
             </tr>
             <tr className="border-b border-gray-200 bg-amber-50/40">
               <td className="p-2.5 pl-6 text-gray-700">
-                • Masse salariale du personnel administratif et support (Staff)
+                • Masse salariale du personnel
               </td>
               <td className="p-2.5 text-right font-mono font-bold text-amber-800">- {formatDZD(data.totalStaffPayroll)}</td>
             </tr>

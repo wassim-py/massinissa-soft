@@ -88,7 +88,7 @@ export default function RevenueDiscrepanciesSection({
               </Badge>
             )}
           </div>
-          <p className="text-xs text-muted mt-1">{t("discrepanciesRegistryDesc")}</p>
+          
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
@@ -157,7 +157,7 @@ export default function RevenueDiscrepanciesSection({
       {filteredDiscrepancies.length === 0 ? (
         <div className="p-8 text-center">
           <p className="text-sm font-semibold text-gray-800">{t("emptyDiscrepanciesTitle")}</p>
-          <p className="text-xs text-muted mt-1">{t("emptyDiscrepanciesDesc")}</p>
+          
         </div>
       ) : (
         <div className="overflow-x-auto">

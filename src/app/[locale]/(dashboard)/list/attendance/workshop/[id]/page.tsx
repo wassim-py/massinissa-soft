@@ -228,9 +228,6 @@ export default async function WorkshopAttendancePage(props: {
                 <Calendar className="w-5 h-5" />
               </div>
             </div>
-            <p className="text-[11px] text-muted mt-2">
-              {locale === "ar" ? "حصص مبرمجة في الدورة" : "Séances planifiées"}
-            </p>
           </Card>
 
           <Card className="p-4 border-border/70 bg-surface-subtle/50">
@@ -244,7 +241,7 @@ export default async function WorkshopAttendancePage(props: {
               </div>
             </div>
             <p className="text-[11px] text-muted mt-2">
-              {totalPresences} / {totalPossible} {locale === "ar" ? "حضور مسجل" : "présences enregistrées"}
+              {totalPresences} / {totalPossible}
             </p>
           </Card>
 

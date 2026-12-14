@@ -246,7 +246,7 @@ const ParentListPage = async (
           renderRow={renderRow}
           data={data}
           emptyTitle={t("noParents")}
-          emptyDescription={t("noParentsDesc")}
+          emptyDescription=""
           pagination={<Pagination count={count} />}
         />
       </CardContent>

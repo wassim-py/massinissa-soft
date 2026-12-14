@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useTransition } from "react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import {
@@ -97,9 +97,6 @@ export default function InscriptionFeeSection({
                     Cours réguliers
                   </Badge>
                 </CardTitle>
-                <CardDescription className="text-xs text-muted mt-1">
-                  Droits d&apos;inscription annuels par défaut pour les cours de soutien scolaire (soumis à la règle des 3 groupes payants max)
-                </CardDescription>
               </div>
             </div>
             <div className="flex items-center gap-2 bg-surface-muted px-3.5 py-2 rounded-xl border border-border">
@@ -175,14 +172,6 @@ export default function InscriptionFeeSection({
                 )}
               </div>
             </div>
-
-            <div className="pt-4 border-t border-border/60 flex items-center justify-between text-2xs text-muted">
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                S&apos;applique à tous les cours de soutien non-formations
-              </span>
-              <span>Propriétaire uniquement</span>
-            </div>
           </form>
         </CardContent>
       </Card>
@@ -202,9 +191,6 @@ export default function InscriptionFeeSection({
                     Formations
                   </Badge>
                 </CardTitle>
-                <CardDescription className="text-xs text-muted mt-1">
-                  Droits d&apos;inscription distincts appliqués aux formations (non affectés par la règle d&apos;exonération des 3 groupes)
-                </CardDescription>
               </div>
             </div>
             <div className="flex items-center gap-2 bg-surface-muted px-3.5 py-2 rounded-xl border border-border">

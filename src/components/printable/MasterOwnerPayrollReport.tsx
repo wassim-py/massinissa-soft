@@ -103,7 +103,6 @@ export function MasterOwnerPayrollReport({ data }: MasterOwnerPayrollReportProps
           <div>
             <h1 className="text-xl font-black text-gray-900 tracking-tight">Massinissa School</h1>
             <p className="text-xs text-gray-600 font-semibold">Constantine - Algérie</p>
-            <p className="text-[11px] text-gray-500 font-mono">Système Financier & Contrôle de Gestion</p>
           </div>
         </div>
         <div className="text-right">
@@ -148,10 +147,7 @@ export function MasterOwnerPayrollReport({ data }: MasterOwnerPayrollReportProps
       {/* Master 5-Column Consolidated Table (Arabic & RTL with print-fitted column proportions) */}
       <div className="mb-4" dir="rtl">
         <h2 className="avoid-break-after text-xs font-black text-gray-900 mb-2 pb-1 border-b-2 border-gray-400 flex justify-between items-center">
-          <span>جدول تفاصيل المستحقات حسب الأستاذ والفوج (الأعمدة الخمسة)</span>
-          <span className="text-[11px] font-bold text-gray-500 font-sans" dir="ltr">
-            5 Colonnes de Contrôle
-          </span>
+          <span>جدول تفاصيل المستحقات حسب الأستاذ والفوج</span>
         </h2>
 
         <table className="w-full border-collapse border border-gray-400 text-[11px]">
@@ -348,15 +344,8 @@ export function MasterOwnerPayrollReport({ data }: MasterOwnerPayrollReportProps
           </div>
         </div>
 
-        {/* Signature and Confidentiality Footer */}
-        <div className="border-t border-gray-300 pt-3 flex justify-between items-end text-xs text-gray-600">
-          <div>
-            <p className="font-bold text-gray-800">Avis de Confidentialité et Rapprochement :</p>
-            <p className="text-[10px] text-gray-500 max-w-sm">
-              Ce document récapitulatif regroupe l&apos;ensemble des fiches de paie générées pour la période.
-              Document strictement réservé au Propriétaire / Direction Générale.
-            </p>
-          </div>
+        {/* Signature Footer */}
+        <div className="border-t border-gray-300 pt-3 flex justify-end items-end text-xs text-gray-600">
           <div className="text-center min-w-[180px]">
             <p className="text-xs font-semibold mb-6 text-gray-700">Signature & Cachet de la Direction</p>
             <div className="border-b border-gray-400 w-36 mx-auto"></div>

@@ -159,9 +159,6 @@ export default function ConfigurationClient({
               <h1 className="text-page-title text-gray-900 font-bold tracking-tight">
                 {t("title")}
               </h1>
-              <p className="text-form-helper text-muted">
-                {t("subtitle")}
-              </p>
             </div>
           </div>
         </div>

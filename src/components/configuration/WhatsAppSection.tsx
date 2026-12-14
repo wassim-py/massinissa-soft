@@ -250,11 +250,6 @@ export default function WhatsAppSection() {
                     : "En attente du scan QR"}
                 </span>
               </div>
-              <p className="text-xs text-gray-500 mt-0.5">
-                {isAr
-                  ? "الاتصال مباشر عبر بروتوكول واتساب ويب (Baileys) بدون تكاليف إضافية"
-                  : "Connexion directe via protocole WhatsApp Multi-Device (Baileys) sans frais"}
-              </p>
             </div>
           </div>
 
@@ -493,14 +488,6 @@ export default function WhatsAppSection() {
                         : "En bas de l'écran, appuyez sur « Associer avec le numéro de téléphone » et tapez le code affiché (8 caractères)."}
                     </li>
                   </ol>
-                  <div className="p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-800 flex items-start gap-2">
-                    <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                    <p>
-                      {isAr
-                        ? "تبقى الجلسة محفوظة تلقائياً بعد الربط حتى بعد إعادة تشغيل الحاسوب."
-                        : "Une fois lié, la session reste enregistrée automatiquement même après redémarrage du PC."}
-                    </p>
-                  </div>
                 </div>
               </div>
             )}
@@ -510,14 +497,9 @@ export default function WhatsAppSection() {
 
       {/* 2. THE THREE OPERATIONAL MODES */}
       <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
-        <h3 className="text-base font-bold text-gray-900 mb-1">
+        <h3 className="text-base font-bold text-gray-900 mb-4">
           {isAr ? "وضع تشغيل ميزة واتساب" : "Mode de fonctionnement"}
         </h3>
-        <p className="text-xs text-gray-500 mb-5">
-          {isAr
-            ? "حدد طريقة التعامل مع التنبيهات وإرسالها للأولياء والتلاميذ"
-            : "Choisissez le degré d'automatisation des notifications"}
-        </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* OFF */}
@@ -625,14 +607,9 @@ export default function WhatsAppSection() {
 
       {/* 3. TRIGGER SWITCHES */}
       <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
-        <h3 className="text-base font-bold text-gray-900 mb-1">
+        <h3 className="text-base font-bold text-gray-900 mb-4">
           {isAr ? "محددات التنبيهات التلقائية (Triggers)" : "Déclencheurs d'alertes (Triggers)"}
         </h3>
-        <p className="text-xs text-gray-500 mb-5">
-          {isAr
-            ? "فعل أو عطل كل تنبيه على حدة لتحديد الحالات التي يتم إشعار الأولياء بها"
-            : "Activez ou désactivez chaque type d'alerte indépendamment"}
-        </p>
 
         <div className="space-y-4">
           <label className="flex items-center justify-between p-3.5 bg-gray-50 rounded-xl hover:bg-gray-100/80 transition cursor-pointer">
@@ -720,11 +697,6 @@ export default function WhatsAppSection() {
             <h3 className="text-base font-bold text-gray-900">
               {isAr ? "تخصيص قوالب الرسائل" : "Modèles des messages WhatsApp"}
             </h3>
-            <p className="text-xs text-gray-500">
-              {isAr
-                ? "يمكنك تعديل النصوص وإدراج الوسوم التلقائية بدقة"
-                : "Personnalisez le contenu et les balises dynamiques"}
-            </p>
           </div>
 
           <select
@@ -819,14 +791,9 @@ export default function WhatsAppSection() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-            <span className="text-xs font-bold text-gray-800 block mb-1">
+            <span className="text-xs font-bold text-gray-800 block mb-3">
               {isAr ? "الفاصل الزمني العشوائي بين الرسائل" : "Délai aléatoire entre messages"}
             </span>
-            <p className="text-[11px] text-gray-500 mb-3">
-              {isAr
-                ? "يمنع خوارزميات واتساب من اعتبار الإرسال الجماعي كرسائل مزعجة (Spam)"
-                : "Évite la détection par les filtres anti-spam de Meta"}
-            </p>
             <div className="flex items-center gap-2 text-xs font-mono">
               <span>{minInterval}s</span>
               <span className="text-gray-400">إلى</span>

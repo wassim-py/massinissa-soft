@@ -235,11 +235,11 @@ const AnnouncementListPage = async (
             <h2 className="text-card-title font-semibold text-gray-800">
               {t("noAnnouncements")}
             </h2>
-            <p className="text-form-helper text-muted mt-1">
-              {search
-                ? t("searchNoMatch", { query: search })
-                : t("noAnnouncementsDesc")}
-            </p>
+            {search && (
+              <p className="text-form-helper text-muted mt-1">
+                {t("searchNoMatch", { query: search })}
+              </p>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mt-6">

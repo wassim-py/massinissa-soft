@@ -9,7 +9,7 @@ import { Suspense } from "react";
 import StudentAttendanceCard from "@/components/StudentAttendanceCard";
 import StudentPaymentDetails from "@/components/StudentPaymentDetails";
 import BackButton from "@/components/BackButton";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { DataTable, Column } from "@/components/ui/DataTable";
 import { StudentAvatar } from "@/components/ui/UserAvatar";
@@ -730,9 +730,6 @@ const SingleStudentPage = async (
                 <Badge variant="primary" size="sm" className="font-mono font-bold">
                   #{s.globalNumber}
                 </Badge>
-                <span className="text-xs text-muted">
-                  {t("globalIdDesc")}
-                </span>
                 <Badge variant="secondary" size="sm">
                   <Building2 className="w-3 h-3 text-secondary" />
                   <span>{t("registeredBranch", { branch: s.branchName || "ECOLE" })}</span>
@@ -880,9 +877,6 @@ const SingleStudentPage = async (
                     {t("enrolledGroupsCount", { count: sortedActiveGroupSummaries.length })}
                   </Badge>
                 </div>
-                <p className="text-[11px] text-muted mb-3">
-                  {t("enrolledGroupsSub")}
-                </p>
 
                 <div className="space-y-2 max-h-[190px] overflow-y-auto pe-1">
                   {sortedGroupSummaries.length > 0 ? (
@@ -1065,9 +1059,6 @@ const SingleStudentPage = async (
                   <Calendar className="w-5 h-5 text-primary" />
                   <span>{t("upcomingLessonsTitle")}</span>
                 </CardTitle>
-                <CardDescription className="mt-1">
-                  {t("upcomingLessonsDesc")}
-                </CardDescription>
               </div>
               <Badge variant="primary" size="md">
                 {t("upcomingLessonsCount", { count: upcomingLessons.length })}
@@ -1080,7 +1071,7 @@ const SingleStudentPage = async (
               columns={upcomingLessonColumns}
               data={upcomingLessons}
               emptyTitle={t("noUpcomingLessons")}
-              emptyDescription={t("noUpcomingLessonsDesc")}
+              emptyDescription=""
               renderRow={(lesson) => (
                 <tr
                   key={lesson.id}
@@ -1156,9 +1147,6 @@ const SingleStudentPage = async (
               <h2 className="text-section-title font-bold text-gray-900">
                 {t("timetableTitle")}
               </h2>
-              <p className="text-xs text-muted mt-0.5">
-                {t("timetableDesc")}
-              </p>
             </div>
             <Badge variant="secondary" size="sm">
               {t("weeklyLessonsCount", { count: lessons.length })}

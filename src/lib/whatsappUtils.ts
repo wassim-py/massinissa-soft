@@ -1,5 +1,6 @@
 import prisma from "@/lib/prisma";
 import { computeStudentCreditAndSessions } from "@/lib/studentBilling";
+import { getAlgiersDayBounds } from "@/lib/algiersDate";
 import { DEFAULT_TEMPLATES } from "./whatsappTemplates";
 
 export interface PhoneCandidate {
@@ -88,6 +89,132 @@ export async function getOrCreateWhatsAppConfig() {
   }
 
   return config;
+}
+
+/**
+ * Checks if a student is currently ACTIVE (not SUSPENDED, TRANSFERRED, UNENROLLED, or REFUNDED)
+ * for the given class (or across any active non-completed/non-paused class if classId is omitted).
+ */
+export async function isStudentActiveForWhatsApp(
+  studentId: string,
+  classIds?: number | number[] | null
+): Promise<boolean> {
+  const normalizedIds = Array.isArray(classIds)
+    ? classIds.filter((id) => Number(id) > 0)
+    : classIds && Number(classIds) > 0
+    ? [Number(classIds)]
+    : [];
+
+  const activeEnrollment = await prisma.enrollment.findFirst({
+    where: {
+      studentId,
+      status: "ACTIVE",
+      ...(normalizedIds.length > 0 ? { classId: { in: normalizedIds } } : {}),
+      class: {
+        isCompleted: false,
+        isPaused: false,
+      },
+    },
+    select: { id: true },
+  });
+
+  return Boolean(activeEnrollment);
+}
+
+/**
+ * Given a list of WhatsAppNotification stubs, filters out any belonging to suspended,
+ * transferred, unenrolled, refunded, or otherwise inactive students (or completed/paused classes).
+ */
+export async function filterActiveStudentNotifications<
+  T extends { studentId: string; classId: number | null }
+>(rows: T[]): Promise<T[]> {
+  if (rows.length === 0) return [];
+
+  const uniqueStudentIds = Array.from(new Set(rows.map((r) => r.studentId)));
+  const activeEnrollments = await prisma.enrollment.findMany({
+    where: {
+      studentId: { in: uniqueStudentIds },
+      status: "ACTIVE",
+      class: {
+        isCompleted: false,
+        isPaused: false,
+      },
+    },
+    select: { studentId: true, classId: true },
+  });
+
+  const activeStudentsSet = new Set<string>();
+  const activeStudentClassSet = new Set<string>();
+  for (const enr of activeEnrollments) {
+    activeStudentsSet.add(enr.studentId);
+    activeStudentClassSet.add(`${enr.studentId}:${enr.classId}`);
+  }
+
+  return rows.filter((row) => {
+    if (row.classId !== null && row.classId !== undefined) {
+      return activeStudentClassSet.has(`${row.studentId}:${row.classId}`);
+    }
+    return activeStudentsSet.has(row.studentId);
+  });
+}
+
+/**
+ * Evaluates whether a WhatsApp notification is outdated and must NOT be sent
+ * (neither automatically nor manually) to avoid misleading parents about past days/lessons.
+ */
+export function getOutdatedNotificationReason(notif: {
+  triggerType: string;
+  createdAt: Date | string;
+  lesson?: { startsAt: Date | string } | null;
+}): string | null {
+  const now = new Date();
+  const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds(now);
+  const createdAt = notif.createdAt instanceof Date ? notif.createdAt : new Date(notif.createdAt);
+  const lessonStart = notif.lesson?.startsAt
+    ? notif.lesson.startsAt instanceof Date
+      ? notif.lesson.startsAt
+      : new Date(notif.lesson.startsAt)
+    : null;
+
+  if (notif.triggerType === "ABSENCE" || notif.triggerType === "ABSENCE_CORRECTION") {
+    if (lessonStart && lessonStart < startOfTodayAlgiers) {
+      return "Expiré : séance d'une journée passée / منتهي الصلاحية (حصة يوم سابق)";
+    }
+    if (createdAt < startOfTodayAlgiers) {
+      return "Expiré : absence d'une journée précédente / منتهي الصلاحية (غياب يوم سابق)";
+    }
+    return null;
+  }
+
+  if (
+    notif.triggerType === "SPECIAL_LESSON_NEW" ||
+    notif.triggerType === "SPECIAL_LESSON_UPDATE" ||
+    notif.triggerType === "SPECIAL_LESSON_CANCELLED"
+  ) {
+    if (lessonStart && lessonStart <= now) {
+      return "Expiré : la séance spéciale est déjà passée / منتهي الصلاحية (الحصة الخاصة انتهى موعدها)";
+    }
+    if (!lessonStart && createdAt < startOfTodayAlgiers) {
+      return "Expiré : annonce d'une journée passée / منتهي الصلاحية";
+    }
+    return null;
+  }
+
+  if (notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H") {
+    if (lessonStart && lessonStart <= now) {
+      return "Expiré : la séance concernée a déjà commencé / منتهي الصلاحية (الحصة بدأت بالفعل)";
+    }
+    if (!lessonStart && createdAt < startOfTodayAlgiers) {
+      return "Expiré : rappel d'une journée précédente / منتهي الصلاحية";
+    }
+    return null;
+  }
+
+  // CREDIT_ZERO_INSTANT and any other trigger: same Algiers calendar day only
+  if (createdAt < startOfTodayAlgiers) {
+    return "Expiré : notification d'une journée précédente / منتهي الصلاحية (إشعار يوم سابق)";
+  }
+  return null;
 }
 
 /**

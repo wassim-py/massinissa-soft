@@ -196,9 +196,6 @@ export default function TransferredMoneySection({
                   </span>
                 )}
               </div>
-              <p className="text-form-helper text-muted mt-0.5">
-                {t("transfersSubtitle")}
-              </p>
             </div>
           </div>
 
@@ -244,9 +241,6 @@ export default function TransferredMoneySection({
                 <p className="text-2xl font-bold font-mono text-gray-900">
                   {formatDZD(metrics.totalAmount)}
                 </p>
-                <p className="text-[11px] text-muted mt-0.5">
-                  {t("totalTransferredAmountDesc")}
-                </p>
               </div>
             </div>
 
@@ -280,9 +274,6 @@ export default function TransferredMoneySection({
                 <p className="text-2xl font-bold font-mono text-gray-900">
                   {metrics.totalSessions} {t("sessionsUnit")}
                 </p>
-                <p className="text-[11px] text-muted mt-0.5">
-                  {t("totalSessionsTransferredDesc")}
-                </p>
               </div>
             </div>
 
@@ -297,9 +288,6 @@ export default function TransferredMoneySection({
               <div className="mt-3">
                 <p className="text-2xl font-bold font-mono text-gray-900">
                   {metrics.totalCount}
-                </p>
-                <p className="text-[11px] text-muted mt-0.5">
-                  {t("totalTransfersCountDesc")}
                 </p>
               </div>
             </div>
@@ -393,9 +381,6 @@ export default function TransferredMoneySection({
             <h3 className="text-base font-bold text-gray-900 mb-1">
               {t("emptyTransfersTitle")}
             </h3>
-            <p className="text-xs text-muted max-w-sm">
-              {t("emptyTransfersDesc")}
-            </p>
           </div>
         ) : (
           <DataTable

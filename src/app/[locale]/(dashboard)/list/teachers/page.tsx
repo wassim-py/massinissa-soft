@@ -297,7 +297,7 @@ const TeacherListPage = async (
           data={teachersData}
           renderRow={renderRow}
           emptyTitle={t("noTeachers")}
-          emptyDescription={t("noTeachersDesc")}
+          emptyDescription=""
           pagination={<Pagination count={count} />}
         />
       </CardContent>

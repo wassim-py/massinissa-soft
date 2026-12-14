@@ -154,7 +154,6 @@ export function OwnerTeacherConsolidationReport({ data }: OwnerTeacherConsolidat
           <div>
             <h1 className="text-2xl font-black text-gray-900 tracking-tight">Massinissa School</h1>
             <p className="text-xs text-gray-600 font-semibold">Constantine - Algérie</p>
-            <p className="text-[11px] text-gray-500 font-mono">Système de Consolidation Financière</p>
           </div>
         </div>
         <div className="text-right">
@@ -200,7 +199,7 @@ export function OwnerTeacherConsolidationReport({ data }: OwnerTeacherConsolidat
         <div className="mb-6">
           <div className="flex items-center justify-between mb-2">
             <h2 className="text-sm font-bold text-gray-800 uppercase tracking-wide">
-              1. Ventilation Cours Réguliers (Rapport Consolidé Enseignant & École)
+              1. Cours Réguliers
             </h2>
             <span className="text-xs text-gray-500 font-medium">
               {data.groups.length} groupe(s) dispensé(s)
@@ -526,15 +525,8 @@ export function OwnerTeacherConsolidationReport({ data }: OwnerTeacherConsolidat
           </div>
         </div>
 
-        {/* Signature and Confidentiality Footer */}
-        <div className="border-t border-gray-300 pt-4 flex justify-between items-end text-xs text-gray-600">
-          <div>
-            <p className="font-bold text-gray-800">Avis de Confidentialité :</p>
-            <p className="text-[10px] text-gray-500 max-w-sm">
-              Ce rapport consolidé détaille la marge de l&apos;établissement et les montants par groupe.
-              Il est exclusivement destiné au propriétaire / à la direction générale et ne doit en aucun cas être remis à l&apos;enseignant.
-            </p>
-          </div>
+        {/* Signature Footer */}
+        <div className="border-t border-gray-300 pt-4 flex justify-end items-end text-xs text-gray-600">
           <div className="text-center min-w-[180px]">
             <p className="text-xs font-semibold mb-6 text-gray-700">Signature & Cachet de la Direction</p>
             <div className="border-b border-gray-400 w-36 mx-auto"></div>

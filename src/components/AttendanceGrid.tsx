@@ -856,9 +856,6 @@ const AttendanceGrid = ({
 
                 {/* Legend */}
                 <div className="flex items-center gap-3.5 flex-wrap text-form-helper text-gray-700 font-medium pt-3 mt-3 border-t border-border/60 text-xs">
-                    <div className="flex items-center gap-1.5 font-bold text-gray-800">
-                        <span>{t("legendTitle")}</span>
-                    </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-success inline-block shadow-2xs"></span>
                         <span>{t("legendPresent")}</span>
@@ -873,11 +870,11 @@ const AttendanceGrid = ({
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-slate-200 border border-slate-400 inline-block shadow-2xs"></span>
-                        <span>{locale === "ar" ? "غياب قبل البدء (محايد)" : "Absence pré-début (neutre)"}</span>
+                        <span>{locale === "ar" ? "غياب قبل البدء" : "Pré-début"}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-slate-100 border border-dashed border-slate-400 inline-block shadow-2xs"></span>
-                        <span>{locale === "ar" ? "قبل التحويل (قابل للتسجيل)" : "Avant transfert (enregistrable)"}</span>
+                        <span>{locale === "ar" ? "قبل التحويل" : "Avant transfert"}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-blue-600 inline-block shadow-2xs"></span>
@@ -885,11 +882,11 @@ const AttendanceGrid = ({
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-indigo-600 ring-1 ring-indigo-300 inline-block shadow-2xs"></span>
-                        <span>{locale === "ar" ? "استدراك زائر (قبل التحويل)" : "Rattrapage visiteur (avant transfert)"}</span>
+                        <span>{locale === "ar" ? "استدراك زائر" : "Rattrapage visiteur"}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-teal-500 ring-2 ring-teal-200 inline-block shadow-2xs"></span>
-                        <span>{locale === "ar" ? "حاضر كزائر مراجعة (ضيف حصة واحدة)" : "Présent visiteur révision (invité 1 séance)"}</span>
+                        <span>{locale === "ar" ? "زائر مراجعة" : "Visiteur révision"}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3.5 h-3.5 rounded-full bg-teal-50 border border-dashed border-teal-500 text-teal-700 inline-flex items-center justify-center text-[9px] font-mono font-bold leading-none shadow-2xs">—</span>
@@ -897,19 +894,13 @@ const AttendanceGrid = ({
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-full bg-rose-500 inline-block shadow-2xs"></span>
-                        <span>{locale === "ar" ? "أستاذ غائب (محفوظ)" : "Prof absent (préservé)"}</span>
+                        <span>{locale === "ar" ? "أستاذ غائب" : "Prof absent"}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                         <span className="w-3 h-3 rounded-sm bg-amber-500 inline-block shadow-2xs"></span>
-                        <span>{locale === "ar" ? "حصة مجانية (عمود مميز)" : "Séance gratuite"}</span>
+                        <span>{locale === "ar" ? "حصة مجانية" : "Séance gratuite"}</span>
                     </div>
                 </div>
-            </div>
-
-            {/* Mobile swipe hint */}
-            <div className="flex items-center justify-between px-3 py-2 bg-surface-muted border-b border-border text-form-helper text-muted sm:hidden">
-                <span className="font-semibold text-gray-700">{t("attendanceGridTitle")}</span>
-                <span className="text-primary font-medium">{t("swipeHint")}</span>
             </div>
 
             {/* Sticky Table Scroll Container */}
@@ -1254,7 +1245,7 @@ const AttendanceGrid = ({
                                                             className={`w-5 h-5 mx-auto flex items-center justify-center text-muted/50 hover:text-primary font-mono text-xs rounded hover:bg-surface-subtle transition-all cursor-pointer ${
                                                                 isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                             }`}
-                                                            title={locale === "ar" ? "تم تحويل التلميذ بعد هذا الدرس (انقر للتسجيل الاستثنائي)" : "Élève transféré après cette séance (Cliquer pour déroger/enregistrer)"}
+                                                            title={locale === "ar" ? "محوّل بعد الحصة" : "Transféré après cette séance"}
                                                         >
                                                             —
                                                         </button>
@@ -1274,7 +1265,7 @@ const AttendanceGrid = ({
                                                             className={`w-5 h-5 mx-auto rounded-full bg-slate-100 border border-dashed border-slate-400 hover:scale-125 hover:border-primary focus:outline-none transition-all cursor-pointer block shadow-2xs ${
                                                                 isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                             }`}
-                                                            title={locale === "ar" ? "قبل تاريخ التحويل للفوج (انقر للتسجيل الاستثنائي)" : "Avant la date de transfert dans ce groupe (Cliquer pour déroger/enregistrer)"}
+                                                            title={locale === "ar" ? "قبل التحويل" : "Avant transfert"}
                                                         />
                                                     </td>
                                                 );
@@ -1431,7 +1422,7 @@ const AttendanceGrid = ({
                                                             className={`w-5 h-5 mx-auto rounded-full bg-rose-500 ring-2 ring-rose-200 shadow-2xs hover:scale-125 focus:outline-none transition-all cursor-pointer block ${
                                                                 isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                             }`}
-                                                            title={locale === "ar" ? "أستاذ غائب (الرصيد غير مخصوم) - انقر للتعديل" : "Professeur absent (crédit préservé) - Cliquer pour modifier"}
+                                                            title={locale === "ar" ? "أستاذ غائب" : "Professeur absent"}
                                                         />
                                                     </td>
                                                 );
@@ -1502,7 +1493,7 @@ const AttendanceGrid = ({
                                                                 className={`w-5 h-5 rounded-full bg-blue-600 hover:bg-blue-700 ring-2 ring-blue-300 ring-offset-1 transition-all hover:scale-125 cursor-pointer shadow-xs focus:outline-none block ${
                                                                     isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                                 }`}
-                                                                title={`${tooltipText} - ${locale === "ar" ? "انقر للتعديل" : "Cliquer pour modifier"}`}
+                                                                title={tooltipText}
                                                             />
                                                             {/* Interactive Hover Tooltip */}
                                                             <div className="pointer-events-none absolute bottom-full left-1/2 -translate-x-1/2 mb-2 hidden group-hover/catchup:flex flex-col items-center z-40 min-w-[180px] max-w-xs transition-all">
@@ -1627,7 +1618,7 @@ const AttendanceGrid = ({
                                                             className={`w-5 h-5 mx-auto rounded-full bg-success shadow-2xs hover:scale-125 hover:ring-2 hover:ring-emerald-300 focus:outline-none transition-all cursor-pointer block ${
                                                                 isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                             }`}
-                                                            title={`${t("legendPresent")} - ${locale === "ar" ? "انقر للتعديل" : "Cliquer pour modifier"}`}
+                                                            title={t("legendPresent")}
                                                         />
                                                     </td>
                                                 );
@@ -1646,7 +1637,7 @@ const AttendanceGrid = ({
                                                             className={`w-5 h-5 mx-auto rounded-full bg-amber-500 hover:bg-amber-600 focus:outline-none ring-2 ring-amber-300 ring-offset-1 transition-all hover:scale-125 cursor-pointer shadow-xs block ${
                                                                 isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                             }`}
-                                                            title={`${t("legendJustified")}: ${record.justification || t("noJustificationRecorded")} - ${locale === "ar" ? "انقر للتعديل" : "Cliquer pour modifier"}`}
+                                                            title={`${t("legendJustified")}: ${record.justification || t("noJustificationRecorded")}`}
                                                         />
                                                     </td>
                                                 );
@@ -1705,7 +1696,7 @@ const AttendanceGrid = ({
                                                             className={`w-5 h-5 mx-auto rounded-full bg-slate-200 border-2 border-slate-400/80 shadow-2xs hover:scale-125 focus:outline-none transition-all cursor-pointer block ${
                                                                 isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                             }`}
-                                                            title={`${locale === "ar" ? "غياب قبل أول حضور (محايد)" : "Absence avant premier cours (neutre)"} - ${locale === "ar" ? "انقر للتعديل" : "Cliquer pour modifier"}`}
+                                                            title={locale === "ar" ? "غياب قبل أول حضور" : "Absence pré-début"}
                                                         />
                                                     </td>
                                                 );
@@ -1723,7 +1714,7 @@ const AttendanceGrid = ({
                                                         className={`w-5 h-5 mx-auto rounded-full bg-danger shadow-2xs hover:scale-125 hover:ring-2 hover:ring-rose-300 focus:outline-none transition-all cursor-pointer block ${
                                                             isActiveCell ? "ring-2 ring-primary ring-offset-2 scale-125" : ""
                                                         }`}
-                                                        title={`${t("legendAbsent")} - ${locale === "ar" ? "انقر للتعديل" : "Cliquer pour modifier"}`}
+                                                        title={t("legendAbsent")}
                                                     />
                                                 </td>
                                             );

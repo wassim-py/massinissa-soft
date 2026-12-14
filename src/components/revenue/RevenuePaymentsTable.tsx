@@ -235,9 +235,6 @@ export default function RevenuePaymentsTable({ vouchers }: RevenuePaymentsTableP
                   {vouchers.length}
                 </Badge>
               </div>
-              <p className="text-form-helper text-muted mt-0.5">
-                {t("detailedPaymentsDesc")}
-              </p>
             </div>
           </div>
 
@@ -499,7 +496,6 @@ export default function RevenuePaymentsTable({ vouchers }: RevenuePaymentsTableP
                   <div className="flex flex-col items-center justify-center gap-2">
                     <Receipt className="w-8 h-8 text-muted/60" />
                     <p className="font-medium text-gray-700">{t("noPaymentsFound")}</p>
-                    <p className="text-xs text-muted max-w-sm">{t("noPaymentsFoundDesc")}</p>
                   </div>
                 </td>
               </tr>

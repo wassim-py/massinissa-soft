@@ -185,9 +185,6 @@ const PaymentsListPage = async (props: {
             <h1 className="text-page-title text-gray-900">
               {t("financialSummaryTitle")}
             </h1>
-            <p className="text-form-helper text-muted mt-1">
-              {t("financialSummarySubtitle")}
-            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
@@ -328,9 +325,6 @@ const PaymentsListPage = async (props: {
             <h1 className="text-page-title text-gray-900 font-bold">
               {t("classesGridTitle")}
             </h1>
-            <p className="text-form-helper text-muted mt-1">
-              {t("classesGridSubtitle")}
-            </p>
           </div>
 
           {/* Owner Branch Filter Tabs */}

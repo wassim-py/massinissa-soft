@@ -5,7 +5,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import {
   startNextTrimesterAction,
   finishCurrentTrimesterAction,
@@ -264,11 +264,6 @@ export default function TrimesterSection({
                     : "Gestion des Trimestres & Suivi des Livres"}
                 </span>
               </CardTitle>
-              <CardDescription className="text-form-helper text-muted mt-1">
-                {locale === "ar"
-                  ? "التحكم في السنة والفصل الدراسي لمؤسسة ماسينيسا. ينشط فصل دراسي واحد في كل فترة وترتبط به صلاحيات واستحقاقات الكتب."
-                  : "Contrôle de l'année scolaire et du trimestre actif de l'établissement. Un seul trimestre est actif à la fois et détermine les droits d'accès aux manuels scolaires."}
-              </CardDescription>
             </div>
 
             {/* Academic Year Selector & Add Button */}
@@ -335,11 +330,6 @@ export default function TrimesterSection({
                   ? "لا توجد أي سنة دراسية مسجلة"
                   : "Aucune année scolaire configurée"}
               </h3>
-              <p className="text-xs text-muted max-w-sm">
-                {locale === "ar"
-                  ? "يرجى إنشاء سنة دراسية جديدة لبدء تسجيل التلاميذ وإدارة الفصول الدراسية وحصص التدريس."
-                  : "Veuillez créer une année scolaire pour démarrer les inscriptions, les trimestres et les cours."}
-              </p>
               <Button
                 variant="primary"
                 size="md"

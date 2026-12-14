@@ -221,7 +221,6 @@ export default function CaisseNoireSection({
               {balance.toLocaleString(numLocale)}{" "}
               <span className="text-xs font-normal text-muted">{t("currency")}</span>
             </span>
-            <p className="text-form-helper text-muted mt-1 sm:hidden">{t("caisseNoireDesc")}</p>
             <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
               {openingBalance !== 0 && (
                 <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
@@ -263,7 +262,6 @@ export default function CaisseNoireSection({
               + {totalDeposited.toLocaleString(numLocale)}{" "}
               <span className="text-xs font-normal text-muted">{t("currency")}</span>
             </span>
-            <p className="text-form-helper text-muted mt-1">{t("fundsInjected")}</p>
           </div>
         </Card>
 
@@ -287,7 +285,6 @@ export default function CaisseNoireSection({
               - {totalWithdrawn.toLocaleString(numLocale)}{" "}
               <span className="text-xs font-normal text-muted">{t("currency")}</span>
             </span>
-            <p className="text-form-helper text-muted mt-1">{t("personalWithdrawals")}</p>
           </div>
         </Card>
       </div>

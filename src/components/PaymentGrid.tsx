@@ -2137,9 +2137,6 @@ export default function PaymentGrid({
                 <h3 className="text-section-title font-bold text-gray-900 truncate">
                   {t("modificationRecordsTitle", { name: modificationModal.studentName })}
                 </h3>
-                <p className="text-xs text-muted">
-                  {t("gridSubtitle")}
-                </p>
               </div>
               <button
                 type="button"

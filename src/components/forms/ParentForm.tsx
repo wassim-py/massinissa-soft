@@ -371,9 +371,6 @@ const ParentForm = ({
             }
             className="ring-[1.5px] ring-gray-300 p-2 rounded-md text-sm w-full h-[42px] bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 font-medium"
           />
-          <span className="text-[11px] text-gray-400">
-            {tParents("familyNameHelper")}
-          </span>
           {errors.name && (
             <p className="text-xs text-red-400">{errors.name.message}</p>
           )}
@@ -436,11 +433,6 @@ const ParentForm = ({
             />
             <span className="absolute end-3 top-2.5 text-xs text-gray-400 font-bold">%</span>
           </div>
-          <span className="text-[11px] text-gray-400">
-            {locale === "ar"
-              ? "افتراضي: 50% (نصف السعر للإخوة)"
-              : "Défaut : 50% (moitié prix fratrie)"}
-          </span>
           {errors.discountPercentage && (
             <p className="text-xs text-red-400">{errors.discountPercentage.message}</p>
           )}

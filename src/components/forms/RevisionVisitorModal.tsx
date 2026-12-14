@@ -576,13 +576,11 @@ export default function RevisionVisitorModal({
               <h3 className="font-bold text-gray-900 text-base truncate">
                 {isAr ? "تسجيل زائر حصة مراجعة" : "Paiement & Visiteur de révision"}
               </h3>
-              <p className="text-[11px] text-gray-500 mt-0.5 truncate">
-                {resolvedClassInfo?.name || initialClassName
-                  ? `${resolvedClassInfo?.name || initialClassName}${resolvedClassInfo?.branchName ? ` · ${resolvedClassInfo.branchName}` : ""}`
-                  : isAr
-                  ? "إمكانية دفع حصة واحدة أو عدة حصص في وصل موحّد"
-                  : "Paiement d'une ou plusieurs séances sur un seul reçu"}
-              </p>
+              {(resolvedClassInfo?.name || initialClassName) && (
+                <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+                  {`${resolvedClassInfo?.name || initialClassName}${resolvedClassInfo?.branchName ? ` · ${resolvedClassInfo.branchName}` : ""}`}
+                </p>
+              )}
             </div>
           </div>
           <button
@@ -847,11 +845,6 @@ export default function RevisionVisitorModal({
                       <div className="py-4 px-3 text-center rounded-xl border border-dashed border-gray-300 bg-gray-50/50 text-gray-500">
                         <p className="text-xs font-semibold">
                           {isAr ? "لم يتم العثور على أي تلميذ." : "Aucun élève trouvé."}
-                        </p>
-                        <p className="text-[11px] text-gray-400 mt-1">
-                          {isAr
-                            ? "يمكنك الانتقال لتبويب 'زائر خارجي جديد' لتسجيله مباشرة."
-                            : "Vous pouvez basculer vers 'Nouvel invité' pour l'enregistrer directement."}
                         </p>
                       </div>
                     )}

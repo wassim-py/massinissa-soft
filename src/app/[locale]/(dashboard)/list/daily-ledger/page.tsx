@@ -158,9 +158,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                   {branch.name}
                 </Badge>
               </div>
-              <p className="text-form-helper text-muted mt-1">
-                {t("subtitle")}
-              </p>
             </div>
           </div>
 
@@ -213,9 +210,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
             <p className="text-2xl font-bold font-mono text-success-text">
               +{formatDZD(summary.grossRevenue, locale)}
             </p>
-            <p className="text-[11px] text-muted mt-1 leading-snug">
-              {t("grossCollectedHelper")}
-            </p>
           </div>
         </Card>
 
@@ -232,9 +226,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
           <div className="mt-3">
             <p className="text-2xl font-bold font-mono text-danger">
               {summary.refunds > 0 ? `-${formatDZD(summary.refunds, locale)}` : formatDZD(0, locale)}
-            </p>
-            <p className="text-[11px] text-muted mt-1 leading-snug">
-              {t("refundsHelper")}
             </p>
           </div>
         </Card>
@@ -255,9 +246,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
             <p className="text-2xl font-bold font-mono text-danger">
               {summary.confirmedMissing > 0 ? `-${formatDZD(summary.confirmedMissing, locale)}` : formatDZD(0, locale)}
             </p>
-            <p className="text-[11px] text-muted mt-1 leading-snug">
-              {t("confirmedMissingHelper")}
-            </p>
           </div>
         </Card>
 
@@ -277,9 +265,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
             <p className="text-2xl font-bold font-mono text-success-text">
               {summary.confirmedSurplus > 0 ? `+${formatDZD(summary.confirmedSurplus, locale)}` : formatDZD(0, locale)}
             </p>
-            <p className="text-[11px] text-muted mt-1 leading-snug">
-              {t("confirmedSurplusHelper")}
-            </p>
           </div>
         </Card>
 
@@ -297,9 +282,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
             <p className="text-2xl font-bold font-mono text-primary">
               {formatDZD(summary.netCash, locale)}
             </p>
-            <p className="text-[11px] text-muted mt-1 leading-snug">
-              {t("netCashInBoxHelper")}
-            </p>
           </div>
         </Card>
       </div>
@@ -312,9 +294,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
               <Coins className="w-5 h-5 text-primary" />
               <span>Détail par type de frais ({formattedSelectedDate})</span>
             </h2>
-            <span className="text-xs text-muted font-medium">
-              Source : Grand Livre Journalier
-            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -327,9 +306,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
               <p className="text-2xl font-bold font-mono text-gray-900 mt-3">
                 {formatDZD(summary.inscription, locale)}
               </p>
-              <p className="text-form-helper text-muted mt-1">
-                {t("inscriptionFeesHelper")}
-              </p>
             </Card>
 
             {/* 2. Book Fees */}
@@ -340,9 +316,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
               </div>
               <p className="text-2xl font-bold font-mono text-gray-900 mt-3">
                 {formatDZD(summary.book, locale)}
-              </p>
-              <p className="text-form-helper text-muted mt-1">
-                {t("bookFeesHelper")}
               </p>
             </Card>
 
@@ -355,9 +328,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
               <p className="text-2xl font-bold font-mono text-gray-900 mt-3">
                 {formatDZD(summary.tuition, locale)}
               </p>
-              <p className="text-form-helper text-muted mt-1">
-                {t("tuitionFeesHelper")}
-              </p>
             </Card>
 
             {/* 4. Formation / Dawarat Fees */}
@@ -368,9 +338,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
               </div>
               <p className="text-2xl font-bold font-mono text-gray-900 mt-3">
                 {formatDZD(summary.atelierFormation, locale)}
-              </p>
-              <p className="text-form-helper text-muted mt-1">
-                {t("dawaratFormationFeesHelper")}
               </p>
             </Card>
           </div>
@@ -386,9 +353,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                 <AlertCircle className="w-4 h-4 text-primary" />
                 <span>{t("discrepanciesSectionTitle")}</span>
               </h3>
-              <p className="text-form-helper text-muted mt-0.5">
-                {t("discrepanciesSectionDesc")}
-              </p>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
               <DeclareMissingMoneyModal
@@ -508,9 +472,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                 {todayVouchers.length}
               </Badge>
             </div>
-            <p className="text-form-helper text-muted mt-0.5">
-              {t("todayVouchersDesc")}
-            </p>
           </div>
 
           {(() => {
@@ -677,11 +638,6 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                       {todayCrossPayments.length}
                     </Badge>
                   </div>
-                  <span className="text-xs text-muted">
-                    {locale === "ar"
-                      ? "مدفوعات تمت في فرع لفوج تابع لفرع آخر"
-                      : "Paiements effectués dans une succursale pour un groupe d'une autre"}
-                  </span>
                 </div>
 
                 <DataTable

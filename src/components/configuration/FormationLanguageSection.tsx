@@ -7,7 +7,7 @@ import { DataTable, Column } from "@/components/ui/DataTable";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import {
   createFormationLanguageAction,
   updateFormationLanguageAction,
@@ -418,9 +418,6 @@ export default function FormationLanguageSection({
                 <Languages className="w-5 h-5 text-amber-700" />
                 {t("title")}
               </CardTitle>
-              <CardDescription className="mt-1">
-                {t("description")}
-              </CardDescription>
             </div>
             <Button
               variant="primary"
@@ -459,7 +456,6 @@ export default function FormationLanguageSection({
             <div className="p-8 text-center border border-dashed border-border rounded-xl">
               <Languages className="w-8 h-8 text-muted/50 mx-auto mb-2" />
               <p className="text-sm font-semibold text-gray-900">{t("noLanguages")}</p>
-              <p className="text-xs text-muted mt-0.5">{t("noLanguagesDesc")}</p>
             </div>
           )}
         </CardContent>
@@ -606,9 +602,6 @@ export default function FormationLanguageSection({
                       {currentManagingLang.levels?.length || 0} {t("levelCount")}
                     </Badge>
                   </div>
-                  <p className="text-xs text-muted">
-                    {t("description")}
-                  </p>
                 </div>
               </div>
               <button
@@ -688,9 +681,6 @@ export default function FormationLanguageSection({
                 <div className="p-8 text-center border border-dashed border-border rounded-xl bg-surface-subtle/30">
                   <Layers className="w-8 h-8 text-muted/50 mx-auto mb-2" />
                   <p className="text-sm font-semibold text-gray-900">{t("noLevelsForLang")}</p>
-                  <p className="text-xs text-muted mt-1">
-                    Cliquez sur &quot;{t("addLevel")}&quot; pour définir le premier niveau d&apos;apprentissage.
-                  </p>
                 </div>
               )}
             </div>

@@ -38,9 +38,6 @@ export default function BranchComparisonChart({ data }: BranchComparisonChartPro
           <h3 className="text-section-title font-bold text-gray-900">
             {t("branchComparisonThree")}
           </h3>
-          <p className="text-form-helper text-muted mt-0.5">
-            {t("branchComparisonSubtitle")}
-          </p>
         </div>
 
         {/* View Toggle Buttons */}

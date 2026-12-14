@@ -198,7 +198,6 @@ export default function UpcomingLessons({
                 {upcomingLessons.length}
               </Badge>
             </CardTitle>
-            <p className="text-xs text-muted mt-0.5">{t("subtitle")}</p>
           </div>
 
           {/* View mode toggle (Upcoming vs All Today) */}

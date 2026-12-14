@@ -68,11 +68,7 @@ export default function NavbarBiometricControl() {
         type="button"
         onClick={() => setIsDrawerOpen(true)}
         className="w-9 h-9 sm:w-auto sm:px-3 sm:py-1.5 rounded-full sm:rounded-md flex items-center justify-center sm:justify-start gap-1.5 border border-gray-200 sm:border-gray-300 bg-white hover:bg-gray-50 active:bg-gray-100 text-xs font-medium text-gray-700 shadow-xs transition-colors cursor-pointer focus:outline-hidden focus:ring-2 focus:ring-blue-500 shrink-0 relative"
-        title={
-          isAr
-            ? "فتح سجل الحضور بالبصمة المباشر"
-            : "Ouvrir le journal biométrique en direct"
-        }
+        aria-label={isAr ? "السجل" : "Journal"}
       >
         <ClipboardList className="w-4 h-4 text-gray-700 sm:text-gray-600 shrink-0" />
         <span className="hidden lg:inline font-semibold text-gray-800">
@@ -170,11 +166,6 @@ export default function NavbarBiometricControl() {
                             href={`/list/students/${item.studentId}`}
                             onClick={() => setIsHoverOpen(false)}
                             className="font-semibold text-gray-900 flex items-center gap-1.5 min-w-0 truncate hover:text-blue-600 hover:underline cursor-pointer transition-colors"
-                            title={
-                              isAr
-                                ? "فتح الملف الشخصي للتلميذ"
-                                : "Ouvrir le profil de l'étudiant"
-                            }
                           >
                             {item.status === "NO_CREDITS" ? (
                               <span className="inline-flex h-2 w-2 rounded-full bg-red-600 shrink-0" />

@@ -61,8 +61,8 @@ export function ConfirmPayslipButton({
           }
           title={
             isAr
-              ? "كشف مؤكد ومخصوم من الإيرادات (اضغط لإلغاء التأكيد)"
-              : "Fiche confirmée et décaissée (cliquer pour annuler la confirmation)"
+              ? "إلغاء التأكيد"
+              : "Annuler la confirmation"
           }
         >
           {isPending ? (
@@ -111,8 +111,8 @@ export function ConfirmPayslipButton({
         }
         title={
           isAr
-            ? "تأكيد وصرف كشف الراتب وخصمه من الصافي الإجمالي"
-            : "Confirmer la fiche de paie et mettre à jour le revenu net"
+            ? "تأكيد الصرف"
+            : "Confirmer la fiche"
         }
       >
         {isPending ? (

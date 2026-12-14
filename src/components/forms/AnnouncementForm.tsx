@@ -187,9 +187,6 @@ const AnnouncementForm = ({
                         {...register("expiresAt")}
                         className="ring-[1.5px] ring-amber-300 p-2 rounded-md text-sm w-full sm:w-72 bg-white h-[40px]"
                     />
-                    <p className="text-xs text-amber-700">
-                        {tAnnouncements("expiresAtHelp")}
-                    </p>
                     {errors.expiresAt && (
                         <p className="text-xs text-red-500 font-medium">{errors.expiresAt.message?.toString()}</p>
                     )}

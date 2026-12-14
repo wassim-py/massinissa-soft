@@ -258,6 +258,20 @@ let lastCloudSyncOk = false;
 let lastCloudSyncAt = null;
 let lastCloudError = null;
 let lastDisconnectCode = null;
+let reconnectAttempts = 0;
+let lastSocketEventAt = Date.now();
+let reconnectTimer = null;
+
+// Prevent any transient Baileys stream error from crashing the silent background daemon
+process.on("uncaughtException", (err) => {
+  console.error("[WA Bridge] Uncaught exception (recovered):", err?.message || err);
+});
+process.on("unhandledRejection", (reason) => {
+  console.error(
+    "[WA Bridge] Unhandled rejection (recovered):",
+    reason instanceof Error ? reason.message : reason
+  );
+});
 
 const sseClients = [];
 
@@ -505,6 +519,39 @@ async function trigger24hCloudCron() {
 
 let isStartingSocket = false;
 const silentLogger = pino({ level: "silent" });
+let credsWriteChain = Promise.resolve();
+
+/**
+ * Restores creds.json from creds.json.bak if a sudden PC power-off left creds.json truncated.
+ */
+function ensureHealthyCredsFile() {
+  const credsPath = path.join(AUTH_DIR, "creds.json");
+  const backupPath = path.join(AUTH_DIR, "creds.json.bak");
+  try {
+    if (fs.existsSync(credsPath)) {
+      JSON.parse(fs.readFileSync(credsPath, "utf8"));
+      return;
+    }
+  } catch {
+    console.warn("[WA Bridge] creds.json corrompu detecte -> tentative de restauration depuis backup...");
+  }
+  try {
+    if (fs.existsSync(backupPath)) {
+      const raw = fs.readFileSync(backupPath, "utf8");
+      JSON.parse(raw);
+      fs.writeFileSync(credsPath, raw, "utf8");
+      console.log("[WA Bridge] creds.json restaure avec succes depuis creds.json.bak !");
+    }
+  } catch {}
+}
+
+function scheduleReconnect(delayMs) {
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    startSocket();
+  }, delayMs);
+}
 
 async function resolveWaVersion() {
   if (cachedWaVersion) return cachedWaVersion;
@@ -531,19 +578,43 @@ async function resolveWaVersion() {
 async function startSocket() {
   if (isStartingSocket) return;
   isStartingSocket = true;
+  lastSocketEventAt = Date.now();
 
   try {
     if (sock) {
       try {
         sock.ev.removeAllListeners();
+        sock.end(undefined);
       } catch {}
+      sock = null;
     }
 
     if (!fs.existsSync(AUTH_DIR)) {
       fs.mkdirSync(AUTH_DIR, { recursive: true });
     }
+    ensureHealthyCredsFile();
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
     const version = await resolveWaVersion();
+
+    // Serialize creds writes on Windows to prevent concurrent EPERM/JSON corruption
+    const safeSaveCreds = () => {
+      credsWriteChain = credsWriteChain
+        .then(async () => {
+          await saveCreds();
+          const credsPath = path.join(AUTH_DIR, "creds.json");
+          const backupPath = path.join(AUTH_DIR, "creds.json.bak");
+          if (fs.existsSync(credsPath)) {
+            const raw = fs.readFileSync(credsPath, "utf8");
+            const parsed = JSON.parse(raw);
+            if (parsed?.registered) {
+              fs.writeFileSync(backupPath, raw, "utf8");
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn("[WA Bridge] saveCreds warning:", err?.message || err);
+        });
+    };
 
     const currentSock = makeWASocket({
       ...(version ? { version } : {}),
@@ -555,19 +626,21 @@ async function startSocket() {
       },
       connectTimeoutMs: 60000,
       defaultQueryTimeoutMs: 60000,
-      keepAliveIntervalMs: 25000,
+      keepAliveIntervalMs: 20000,
+      retryRequestDelayMs: 500,
       generateHighQualityLinkPreview: false,
       syncFullHistory: false,
       markOnlineOnConnect: true,
     });
     sock = currentSock;
 
-    currentSock.ev.on("creds.update", saveCreds);
+    currentSock.ev.on("creds.update", safeSaveCreds);
 
     let pairingCodeRequested = false;
 
     currentSock.ev.on("connection.update", async (update) => {
       if (sock !== currentSock) return;
+      lastSocketEventAt = Date.now();
       const { connection, lastDisconnect, qr } = update;
 
       // If Owner requested 8-digit phone pairing code, trigger it as soon as socket is ready
@@ -612,10 +685,12 @@ async function startSocket() {
       if (connection === "close") {
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         lastDisconnectCode = statusCode || null;
-        const isRestartRequired = statusCode === DisconnectReason.restartRequired || statusCode === 515;
+        const isRestartRequired =
+          statusCode === DisconnectReason.restartRequired || statusCode === 515;
         const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
-        const isBadUnregistered =
-          !state.creds.registered && (statusCode === 405 || statusCode === 408 || statusCode === 428);
+        const isConnectionReplaced =
+          statusCode === DisconnectReason.connectionReplaced || statusCode === 440;
+        const isProtocolRejectedUnregistered = !state.creds.registered && statusCode === 405;
 
         isConnected = false;
         connectedPhone = null;
@@ -628,9 +703,12 @@ async function startSocket() {
           `[WA Bridge] Connexion fermee (code: ${statusCode}, restartRequired: ${isRestartRequired}, registered: ${Boolean(state.creds.registered)})`
         );
 
-        if (isLoggedOut || isBadUnregistered) {
+        // NEVER wipe AUTH_DIR on transient 408/428/503/440 drops!
+        // Only clear session on explicit 401 loggedOut or unregistered 405 protocol mismatch.
+        if (isLoggedOut || isProtocolRejectedUnregistered) {
           currentPairingCode = null;
-          cachedWaVersion = null; // refresh WA Web version on protocol rejection
+          cachedWaVersion = null;
+          reconnectAttempts = 0;
           try {
             fs.rmSync(AUTH_DIR, { recursive: true, force: true });
             fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -640,11 +718,22 @@ async function startSocket() {
         broadcastSseEvent("status", { isConnected: false });
         triggerImmediateSync();
 
-        // Reconnect IMMEDIATELY (200ms) on 515 restartRequired so iPhone pairing handshake completes seamlessly!
-        const reconnectDelay = isRestartRequired ? 200 : 2000;
-        setTimeout(startSocket, reconnectDelay);
+        if (isRestartRequired) {
+          reconnectAttempts = 0;
+          scheduleReconnect(200);
+        } else if (isConnectionReplaced) {
+          console.warn(
+            "[WA Bridge] Code 440 (connectionReplaced): verifiez qu'une seule instance du pont tourne !"
+          );
+          scheduleReconnect(15000);
+        } else {
+          reconnectAttempts = Math.min(reconnectAttempts + 1, 5);
+          const backoffMs = Math.min(15000, 1000 * Math.pow(2, reconnectAttempts - 1));
+          scheduleReconnect(backoffMs);
+        }
       } else if (connection === "open") {
         isConnected = true;
+        reconnectAttempts = 0;
         currentQrDataUrl = null;
         currentPairingCode = null;
         currentPairingPhone = null;
@@ -667,6 +756,7 @@ async function startSocket() {
     // Forward parent incoming replies to Cloud App
     currentSock.ev.on("messages.upsert", async (m) => {
       if (sock !== currentSock) return;
+      lastSocketEventAt = Date.now();
       if (m.type !== "notify") return;
       for (const msg of m.messages) {
         if (msg.key.fromMe) continue;
@@ -686,7 +776,8 @@ async function startSocket() {
     });
   } catch (err) {
     console.error("[WA Bridge] Socket startup error:", err.message);
-    setTimeout(startSocket, 3000);
+    reconnectAttempts = Math.min(reconnectAttempts + 1, 5);
+    scheduleReconnect(Math.min(15000, 2000 * reconnectAttempts));
   } finally {
     isStartingSocket = false;
   }
@@ -916,6 +1007,15 @@ server.listen(PORT, "127.0.0.1", () => {
     }, isConnected ? 5000 : 2000);
   };
   scheduleSync();
+
+  // Stuck-socket watchdog: recovers silently after Windows sleep or silent Wi-Fi drop
+  setInterval(() => {
+    const staleMs = Date.now() - lastSocketEventAt;
+    if (!isConnected && !currentQrDataUrl && !isStartingSocket && staleMs > 45000) {
+      console.warn("[WA Bridge] Watchdog: socket bloque >45s -> reconnexion automatique...");
+      scheduleReconnect(200);
+    }
+  }, 15000);
 
   // Hourly 24h Pre-Lesson Cron trigger (runs 20s after boot, then every 60 min)
   setTimeout(trigger24hCloudCron, 20000);

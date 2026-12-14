@@ -604,20 +604,13 @@ const LessonForm = ({
 
         {/* Notice when lesson is hosted in another branch */}
         {isCrossBranchRoom && hostingBranch && (
-          <div className="md:col-span-2 p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-amber-900 text-xs flex items-center gap-2.5 shadow-2xs">
+          <div className="md:col-span-2 p-2.5 rounded-xl bg-amber-50/90 border border-amber-200 text-amber-900 text-xs flex items-center gap-2 shadow-2xs">
             <Building className="w-4 h-4 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-semibold">
-                {locale === "ar"
-                  ? `الحصة مستضافة في فرع: ${hostingBranch.name}`
-                  : `Séance hébergée au siège : ${hostingBranch.name}`}
-              </p>
-              <p className="text-amber-800/80 mt-0.5">
-                {locale === "ar"
-                  ? `بما أن القاعة تابعة لـ "${hostingBranch.name}"، سيتمكن مدير ذلك الفرع من تسجيل حضور الفوج عند حلول موعد الحصة.`
-                  : `La salle appartenant à "${hostingBranch.name}", l'administrateur de ce siège pourra enregistrer les présences de ce groupe.`}
-              </p>
-            </div>
+            <span className="font-semibold">
+              {locale === "ar"
+                ? `الحصة مستضافة في فرع: ${hostingBranch.name}`
+                : `Séance hébergée au siège : ${hostingBranch.name}`}
+            </span>
           </div>
         )}
 
@@ -740,13 +733,6 @@ const LessonForm = ({
                 className="w-4 h-4 text-primary focus:ring-primary cursor-pointer accent-primary"
               />
             </div>
-            <p
-              className={`text-xs ${
-                lessonType === "normal" ? "text-primary-hover/80" : "text-muted"
-              }`}
-            >
-              {t("isNormalDesc")}
-            </p>
           </div>
 
           {/* Extra Option */}
@@ -777,13 +763,6 @@ const LessonForm = ({
                 className="w-4 h-4 text-secondary focus:ring-secondary cursor-pointer accent-secondary disabled:cursor-not-allowed"
               />
             </div>
-            <p
-              className={`text-xs ${
-                lessonType === "extra" ? "text-secondary-hover/80" : "text-muted"
-              }`}
-            >
-              {t("isExtraDesc")}
-            </p>
           </div>
 
           {/* Catch-up Option */}
@@ -814,13 +793,6 @@ const LessonForm = ({
                 className="w-4 h-4 text-accent focus:ring-accent cursor-pointer accent-accent disabled:cursor-not-allowed"
               />
             </div>
-            <p
-              className={`text-xs ${
-                lessonType === "catchUp" ? "text-accent-hover/80" : "text-muted"
-              }`}
-            >
-              {t("isCatchUpDesc")}
-            </p>
           </div>
 
           {/* Free Option */}
@@ -851,13 +823,6 @@ const LessonForm = ({
                 className="w-4 h-4 text-success focus:ring-success cursor-pointer accent-success disabled:cursor-not-allowed"
               />
             </div>
-            <p
-              className={`text-xs ${
-                lessonType === "free" ? "text-success-text/80" : "text-muted"
-              }`}
-            >
-              {t("isFreeDesc")}
-            </p>
           </div>
         </div>
 
@@ -869,14 +834,6 @@ const LessonForm = ({
           </div>
         )}
 
-        {/* Informative note when a special lesson is active */}
-        {lessonType !== "normal" && (
-          <div className="mt-1 p-3 rounded-xl bg-secondary-light/60 text-secondary-hover text-xs border border-secondary/30 flex items-center gap-2">
-            <Calendar className="w-4 h-4 shrink-0 text-secondary" />
-            <span>{t("specialDateNote")}</span>
-          </div>
-        )}
-
         {/* Multi-Group Selection for Special Lessons (Extra, Catch-up, Free) */}
         {lessonType !== "normal" && selectedClass && (
           <div className="mt-2 flex flex-col gap-2.5 p-3.5 rounded-xl border border-secondary/30 bg-secondary-light/20">
@@ -885,8 +842,8 @@ const LessonForm = ({
                 <Users className="w-4 h-4 text-secondary shrink-0" />
                 <span className="text-sm font-semibold text-gray-900">
                   {locale === "ar"
-                    ? "أفواج إضافية لنفس الأستاذ في نفس المستوى (دمج الحصة)"
-                    : "Groupes supplémentaires pour cet enseignant dans ce niveau (fusion de séance)"}
+                    ? "أفواج إضافية لنفس الأستاذ في نفس المستوى"
+                    : "Groupes supplémentaires (même niveau)"}
                 </span>
               </div>
               {additionalClassIds.length > 0 && (
@@ -895,11 +852,6 @@ const LessonForm = ({
                 </Badge>
               )}
             </div>
-            <p className="text-xs text-muted leading-relaxed">
-              {locale === "ar"
-                ? "يمكنك اختيار أفواج إضافية لنفس الأستاذ ونفس المستوى لبرمجة الحصة معاً. سيظهر جميع التلاميذ في صفحة تسجيل الحضور، بينما يظهر سجل الحضور منفصلاً لكل فوج."
-                : "Vous pouvez sélectionner d'autres groupes du même enseignant et niveau pour cette séance. Tous les élèves apparaîtront lors de la prise de présence, et le registre restera distinct par groupe."}
-            </p>
 
             {availableSiblingGroups.length === 0 ? (
               <div className="text-xs text-muted italic bg-surface/70 p-2.5 rounded-lg border border-border">

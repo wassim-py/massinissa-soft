@@ -5,6 +5,8 @@ import {
   isWithinQuietHours,
   verifyCreditIsStillZeroJit,
   buildStudentPhoneCandidates,
+  getOutdatedNotificationReason,
+  isStudentActiveForWhatsApp,
   PhoneCandidate,
 } from "@/lib/whatsappUtils";
 import { WhatsAppNotificationStatus, WhatsAppRecipientType } from "@prisma/client";
@@ -114,8 +116,11 @@ export async function POST(req: NextRequest) {
           status: "QUEUED",
           ...(inQuietHours ? { approvedBy: { not: null } } : {}),
         },
+        include: {
+          lesson: { select: { startsAt: true } },
+        },
         orderBy: { createdAt: "asc" },
-        take: 5,
+        take: 10,
       });
 
       const jobs: Array<{
@@ -130,6 +135,34 @@ export async function POST(req: NextRequest) {
       }> = [];
 
       for (const notif of candidatesQueue) {
+        // Inactive / Suspended Student Guard: Never send to suspended/transferred/unenrolled students
+        const isActive = await isStudentActiveForWhatsApp(notif.studentId, notif.classId);
+        if (!isActive) {
+          await prisma.whatsAppNotification.update({
+            where: { id: notif.id },
+            data: {
+              status: "DISMISSED",
+              errorMessage: "Élève suspendu ou inactif / التلميذ موقوف أو غير نشط",
+            },
+          });
+          continue;
+        }
+
+        // Outdated Case Guard: Never dispatch expired/past-day notifications automatically
+        const outdatedReason = getOutdatedNotificationReason(notif);
+        if (outdatedReason) {
+          await prisma.whatsAppNotification.update({
+            where: { id: notif.id },
+            data: {
+              status: "DISMISSED",
+              errorMessage: outdatedReason,
+            },
+          });
+          continue;
+        }
+
+        if (jobs.length >= 5) break;
+
         // Conflict Protection: Live JIT payment check right before handing to bridge
         if (
           notif.triggerType === "CREDIT_ZERO_INSTANT" ||

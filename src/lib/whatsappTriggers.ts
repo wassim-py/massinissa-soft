@@ -9,8 +9,10 @@ import {
   resolveStudentWhatsAppRecipient,
   verifyCreditIsStillZeroJit,
   isWithinQuietHours,
+  isStudentActiveForWhatsApp,
   PhoneCandidate,
 } from "./whatsappUtils";
+import { getAlgiersDayBounds } from "@/lib/algiersDate";
 import { formatWhatsAppMessage, DEFAULT_TEMPLATES } from "./whatsappTemplates";
 
 const DIRECT_BRIDGE_URL = process.env.WHATSAPP_BRIDGE_URL?.trim() || "";
@@ -105,10 +107,21 @@ export async function handleAttendanceWhatsAppTrigger({
         teacher: true,
         classroom: true,
         branch: true,
+        lessonGroups: { select: { classId: true } },
       },
     });
 
     if (!lesson) return;
+
+    // Outdated Guard: Never generate absence triggers when editing attendance for a past day
+    const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds();
+    if (lesson.startsAt < startOfTodayAlgiers) {
+      return;
+    }
+
+    const lessonClassIds = Array.from(
+      new Set([lesson.classId, ...(lesson.lessonGroups?.map((g) => g.classId) || [])])
+    );
 
     const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
       timeZone: "Africa/Algiers",
@@ -123,8 +136,25 @@ export async function handleAttendanceWhatsAppTrigger({
       minute: "2-digit",
     });
 
-    // 1A. Handle Absences (Generate Notifications)
+    // 1A. Handle Absences (Generate Notifications — ACTIVE enrolled students only)
     for (const studentId of absentStudentIds) {
+      const isActive = await isStudentActiveForWhatsApp(studentId, lessonClassIds);
+      if (!isActive) {
+        // Purge any pending/queued notifications if the student is suspended or inactive
+        await prisma.whatsAppNotification.updateMany({
+          where: {
+            studentId,
+            classId: { in: lessonClassIds },
+            status: { in: ["PENDING_MANUAL", "QUEUED"] },
+          },
+          data: {
+            status: "DISMISSED",
+            errorMessage: "Élève suspendu ou inactif / التلميذ موقوف أو غير نشط",
+          },
+        });
+        continue;
+      }
+
       const existing = await prisma.whatsAppNotification.findFirst({
         where: {
           studentId,
@@ -280,6 +310,9 @@ export async function handleCreditZeroInstantTrigger({
   try {
     const config = await getOrCreateWhatsAppConfig();
     if (config.mode === "OFF" || !config.enableCreditZeroTrigger) return;
+
+    const isActive = await isStudentActiveForWhatsApp(studentId, classId);
+    if (!isActive) return;
 
     const recent = await prisma.whatsAppNotification.findFirst({
       where: {
@@ -507,6 +540,11 @@ export async function handleSpecialLessonWhatsAppTrigger({
 
     if (!lesson) return;
 
+    // Outdated Guard: Never send special lesson announcements/updates for sessions already in the past
+    if (lesson.startsAt <= new Date()) {
+      return;
+    }
+
     const allAssociatedClassIds = Array.from(
       new Set([lesson.classId, ...(lesson.lessonGroups?.map((g) => g.classId) || [])])
     );
@@ -538,6 +576,7 @@ export async function handleSpecialLessonWhatsAppTrigger({
       where: {
         classId: { in: allAssociatedClassIds },
         status: "ACTIVE",
+        class: { isCompleted: false, isPaused: false },
       },
       include: {
         student: true,

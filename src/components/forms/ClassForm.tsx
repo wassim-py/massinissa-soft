@@ -186,9 +186,6 @@ const ClassForm = ({
             <span className="text-xs font-bold text-gray-900">
               {tClasses("hasBooksLabel")}
             </span>
-            <span className="text-[11px] text-muted">
-              {tClasses("hasBooksHelper")}
-            </span>
           </div>
         </label>
 

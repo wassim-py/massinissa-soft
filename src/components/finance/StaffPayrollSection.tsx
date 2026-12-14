@@ -1482,11 +1482,6 @@ export default function StaffPayrollSection({
                   : t("payStaffSalary")}
               </span>
             </h3>
-            <p className="text-xs text-muted mb-4">
-              {locale === "ar"
-                ? "حدد الراتب الأساسي والتسبيقات، ويتم احتساب الباقي الصافي تلقائياً."
-                : "Ajustez le salaire de base et les avances; le reste net est calculé automatiquement."}
-            </p>
 
             <form onSubmit={handleRecordPayroll} className="flex flex-col gap-4">
               {/* Staff Member select */}
@@ -1751,11 +1746,6 @@ export default function StaffPayrollSection({
                   : t("recordStaffAdvance")}
               </span>
             </h3>
-            <p className="text-xs text-muted mb-4">
-              {locale === "ar"
-                ? "تسجيل تسبيق مالي للموظف سيتم خصمه تلقائياً من راتب الشهر المختار."
-                : "Enregistrer une avance financière déductible du salaire du mois correspondant."}
-            </p>
 
             <form onSubmit={handleRecordAdvance} className="flex flex-col gap-4">
               <div>
@@ -1878,11 +1868,6 @@ export default function StaffPayrollSection({
               <Edit2 className="w-5 h-5 text-primary" />
               <span>{t("editStaffMember")}</span>
             </h3>
-            <p className="text-xs text-muted mb-4">
-              {locale === "ar"
-                ? "تعديل بيانات الموظف والراتب الأساسي الافتراضي."
-                : "Configurer les coordonnées et le salaire de base habituel du membre."}
-            </p>
 
             <form onSubmit={handleUpdateStaffMember} className="flex flex-col gap-4">
               <div>

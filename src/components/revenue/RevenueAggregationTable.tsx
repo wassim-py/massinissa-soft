@@ -57,9 +57,6 @@ export default function RevenueAggregationTable({
           <h3 className="text-section-title font-bold text-gray-900">
             {t("timelineTableTitle")}
           </h3>
-          <p className="text-form-helper text-muted mt-0.5">
-            {t("timelineTableDesc")}
-          </p>
         </div>
         <Badge variant="neutral" size="sm">
           {t("periodsCount", { count: timeline.length })}

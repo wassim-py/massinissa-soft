@@ -40,7 +40,7 @@ export function DataTable<T = any>({
 }: DataTableProps<T>) {
   const t = useTranslations("common");
   const resolvedEmptyTitle = emptyTitle ?? t("noData");
-  const resolvedEmptyDescription = emptyDescription ?? t("noResults");
+  const resolvedEmptyDescription = emptyDescription ?? "";
   const EmptyIconComponent = emptyIcon === "search" ? SearchX : Inbox;
 
   return (
@@ -102,9 +102,11 @@ export function DataTable<T = any>({
                     <h4 className="text-card-title text-gray-800 font-semibold mb-1">
                       {resolvedEmptyTitle}
                     </h4>
-                    <p className="text-form-helper text-muted mb-4 max-w-xs">
-                      {resolvedEmptyDescription}
-                    </p>
+                    {resolvedEmptyDescription && (
+                      <p className="text-form-helper text-muted mb-4 max-w-xs">
+                        {resolvedEmptyDescription}
+                      </p>
+                    )}
                     {emptyAction && <div>{emptyAction}</div>}
                   </div>
                 </td>

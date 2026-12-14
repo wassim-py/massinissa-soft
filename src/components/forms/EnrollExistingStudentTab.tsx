@@ -171,11 +171,6 @@ export default function EnrollExistingStudentTab({
             ? `تسجيل تلميذ مسجل مسبقاً في ${className}`
             : `Inscrire un élève existant dans ${className}`}
         </h2>
-        <p className="text-xs text-muted">
-          {locale === "ar"
-            ? "ابحث عن التلميذ بالاسم أو اللقب أو رقم المعرف أو الهاتف لإضافته مباشرة إلى هذا الفوج"
-            : "Recherchez l'élève par nom, prénom, N° ID ou téléphone pour l'ajouter directement à ce groupe."}
-        </p>
       </div>
 
       {/* Search Input Bar */}
@@ -221,16 +216,6 @@ export default function EnrollExistingStudentTab({
               {locale === "ar"
                 ? `لم يتم العثور على أي تلميذ يطابق "${debouncedQuery}".`
                 : `Aucun élève trouvé correspondant à "${debouncedQuery}".`}
-            </p>
-          </div>
-        )}
-
-        {!isSearching && !debouncedQuery.trim() && (
-          <div className="p-6 text-center bg-surface-subtle/30 rounded-xl border border-dashed border-border/80 text-muted">
-            <p className="text-xs">
-              {locale === "ar"
-                ? "ابدأ بكتابة اسم التلميذ أو لقبه لعرض النتائج."
-                : "Tapez le nom ou le prénom de l'élève pour afficher les résultats."}
             </p>
           </div>
         )}
@@ -323,11 +308,6 @@ export default function EnrollExistingStudentTab({
                           onClick={() => handleTransferAndEnroll(student)}
                           className="bg-blue-600 hover:bg-blue-700 border-blue-600 font-bold"
                           leftIcon={<ArrowRightLeft className="w-3.5 h-3.5" />}
-                          title={
-                            locale === "ar"
-                              ? `تحويل ${student.transferableInfo!.transferableSessions} حصة من ${student.transferableInfo!.fromClassName} والتسجيل مباشرة`
-                              : `Transférer ${student.transferableInfo!.transferableSessions} séance(s) depuis ${student.transferableInfo!.fromClassName} et inscrire`
-                          }
                         >
                           {locale === "ar"
                             ? `تحويل (${student.transferableInfo!.transferableSessions} ح.) وتسجيل`

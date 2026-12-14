@@ -277,7 +277,6 @@ export default function CatchUpVisitorModal({
             </span>
             <div>
               <h3 className="font-bold text-base text-gray-900">{t("catchUpModalTitle")}</h3>
-              <p className="text-xs text-gray-500">{t("catchUpModalSubtitle")}</p>
             </div>
           </div>
           <button
@@ -323,14 +322,13 @@ export default function CatchUpVisitorModal({
             </div>
 
             {/* Live status line */}
-            <div className="flex items-center justify-between px-1 text-[11px] text-gray-400">
-              <span>{t("catchUpLiveSearchHint")}</span>
-              {candidates.length > 0 && (
+            {candidates.length > 0 && (
+              <div className="flex items-center justify-end px-1 text-[11px] text-gray-400">
                 <span className="font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full border border-amber-200">
                   {t("studentsFoundCount", { count: candidates.length })}
                 </span>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Initial state when input is empty */}
@@ -340,11 +338,6 @@ export default function CatchUpVisitorModal({
                 <Search className="w-5 h-5" />
               </div>
               <p className="text-xs font-semibold text-gray-700">{t("typeToSearchCandidate")}</p>
-              <p className="text-[11px] text-gray-400 max-w-xs">
-                {locale === "ar"
-                  ? "ابحث بالاسم، أو رقم التسجيل (مثال: 15#)، أو الهاتف لعرض الغيابات السابقة مباشرة."
-                  : "Recherchez par nom, matricule (ex. #15) ou téléphone pour afficher immédiatement les absences."}
-              </p>
             </div>
           )}
 
@@ -363,11 +356,6 @@ export default function CatchUpVisitorModal({
                 <AlertCircle className="w-5 h-5" />
               </div>
               <p className="text-xs font-semibold text-gray-800">{t("catchUpNoResults")}</p>
-              <p className="text-[11px] text-gray-500">
-                {locale === "ar"
-                  ? "تأكد من كتابة الاسم أو رقم التسجيل، أو قد يكون التلميذ لا يملك أي غياب غير معوض."
-                  : "Vérifiez l'orthographe du nom ou du matricule, ou l'élève n'a pas d'absences à compenser."}
-              </p>
             </div>
           )}
 

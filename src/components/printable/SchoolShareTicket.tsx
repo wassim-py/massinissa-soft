@@ -123,7 +123,7 @@ export function SchoolShareTicket({ data }: SchoolShareTicketProps) {
           <div>
             <h1 className="text-2xl font-black text-gray-900">Massinissa School</h1>
             <p className="text-xs text-gray-600 font-semibold">Siège principal : Constantine - Algérie</p>
-            <p className="text-xs text-gray-500">Système de gestion et ventilation des recettes scolaires</p>
+    
           </div>
         </div>
         <div className="text-right">
@@ -182,7 +182,7 @@ export function SchoolShareTicket({ data }: SchoolShareTicketProps) {
           <span className="text-xl font-black text-gray-900 mt-1 block font-mono leading-tight">{data.sessionsCount}</span>
         </div>
         <div className="bg-gray-50 p-3 rounded-lg border border-gray-200 text-center min-w-0 overflow-hidden flex flex-col justify-between">
-          <span className="text-xs text-gray-500 font-medium block leading-snug">Recettes des Cours (Tuition)</span>
+          <span className="text-xs text-gray-500 font-medium block leading-snug">Recettes des Cours</span>
           <span className="text-base font-black text-gray-900 mt-1 font-mono leading-tight flex flex-wrap items-baseline justify-center gap-x-1">
             <span className="whitespace-nowrap">{formatNumber(data.totalTuitionGross)}</span>
             <span className="text-[0.68em] font-bold text-gray-600 whitespace-nowrap">DZD</span>
@@ -210,7 +210,7 @@ export function SchoolShareTicket({ data }: SchoolShareTicketProps) {
         <table className="w-full border-collapse text-xs text-left">
           <tbody>
             <tr className="border-b border-gray-200">
-              <td className="p-2.5 text-gray-700 font-medium">Recettes brutes totales des séances (Inscriptions aux cours)</td>
+              <td className="p-2.5 text-gray-700 font-medium">Recettes brutes des séances</td>
               <td className="p-2.5 text-right font-mono font-bold text-gray-900">{formatDZD(data.totalTuitionGross)}</td>
             </tr>
             <tr className="border-b border-gray-200 bg-orange-50/40">

@@ -333,7 +333,7 @@ const ClassListPage = async (
           renderRow={renderRow}
           data={data}
           emptyTitle={t("noGroups")}
-          emptyDescription={t("noGroupsDesc")}
+          emptyDescription=""
           pagination={<Pagination count={count} />}
         />
       </CardContent>

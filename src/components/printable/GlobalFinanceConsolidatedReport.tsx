@@ -88,9 +88,6 @@ export function GlobalFinanceConsolidatedReport({
           <div>
             <h1 className="text-2xl font-black text-gray-900 tracking-tight">Massinissa School</h1>
             <p className="text-xs text-gray-600 font-semibold">Constantine - Algérie</p>
-            <p className="text-[11px] text-gray-500 font-mono">
-              {isAr ? "تقرير التدفقات المالية الشامل — الإدارة العامة" : "Rapport Financier Global Consolidé — Direction"}
-            </p>
           </div>
         </div>
         <div className="text-right">
@@ -599,14 +596,7 @@ export function GlobalFinanceConsolidatedReport({
         </div>
 
         {/* Signature & Direction Footer */}
-        <div className="border-t border-gray-300 pt-4 flex justify-between items-end text-xs text-gray-600">
-          <div>
-            <p className="font-bold text-gray-800">Avis de Confidentialité :</p>
-            <p className="text-[10px] text-gray-500 max-w-sm">
-              Ce document financier est strictement réservé à la direction générale et au propriétaire de Massinissa School.
-              Toute diffusion ou reproduction externe est strictement interdite.
-            </p>
-          </div>
+        <div className="border-t border-gray-300 pt-4 flex justify-end items-end text-xs text-gray-600">
           <div className="text-center min-w-[200px]">
             <p className="text-xs font-semibold mb-6 text-gray-700">Signature & Cachet de la Direction</p>
             <div className="border-b border-gray-400 w-44 mx-auto"></div>

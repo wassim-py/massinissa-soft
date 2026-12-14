@@ -6,7 +6,7 @@ import { DataTable, Column } from "@/components/ui/DataTable";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import {
   createLevelAction,
   updateLevelAction,
@@ -292,9 +292,6 @@ export default function LevelSection({ levels }: LevelSectionProps) {
                 <GraduationCap className="w-5 h-5 text-purple-700" />
                 {t("title")}
               </CardTitle>
-              <CardDescription className="mt-1">
-                {t("description")}
-              </CardDescription>
             </div>
             <Button
               variant="primary"
@@ -333,7 +330,6 @@ export default function LevelSection({ levels }: LevelSectionProps) {
             <div className="p-8 text-center border border-dashed border-border rounded-xl">
               <GraduationCap className="w-8 h-8 text-muted/50 mx-auto mb-2" />
               <p className="text-sm font-semibold text-gray-900">{t("noLevels")}</p>
-              <p className="text-xs text-muted mt-0.5">{t("noLevelsDesc")}</p>
             </div>
           )}
         </CardContent>

@@ -210,7 +210,7 @@ const SubjectListPage = async (props: {
           renderRow={renderRow}
           data={data}
           emptyTitle={t("noSubjects")}
-          emptyDescription={t("noSubjectsDesc")}
+          emptyDescription=""
           pagination={<Pagination count={count} />}
         />
       </CardContent>

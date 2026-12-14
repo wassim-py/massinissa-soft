@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, Column } from "@/components/ui/DataTable";
@@ -533,9 +533,6 @@ export default function TeacherPayrollSection({
               <Coins className="w-5 h-5 text-primary" />
               <span>{t("payrollTitle")}</span>
             </CardTitle>
-            <CardDescription className="mt-1">
-              {t("payrollDesc")}
-            </CardDescription>
           </div>
           <div className="flex items-center gap-2 shrink-0 flex-wrap">
             {hasFormationGroups && (
@@ -586,9 +583,6 @@ export default function TeacherPayrollSection({
                     {t("ownerPayrollTag")}
                   </Badge>
                 </div>
-                <p className="text-xs text-muted mt-1">
-                  {t("individualCalculationDesc")}
-                </p>
               </div>
 
               {/* Quick Period Presets */}
@@ -1565,7 +1559,7 @@ export default function TeacherPayrollSection({
                   </tr>
                 )}
                 emptyTitle={t("emptyPayrollTitle")}
-                emptyDescription={t("emptyPayrollDesc")}
+                emptyDescription=""
               />
 
               {/* Dedicated Teacher Absences Summary */}

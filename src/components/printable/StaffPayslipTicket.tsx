@@ -69,7 +69,7 @@ export function StaffPayslipTicket({ data }: StaffPayslipTicketProps) {
           <div>
             <h1 className="text-2xl font-black text-gray-900">École Massinissa</h1>
             <p className="text-xs text-gray-600 font-semibold">Siège principal : Constantine - Algérie</p>
-            <p className="text-xs text-gray-500">Gestion administrative et paie du personnel</p>
+    
           </div>
         </div>
         <div className="text-right">
@@ -126,7 +126,7 @@ export function StaffPayslipTicket({ data }: StaffPayslipTicketProps) {
             <tr className="border border-gray-200">
               <td className="p-2.5 border border-gray-200 font-semibold text-gray-900">Salaire de base</td>
               <td className="p-2.5 border border-gray-200 text-gray-600">
-                Rémunération contractuelle convenue ({periodLabel})
+                Salaire mensuel ({periodLabel})
               </td>
               <td className="p-2.5 border border-gray-200 font-mono font-bold text-right text-gray-900">
                 {formatDZD(data.amount)}
@@ -141,7 +141,7 @@ export function StaffPayslipTicket({ data }: StaffPayslipTicketProps) {
                   <span>Avances sur salaire</span>
                 </td>
                 <td className="p-2.5 border border-gray-200 text-amber-900">
-                  Déduction des acomptes / avances perçus par l&apos;employé(e)
+                  Acomptes / avances déduits
                 </td>
                 <td className="p-2.5 border border-gray-200 font-mono font-bold text-right text-amber-950">
                   - {formatDZD(data.advance || 0)}
@@ -157,9 +157,9 @@ export function StaffPayslipTicket({ data }: StaffPayslipTicketProps) {
               </td>
               <td className="p-2.5 border border-gray-200 text-orange-900">
                 {data.notes ? (
-                  <span>Prime exceptionnelle — {data.notes}</span>
+                  <span>{data.notes}</span>
                 ) : (
-                  <span>Prime de rendement / bonus de performance</span>
+                  <span>Prime</span>
                 )}
               </td>
               <td className="p-2.5 border border-gray-200 font-mono font-bold text-right text-orange-950">
@@ -180,46 +180,12 @@ export function StaffPayslipTicket({ data }: StaffPayslipTicketProps) {
         </table>
       </div>
 
-      {/* Consolidated Summary Box */}
-      <div className="border-2 border-gray-900 rounded-lg p-4 bg-gray-50 mb-6">
-        <h2 className="text-sm font-bold text-gray-900 mb-3 border-b border-gray-300 pb-1">
-          Récapitulatif Financier :
-        </h2>
-        <div className="space-y-2 text-sm">
-          <div className="flex justify-between items-center text-gray-800">
-            <span className="font-semibold">1. Salaire de base :</span>
-            <span className="font-mono font-bold">{formatDZD(data.amount)}</span>
-          </div>
-
-          {(data.advance || 0) > 0 && (
-            <div className="flex justify-between items-center text-amber-900">
-              <span className="font-semibold">2. Avances sur salaire déduites :</span>
-              <span className="font-mono font-bold">- {formatDZD(data.advance || 0)}</span>
-            </div>
-          )}
-
-          <div className="flex justify-between items-center text-orange-900">
-            <span className="font-semibold">3. Prime / Bonus en espèces :</span>
-            <span className="font-mono font-bold">
-              {data.bonus > 0 ? `+ ${formatDZD(data.bonus)}` : "0 DZD"}
-            </span>
-          </div>
-
-          {data.notes && (
-            <div className="text-xs text-gray-600 bg-white p-2 rounded border border-gray-200 mt-1">
-              <span className="font-semibold text-gray-700">Observation / Note : </span>
-              <span>{data.notes}</span>
-            </div>
-          )}
-
-          <div className="border-t-2 border-dashed border-gray-900 pt-2 mt-2 flex justify-between items-center text-lg font-black text-gray-900 bg-white p-3 rounded border">
-            <span>Reste net perçu :</span>
-            <span className="font-mono text-blue-900 text-xl font-black">
-              {formatDZD(data.totalNet)}
-            </span>
-          </div>
+      {data.notes && (
+        <div className="text-xs text-gray-600 bg-gray-50 p-3 rounded-lg border border-gray-200 mb-6">
+          <span className="font-semibold text-gray-700">Observation : </span>
+          <span>{data.notes}</span>
         </div>
-      </div>
+      )}
 
       {/* Signatures */}
       <div className="grid grid-cols-2 gap-8 pt-6 border-t border-gray-300 text-center text-xs">

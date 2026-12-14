@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useMemo, useEffect } from "react";
 import { useRouter } from "@/i18n/navigation";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, Column } from "@/components/ui/DataTable";
@@ -247,9 +247,6 @@ export default function TeacherPhotocopySection({
               <Printer className="w-5 h-5 text-primary" />
               <span>{t("photocopyTitleFull")}</span>
             </CardTitle>
-            <CardDescription className="mt-1">
-              {t("photocopyDescFull", { rate: ratePerPage })}
-            </CardDescription>
           </div>
 
           <div className="flex items-center gap-2">
@@ -407,7 +404,7 @@ export default function TeacherPhotocopySection({
             </tr>
           )}
           emptyTitle={t("emptyPhotocopiesTitle")}
-          emptyDescription={t("emptyPhotocopiesDesc")}
+          emptyDescription=""
         />
 
         {/* Add Photocopy Modal */}
@@ -530,9 +527,6 @@ export default function TeacherPhotocopySection({
                       <Pencil className="w-4 h-4 text-primary" />
                       <span>{t("editPhotocopyTitle")}</span>
                     </CardTitle>
-                    <CardDescription className="mt-0.5 text-xs">
-                      {t("editPhotocopyDesc")}
-                    </CardDescription>
                   </div>
                   <Button
                     type="button"

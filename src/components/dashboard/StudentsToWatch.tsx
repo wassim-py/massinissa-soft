@@ -88,7 +88,7 @@ export default function StudentsToWatch({ students }: StudentsToWatchProps) {
                 </Badge>
               )}
             </CardTitle>
-            <p className="text-xs text-muted mt-0.5">{t("subtitle")}</p>
+
           </div>
 
           {/* Filter modes */}

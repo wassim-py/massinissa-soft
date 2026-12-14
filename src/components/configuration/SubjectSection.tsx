@@ -6,7 +6,7 @@ import { DataTable, Column } from "@/components/ui/DataTable";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { createSubject, updateSubject, deleteSubject } from "@/lib/actions";
 import { toast } from "react-toastify";
 import {
@@ -228,9 +228,6 @@ export default function SubjectSection({
                 <BookOpen className="w-5 h-5 text-primary" />
                 {t("title")}
               </CardTitle>
-              <CardDescription className="mt-1">
-                {t("description")}
-              </CardDescription>
             </div>
             <Button
               variant="primary"
@@ -258,7 +255,7 @@ export default function SubjectSection({
             data={filteredSubjects}
             renderRow={renderRow}
             emptyTitle={t("noSubjects")}
-            emptyDescription={t("noSubjectsDesc")}
+            emptyDescription=""
           />
         </CardContent>
       </Card>

@@ -41,9 +41,6 @@ export default function DailyRevenueDashboard({
               {branchTitle}
             </Badge>
           </div>
-          <p className="text-form-helper text-muted mt-0.5">
-            {t("dailyRevenueDocHelper")}
-          </p>
         </div>
       </div>
 

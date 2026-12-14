@@ -76,7 +76,6 @@ export default function RevenueSummaryCards({
           </div>
           <div className="mt-4 min-w-0">
             {renderAdaptiveDzd(summary.grossRevenue, "+", "text-success-text")}
-            <p className="text-form-helper text-muted mt-1">{t("grossRevenueHelper")}</p>
           </div>
         </Card>
 
@@ -90,9 +89,6 @@ export default function RevenueSummaryCards({
           </div>
           <div className="mt-4 min-w-0">
             {renderAdaptiveDzd(summary.refunds, summary.refunds > 0 ? "-" : "", "text-danger")}
-            <p className="text-form-helper text-muted mt-1">
-              {t("refundsHelper")}
-            </p>
           </div>
         </Card>
 
@@ -108,9 +104,6 @@ export default function RevenueSummaryCards({
           </div>
           <div className="mt-4 min-w-0">
             {renderAdaptiveDzd(summary.missing, summary.missing > 0 ? "-" : "", "text-danger")}
-            <p className="text-form-helper text-muted mt-1">
-              {t("missingHelper")}
-            </p>
           </div>
         </Card>
 
@@ -126,9 +119,6 @@ export default function RevenueSummaryCards({
           </div>
           <div className="mt-4 min-w-0">
             {renderAdaptiveDzd(summary.surplus, summary.surplus > 0 ? "+" : "", "text-success-text")}
-            <p className="text-form-helper text-muted mt-1">
-              {t("surplusHelper")}
-            </p>
           </div>
         </Card>
 
@@ -142,9 +132,6 @@ export default function RevenueSummaryCards({
           </div>
           <div className="mt-4 min-w-0">
             {renderAdaptiveDzd(summary.netRevenue, "+", "text-primary")}
-            <p className="text-form-helper text-muted mt-1">
-              {t("netRevenueHelper")}
-            </p>
           </div>
         </Card>
       </div>
@@ -158,7 +145,6 @@ export default function RevenueSummaryCards({
             <span className="w-2 h-2 rounded-full bg-primary shrink-0"></span>
           </div>
           <p className="text-card-title font-bold text-gray-900 mt-2 font-mono break-words leading-tight tabular-nums" dir="ltr">{formatDZD(summary.tuition)}</p>
-          <p className="text-form-helper text-muted mt-0.5">{t("tuitionHelper")}</p>
         </Card>
 
         {/* Inscription */}
@@ -168,7 +154,6 @@ export default function RevenueSummaryCards({
             <span className="w-2 h-2 rounded-full bg-success shrink-0"></span>
           </div>
           <p className="text-card-title font-bold text-gray-900 mt-2 font-mono break-words leading-tight tabular-nums" dir="ltr">{formatDZD(summary.inscription)}</p>
-          <p className="text-form-helper text-muted mt-0.5">{t("inscriptionHelper")}</p>
         </Card>
 
         {/* Books (Clickable with detailed overview) */}
@@ -199,8 +184,7 @@ export default function RevenueSummaryCards({
           <p className="text-card-title font-bold text-gray-900 mt-2 font-mono break-words leading-tight tabular-nums group-hover:text-primary transition-colors" dir="ltr">
             {formatDZD(summary.book)}
           </p>
-          <div className="flex items-center justify-between mt-0.5 gap-2">
-            <p className="text-form-helper text-muted">{t("bookHelper")}</p>
+          <div className="flex items-center justify-end mt-0.5">
             <ExternalLink className="w-3.5 h-3.5 text-muted group-hover:text-primary transition-colors shrink-0" />
           </div>
         </Card>
@@ -212,7 +196,6 @@ export default function RevenueSummaryCards({
             <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>
           </div>
           <p className="text-card-title font-bold text-gray-900 mt-2 font-mono break-words leading-tight tabular-nums" dir="ltr">{formatDZD(summary.atelierFormation)}</p>
-          <p className="text-form-helper text-muted mt-0.5">{t("dawaratFormationHelper")}</p>
         </Card>
       </div>
 

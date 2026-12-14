@@ -321,9 +321,6 @@ export default function BooksFinanceModal({
                   {locale === "ar" ? "لوحة المالك" : "Vue Propriétaire"}
                 </Badge>
               </div>
-              <p className="text-sm sm:text-base text-muted mt-1">
-                {t("booksModalSubtitle")}
-              </p>
             </div>
           </div>
 
@@ -411,9 +408,6 @@ export default function BooksFinanceModal({
                     <span className="text-2xl sm:text-3xl font-bold font-mono text-gray-900">
                       {data.totalTeachersCount}
                     </span>
-                    <p className="text-xs sm:text-sm text-muted mt-1 font-medium">
-                      {locale === "ar" ? "لديهم كتب مسجلة" : "avec manuels"}
-                    </p>
                   </div>
                 </Card>
 
@@ -426,9 +420,6 @@ export default function BooksFinanceModal({
                     <span className="text-2xl sm:text-3xl font-bold font-mono text-gray-900">
                       {data.totalBooksCount}
                     </span>
-                    <p className="text-xs sm:text-sm text-muted mt-1 font-medium">
-                      {locale === "ar" ? "مقررات مختلفة" : "manuels scolaires"}
-                    </p>
                   </div>
                 </Card>
 

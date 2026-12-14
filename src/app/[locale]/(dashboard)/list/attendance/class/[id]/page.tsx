@@ -1239,9 +1239,6 @@ const ClassAttendancePage = async (
                                 </Badge>
                             )}
                         </div>
-                        <p className="text-form-helper text-muted mt-1">
-                            {locale === "ar" ? "عرض حضور وغيابات هذا الفوج." : "Affichage des présences et absences de ce groupe."}
-                        </p>
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap shrink-0">

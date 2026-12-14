@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, Column } from "@/components/ui/DataTable";
@@ -81,9 +81,6 @@ export default function TeacherLessonRecordsSection({
               <Layers className="w-5 h-5 text-primary" />
               <span>{t("lessonRecordsTitleFull")}</span>
             </CardTitle>
-            <CardDescription className="mt-1">
-              {t("lessonRecordsDescFull")}
-            </CardDescription>
           </div>
 
           {/* Tab Switcher Buttons */}
@@ -221,7 +218,7 @@ export default function TeacherLessonRecordsSection({
             </tr>
           )}
           emptyTitle={t("emptyLessonsTitle")}
-          emptyDescription={t("emptyLessonsDesc", { period: currentMonthData.label })}
+          emptyDescription=""
         />
       </CardContent>
     </Card>

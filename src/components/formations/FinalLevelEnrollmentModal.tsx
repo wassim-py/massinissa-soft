@@ -126,10 +126,6 @@ export default function FinalLevelEnrollmentModal({
 
         {/* Body */}
         <div className="p-6 overflow-y-auto space-y-4 font-sans text-sm flex-1">
-          <p className="text-xs text-gray-600 bg-emerald-50 border border-emerald-200 p-3 rounded-xl leading-relaxed">
-            {t("enrollInNewFormationDesc")}
-          </p>
-
           {/* Target Formation Selection */}
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-700 uppercase tracking-wide">

@@ -6,7 +6,7 @@ import { DataTable, Column } from "@/components/ui/DataTable";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input, Select } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import {
   createAccountAction,
   updateAccountAction,
@@ -294,9 +294,6 @@ export default function AccountSection({
                 <KeyRound className="w-5 h-5 text-primary" />
                 {t("title")}
               </CardTitle>
-              <CardDescription className="mt-1">
-                {t("description")}
-              </CardDescription>
             </div>
             <Button
               variant="primary"
@@ -326,7 +323,7 @@ export default function AccountSection({
             data={filteredAccounts}
             renderRow={renderRow}
             emptyTitle={t("noAccounts")}
-            emptyDescription={t("noAccountsDesc")}
+            emptyDescription=""
           />
         </CardContent>
       </Card>

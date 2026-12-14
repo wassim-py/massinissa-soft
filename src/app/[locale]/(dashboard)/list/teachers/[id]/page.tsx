@@ -6,7 +6,7 @@ import { getAuthSession } from "@/lib/auth";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, Column } from "@/components/ui/DataTable";
@@ -564,7 +564,7 @@ const SingleTeacherPage = async (
                   );
                 }}
                 emptyTitle={tProfile("emptyGroupsTitle")}
-                emptyDescription={tProfile("emptyGroupsDesc")}
+                emptyDescription=""
               />
             </CardContent>
           </Card>
@@ -613,9 +613,6 @@ const SingleTeacherPage = async (
                 <Calendar className="w-5 h-5 text-primary" />
                 <span>{tProfile("upcomingLessons")}</span>
               </CardTitle>
-              <CardDescription className="mt-1">
-                {tProfile("upcomingLessonsDesc")}
-              </CardDescription>
             </div>
             <Badge variant="primary" size="md">
               {tProfile("upcomingLessonsCount", { count: upcomingLessons.length })}
@@ -666,7 +663,7 @@ const SingleTeacherPage = async (
               </tr>
             )}
             emptyTitle={tProfile("emptyUpcomingTitle")}
-            emptyDescription={tProfile("emptyUpcomingDesc")}
+            emptyDescription=""
           />
         </CardContent>
       </Card>
@@ -762,9 +759,6 @@ const SingleTeacherPage = async (
             <Calendar className="w-5 h-5 text-primary" />
             <span>{tProfile("weeklyTimetableTitle")}</span>
           </CardTitle>
-          <CardDescription className="mt-1">
-            {tProfile("weeklyTimetableDesc")}
-          </CardDescription>
         </CardHeader>
         <CardContent className="pt-2">
           <Timetable

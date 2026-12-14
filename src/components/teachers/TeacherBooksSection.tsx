@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useMemo, useEffect } from "react";
 import { useRouter } from "@/i18n/navigation";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataTable, Column } from "@/components/ui/DataTable";
@@ -256,9 +256,6 @@ export default function TeacherBooksSection({
               <BookOpen className="w-5 h-5 text-primary" />
               <span>{t("booksTitleFull")}</span>
             </CardTitle>
-            <CardDescription className="mt-1">
-              {t("booksDescFull")}
-            </CardDescription>
           </div>
 
           <div className="flex items-center gap-2">
@@ -434,7 +431,7 @@ export default function TeacherBooksSection({
             </tr>
           )}
           emptyTitle={t("emptyBooksTitle")}
-          emptyDescription={t("emptyBooksDesc")}
+          emptyDescription=""
         />
 
         {/* Record Book Drop Modal */}
@@ -600,9 +597,6 @@ export default function TeacherBooksSection({
                       <Pencil className="w-4 h-4 text-primary" />
                       <span>{t("editBookDropTitle")}</span>
                     </CardTitle>
-                    <CardDescription className="mt-0.5 text-xs">
-                      {t("editBookDropDesc")}
-                    </CardDescription>
                   </div>
                   <Button
                     type="button"

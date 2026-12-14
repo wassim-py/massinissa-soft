@@ -6,7 +6,7 @@ import { DataTable, Column } from "@/components/ui/DataTable";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input } from "@/components/ui/FormField";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import {
   createBranchAction,
   updateBranchAction,
@@ -167,9 +167,6 @@ export default function BranchSection({ branches }: BranchSectionProps) {
                 <Building2 className="w-5 h-5 text-secondary" />
                 {t("title")}
               </CardTitle>
-              <CardDescription className="mt-1">
-                {t("description")}
-              </CardDescription>
             </div>
             <Button
               variant="primary"
@@ -187,7 +184,7 @@ export default function BranchSection({ branches }: BranchSectionProps) {
             data={branches}
             renderRow={renderRow}
             emptyTitle={t("noBranches")}
-            emptyDescription={t("noBranchesDesc")}
+            emptyDescription=""
           />
         </CardContent>
       </Card>

@@ -251,9 +251,6 @@ const WorkshopListPage = async (
           <h2 className="text-xl font-semibold text-gray-700 mt-4">
             {t("noWorkshops")}
           </h2>
-          <p className="text-gray-500 mt-2 text-sm">
-            {t("noWorkshopsDesc")}
-          </p>
         </Card>
       )}
     </div>

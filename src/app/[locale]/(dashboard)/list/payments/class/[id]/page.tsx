@@ -348,9 +348,6 @@ const ClassPaymentHistoryPage = async (
                 {t("branchBadge", { name: classData.branch.name })}
               </Badge>
             </div>
-            <p className="text-form-helper text-muted mt-1">
-              {t("gridSubtitle")}
-            </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">

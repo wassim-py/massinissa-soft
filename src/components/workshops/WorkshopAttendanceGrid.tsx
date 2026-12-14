@@ -88,7 +88,6 @@ export default function WorkshopAttendanceGrid({
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 p-4 bg-surface-muted/60 border-b border-border">
         {/* Legend */}
         <div className="flex items-center gap-4 flex-wrap text-xs text-gray-700 font-medium">
-          <span className="font-bold text-gray-900">{tAtt("legendTitle")}</span>
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 rounded-full bg-success inline-block shadow-2xs"></span>
             <span>{tAtt("legendPresent")}</span>
@@ -123,12 +122,6 @@ export default function WorkshopAttendanceGrid({
             </button>
           )}
         </div>
-      </div>
-
-      {/* Swipe hint on mobile */}
-      <div className="flex items-center justify-between px-3 py-2 bg-surface-muted border-b border-border text-form-helper text-muted sm:hidden">
-        <span className="font-semibold text-gray-700">{tAtt("attendanceGridTitle")}</span>
-        <span className="text-primary font-medium">{tAtt("swipeHint")}</span>
       </div>
 
       {/* Main Grid Table */}

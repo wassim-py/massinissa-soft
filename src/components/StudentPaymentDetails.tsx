@@ -1102,9 +1102,6 @@ export default function StudentPaymentDetails({
                   #{student.globalNumber ?? student.id.slice(0, 6)}
                 </Badge>
               </div>
-              <p className="text-form-helper text-muted mt-1">
-                {t("recordSubtitle")}
-              </p>
             </div>
 
             {/* Branch Filter Tabs (Available to both Owner & Branch Admin - §1.0) */}
@@ -1136,11 +1133,6 @@ export default function StudentPaymentDetails({
                   </button>
                 ))}
               </div>
-              {!isOwner && (
-                <span className="text-[11px] text-muted">
-                  {t("branchScopeNotice", { id: activeBranchId })}
-                </span>
-              )}
             </div>
           </div>
 
@@ -1253,8 +1245,7 @@ export default function StudentPaymentDetails({
                 <div className="mt-4 p-3 bg-blue-50/80 border border-blue-200 rounded-xl flex items-center justify-between gap-2 text-xs text-blue-900">
                   <div className="flex items-center gap-2">
                     <Building2 className="w-4 h-4 text-blue-700 shrink-0" />
-                    <span className="font-bold">{t("crossBranchTitle")}</span>
-                    <span>{t("crossBranchDesc")}</span>
+                    <span className="font-bold">{t("crossBranchTitle")} :</span>
                     <span className="font-semibold">{enrolledBranches.join(locale === "ar" ? " ، " : ", ")}</span>
                   </div>
                   <Badge variant="primary" size="sm">
@@ -1294,9 +1285,6 @@ export default function StudentPaymentDetails({
               <h3 className="text-sm font-bold text-gray-900">
                 {t("groupsStatusTitle")} ({sortedClassMetrics.length})
               </h3>
-              <span className="text-xs text-muted">
-                {t("prioritySortingDesc")}
-              </span>
             </div>
 
             {sortedClassMetrics.length > 0 ? (

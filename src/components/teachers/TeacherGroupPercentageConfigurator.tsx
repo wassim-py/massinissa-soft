@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import {
@@ -145,9 +145,6 @@ export default function TeacherGroupPercentageConfigurator({
               <CardTitle className="text-sm sm:text-base font-bold text-gray-900 flex items-center gap-2">
                 <span>{t("groupPercentagesTitle")}</span>
               </CardTitle>
-              <CardDescription className="text-xs text-muted mt-0.5">
-                {t("groupPercentagesDesc")}
-              </CardDescription>
             </div>
           </div>
 

@@ -8,6 +8,8 @@ import SidebarAnnouncementBadge from "./announcements/SidebarAnnouncementBadge";
 import NavPendingIndicator from "./NavPendingIndicator";
 import { MessageCircle } from "lucide-react";
 import prisma from "@/lib/prisma";
+import { getAlgiersDayBounds } from "@/lib/algiersDate";
+import { filterActiveStudentNotifications } from "@/lib/whatsappUtils";
 
 const menuConfig = [
   {
@@ -105,14 +107,27 @@ const Menu = async () => {
   let waPendingCount = 0;
   if (session.isOwner || session.isBranchAdmin) {
     try {
-      waPendingCount = await prisma.whatsAppNotification.count({
+      const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds();
+      const pendingToday = await prisma.whatsAppNotification.findMany({
         where: {
           status: "PENDING_MANUAL",
+          createdAt: { gte: startOfTodayAlgiers },
+          student: {
+            enrollments: {
+              some: {
+                status: "ACTIVE",
+                class: { isCompleted: false, isPaused: false },
+              },
+            },
+          },
           ...(!session.isOwner && session.branchIds.length > 0
             ? { branchId: { in: session.branchIds } }
             : {}),
         },
+        select: { studentId: true, classId: true },
       });
+      const activePending = await filterActiveStudentNotifications(pendingToday);
+      waPendingCount = activePending.length;
     } catch {
       waPendingCount = 0;
     }

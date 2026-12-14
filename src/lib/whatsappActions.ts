@@ -9,8 +9,12 @@ import {
   buildStudentPhoneCandidates,
   normalizeAlgerianPhone,
   canSessionLinkWhatsApp,
+  getOutdatedNotificationReason,
+  isStudentActiveForWhatsApp,
+  filterActiveStudentNotifications,
   PhoneCandidate,
 } from "./whatsappUtils";
+import { getAlgiersDayBounds, getAlgiersTodayDateString } from "./algiersDate";
 import { WhatsAppMode, WhatsAppTriggerType } from "@prisma/client";
 
 const DIRECT_BRIDGE_URL = process.env.WHATSAPP_BRIDGE_URL?.trim() || "";
@@ -44,7 +48,7 @@ async function readSyncedBridgeState(): Promise<{
     }
     const parsed = JSON.parse(row.value);
     const updatedAtMs = parsed.updatedAt ? new Date(parsed.updatedAt).getTime() : 0;
-    const isFresh = Date.now() - updatedAtMs < 45 * 1000;
+    const isFresh = Date.now() - updatedAtMs < 90 * 1000;
     return {
       isConnected: Boolean(parsed.isConnected) && isFresh,
       phone: parsed.phone || null,
@@ -365,10 +369,13 @@ export async function disconnectWhatsAppSessionAction() {
 
 /**
  * Fetches the branch-scoped WhatsApp outbox queue.
- * Scoped to branch admins' branch, or all branches for Owner.
+ * Defaults to TODAY (Africa/Algiers) day-by-day view so outdated cases are isolated,
+ * with by-group filtering and search across students, teachers, groups, matricules, and phones.
  */
 export async function getBranchWhatsAppQueueAction(params: {
   branchId?: number;
+  date?: string; // "YYYY-MM-DD" (Africa/Algiers) or "ALL"
+  classId?: number | "ALL";
   triggerType?: WhatsAppTriggerType | "ALL";
   status?: string;
   search?: string;
@@ -394,8 +401,35 @@ export async function getBranchWhatsAppQueueAction(params: {
     branchFilter = { branchId: { in: session.branchIds } };
   }
 
+  const todayStr = getAlgiersTodayDateString();
+  const effectiveDate = params.date === undefined ? todayStr : params.date;
+  let dateFilter: any = {};
+  if (effectiveDate && effectiveDate !== "ALL" && /^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) {
+    const { startUtc, endUtc } = getAlgiersDayBounds(effectiveDate);
+    dateFilter = { createdAt: { gte: startUtc, lte: endUtc } };
+  }
+
+  const classFilter: any =
+    params.classId && params.classId !== "ALL" && Number(params.classId) > 0
+      ? { classId: Number(params.classId) }
+      : {};
+
+  const activeStudentPreFilter = {
+    student: {
+      enrollments: {
+        some: {
+          status: "ACTIVE",
+          class: { isCompleted: false, isPaused: false },
+        },
+      },
+    },
+  };
+
   const where: any = {
     ...branchFilter,
+    ...dateFilter,
+    ...classFilter,
+    ...activeStudentPreFilter,
   };
 
   if (params.triggerType && params.triggerType !== "ALL") {
@@ -408,54 +442,120 @@ export async function getBranchWhatsAppQueueAction(params: {
 
   if (params.search?.trim()) {
     const term = params.search.trim();
+    const numericTerm = /^\d+$/.test(term) ? Number(term) : null;
     where.OR = [
       { student: { name: { contains: term, mode: "insensitive" } } },
+      { student: { phone: { contains: term } } },
+      ...(numericTerm !== null ? [{ student: { globalNumber: numericTerm } }] : []),
       { recipientPhone: { contains: term } },
+      { class: { name: { contains: term, mode: "insensitive" } } },
+      { class: { teacher: { name: { contains: term, mode: "insensitive" } } } },
+      { lesson: { teacher: { name: { contains: term, mode: "insensitive" } } } },
       { messageContent: { contains: term, mode: "insensitive" } },
     ];
   }
 
-  const [items, total, pendingCount] = await Promise.all([
+  const todayBounds = getAlgiersDayBounds(todayStr);
+
+  // Fetch matching candidate stubs first so suspended/inactive enrollments for the specific
+  // notification's class are excluded BEFORE pagination (guaranteeing exact totals & full pages).
+  const [candidateStubs, sendablePendingRows] = await Promise.all([
     prisma.whatsAppNotification.findMany({
       where,
-      include: {
-        student: { select: { id: true, name: true, globalNumber: true, phone: true } },
-        class: { select: { id: true, name: true } },
-        branch: { select: { id: true, name: true } },
-        lesson: { select: { id: true, startsAt: true } },
-      },
+      select: { id: true, studentId: true, classId: true },
       orderBy: [{ createdAt: "desc" }],
-      skip,
-      take: pageSize,
     }),
-    prisma.whatsAppNotification.count({ where }),
-    prisma.whatsAppNotification.count({
+    prisma.whatsAppNotification.findMany({
       where: {
         ...branchFilter,
+        ...classFilter,
+        ...activeStudentPreFilter,
+        ...(effectiveDate === "ALL"
+          ? { createdAt: { gte: todayBounds.startUtc, lte: todayBounds.endUtc } }
+          : dateFilter),
         status: "PENDING_MANUAL",
+        recipientPhone: { not: null },
+      },
+      select: {
+        id: true,
+        studentId: true,
+        classId: true,
+        triggerType: true,
+        createdAt: true,
+        lesson: { select: { startsAt: true } },
       },
     }),
   ]);
+
+  const [activeStubs, activePendingRows] = await Promise.all([
+    filterActiveStudentNotifications(candidateStubs),
+    filterActiveStudentNotifications(sendablePendingRows),
+  ]);
+
+  const total = activeStubs.length;
+  const pageIds = activeStubs.slice(skip, skip + pageSize).map((s) => s.id);
+
+  const rawItems =
+    pageIds.length > 0
+      ? await prisma.whatsAppNotification.findMany({
+          where: { id: { in: pageIds } },
+          include: {
+            student: { select: { id: true, name: true, globalNumber: true, phone: true } },
+            class: {
+              select: {
+                id: true,
+                name: true,
+                teacher: { select: { id: true, name: true } },
+              },
+            },
+            branch: { select: { id: true, name: true } },
+            lesson: {
+              select: {
+                id: true,
+                startsAt: true,
+                teacher: { select: { id: true, name: true } },
+              },
+            },
+          },
+          orderBy: [{ createdAt: "desc" }],
+        })
+      : [];
+
+  const items = rawItems.map((item) => {
+    const outdatedReason = getOutdatedNotificationReason(item);
+    return {
+      ...item,
+      isOutdated: Boolean(outdatedReason),
+      outdatedReason,
+    };
+  });
+
+  const pendingCount = activePendingRows.filter((row) => !getOutdatedNotificationReason(row)).length;
 
   return {
     success: true,
     items,
     total,
     pendingCount,
+    todayDate: todayStr,
     page,
     totalPages: Math.ceil(total / pageSize),
   };
 }
 
 /**
- * Dispatches a single staged notification with JIT conflict protection.
+ * Dispatches a single staged notification with Outdated-Case & JIT conflict protections.
  * Works via Direct Bridge if configured, or queues for instant Cloud-Sync pickup by `wa-bridge`.
  */
 export async function sendSingleWhatsAppNotificationAction(notificationId: string) {
   const session = await getAuthSession();
   const notification = await prisma.whatsAppNotification.findUnique({
     where: { id: notificationId },
-    include: { student: true, class: true },
+    include: {
+      student: true,
+      class: true,
+      lesson: { select: { startsAt: true } },
+    },
   });
 
   if (!notification) {
@@ -468,6 +568,45 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
 
   if (!notification.recipientPhone) {
     return { success: false, message: "Aucun numéro WhatsApp associé" };
+  }
+
+  // Conflict Protection 0A: Suspended / Inactive Student Guard
+  const isActiveStudent = await isStudentActiveForWhatsApp(
+    notification.studentId,
+    notification.classId
+  );
+  if (!isActiveStudent) {
+    await prisma.whatsAppNotification.update({
+      where: { id: notificationId },
+      data: {
+        status: "DISMISSED",
+        errorMessage: "Élève suspendu ou inactif / التلميذ موقوف أو غير نشط",
+      },
+    });
+    revalidatePath("/list/whatsapp-queue");
+    return {
+      success: false,
+      revoked: true,
+      message: "Envoi bloqué : l'élève est suspendu ou inactif dans ce groupe.",
+    };
+  }
+
+  // Conflict Protection 0B: Outdated Case Guard (never send alerts for past days/lessons)
+  const outdatedReason = getOutdatedNotificationReason(notification);
+  if (outdatedReason) {
+    await prisma.whatsAppNotification.update({
+      where: { id: notificationId },
+      data: {
+        status: "DISMISSED",
+        errorMessage: outdatedReason,
+      },
+    });
+    revalidatePath("/list/whatsapp-queue");
+    return {
+      success: false,
+      revoked: true,
+      message: `Envoi bloqué (${outdatedReason})`,
+    };
   }
 
   // Conflict Protection 1: JIT Payment check for credit alerts
@@ -596,14 +735,26 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
 }
 
 /**
- * Bulk dispatches all PENDING_MANUAL notifications for a specific branch.
- * Queues atomically so Vercel never times out even on large batches, while
- * `wa-bridge` spaces messages 4-8s apart for Anti-Ban protection.
+ * Bulk dispatches non-outdated PENDING_MANUAL notifications for a specific branch & day (default: Today).
+ * Optionally scoped to a specific group (`classId`). Never blasts outdated cases from previous days.
  */
-export async function sendAllPendingBranchAction(branchId: number) {
+export async function sendAllPendingBranchAction(
+  branchId: number,
+  options?: { date?: string; classId?: number | "ALL" }
+) {
   const session = await getAuthSession();
   if (!session.isOwner && !session.branchIds.includes(branchId)) {
     return { success: false, message: "Accès non autorisé pour ce siège" };
+  }
+
+  const todayStr = getAlgiersTodayDateString();
+  const requestedDate = options?.date && options.date !== "ALL" ? options.date : todayStr;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(requestedDate) && requestedDate < todayStr) {
+    return {
+      success: false,
+      message:
+        "Envoi groupé bloqué : impossible d'envoyer des notifications d'une journée passée / لا يمكن إرسال تنبيهات يوم سابق.",
+    };
   }
 
   const bridgeState = await readSyncedBridgeState();
@@ -624,23 +775,61 @@ export async function sendAllPendingBranchAction(branchId: number) {
     }
   }
 
+  const { startUtc, endUtc } = getAlgiersDayBounds(requestedDate);
+  const classFilter =
+    options?.classId && options.classId !== "ALL" && Number(options.classId) > 0
+      ? { classId: Number(options.classId) }
+      : {};
+
   const pending = await prisma.whatsAppNotification.findMany({
     where: {
       branchId,
+      ...classFilter,
+      createdAt: { gte: startUtc, lte: endUtc },
       status: "PENDING_MANUAL",
       recipientPhone: { not: null },
+    },
+    include: {
+      lesson: { select: { startsAt: true } },
     },
     take: 50,
   });
 
   if (pending.length === 0) {
-    return { success: true, count: 0, message: "Aucune notification en attente." };
+    return { success: true, count: 0, message: "Aucune notification en attente pour cette journée." };
   }
 
   let queuedCount = 0;
   let revokedCount = 0;
+  let expiredCount = 0;
 
   for (const notif of pending) {
+    const isActiveStudent = await isStudentActiveForWhatsApp(notif.studentId, notif.classId);
+    if (!isActiveStudent) {
+      await prisma.whatsAppNotification.update({
+        where: { id: notif.id },
+        data: {
+          status: "DISMISSED",
+          errorMessage: "Élève suspendu ou inactif / التلميذ موقوف أو غير نشط",
+        },
+      });
+      expiredCount++;
+      continue;
+    }
+
+    const outdatedReason = getOutdatedNotificationReason(notif);
+    if (outdatedReason) {
+      await prisma.whatsAppNotification.update({
+        where: { id: notif.id },
+        data: {
+          status: "DISMISSED",
+          errorMessage: outdatedReason,
+        },
+      });
+      expiredCount++;
+      continue;
+    }
+
     if (
       notif.triggerType === "CREDIT_ZERO_INSTANT" ||
       notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H"
@@ -672,12 +861,14 @@ export async function sendAllPendingBranchAction(branchId: number) {
   }
 
   revalidatePath("/list/whatsapp-queue");
+  const expiredSuffix = expiredCount > 0 ? `, ${expiredCount} expiré(s) ignoré(s)` : "";
   return {
     success: true,
     sentCount: queuedCount,
     revokedCount,
+    expiredCount,
     failedCount: 0,
-    message: `Envoi lancé : ${queuedCount} message(s) en cours d'expédition automatique (espacés de 4 à 8s), ${revokedCount} annulé(s) car déjà payé(s).`,
+    message: `Envoi lancé : ${queuedCount} message(s) en cours d'expédition automatique (espacés de 4 à 8s), ${revokedCount} annulé(s) car déjà payé(s)${expiredSuffix}.`,
   };
 }
 

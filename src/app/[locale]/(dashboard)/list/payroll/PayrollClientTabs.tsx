@@ -23,7 +23,7 @@ import {
   normalizeOutcomeFundingSource,
   type OutcomeFundingSource,
 } from "@/lib/financeConstants";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/Card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FormField, Input, Select } from "@/components/ui/FormField";
@@ -652,11 +652,6 @@ export default function PayrollClientTabs({
                     </span>
                   )}
                 </div>
-                <CardDescription className="text-form-helper text-muted mt-1">
-                  {locale === "ar"
-                    ? "كشوف الرواتب المؤكدة حسب تاريخ الدفع والمسودات ضمن الفترة المحددة."
-                    : "Fiches confirmées selon leur date de paiement et brouillons de la période sélectionnée."}
-                </CardDescription>
               </div>
 
               {/* Master Accumulated Owner Report Print Button */}
@@ -922,7 +917,7 @@ export default function PayrollClientTabs({
                   emptyDescription={
                     searchTeacher || periodFilterStart || periodFilterEnd
                       ? (locale === "ar" ? "لا توجد كشوف رواتب مطابقة للتصفية الحالية." : "Aucune fiche de paie ne correspond aux filtres.")
-                      : t("noPayslipsYetDesc")
+                      : ""
                   }
                 />
               </div>
@@ -933,7 +928,7 @@ export default function PayrollClientTabs({
                   <div className="p-6 text-center text-muted bg-surface-subtle rounded-xl border border-dashed border-border text-xs">
                     {searchTeacher || periodFilterStart || periodFilterEnd
                       ? (locale === "ar" ? "لا توجد كشوف مطابقة للتصفية." : "Aucune fiche ne correspond aux filtres.")
-                      : t("noPayslipsYetDesc")}
+                      : t("noPayslipsYetTitle")}
                   </div>
                 ) : (
                   filteredPayslips.map((p) => {
@@ -1147,9 +1142,6 @@ export default function PayrollClientTabs({
                   <CardTitle className="text-section-title font-bold text-gray-900">
                     {t("branchComparisonTitle")}
                   </CardTitle>
-                  <CardDescription className="text-form-helper text-muted">
-                    {t("branchComparisonDesc")}
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="p-5">
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -1234,9 +1226,6 @@ export default function PayrollClientTabs({
                   <CardTitle className="text-section-title font-bold text-gray-900">
                     {t("recordSalaryAdvanceTitle")}
                   </CardTitle>
-                  <CardDescription className="text-form-helper text-muted">
-                    {t("recordSalaryAdvanceDesc")}
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="p-5">
                   <form onSubmit={handleCreateSalaryAdvance} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
@@ -1396,7 +1385,7 @@ export default function PayrollClientTabs({
                       </tr>
                     )}
                     emptyTitle={t("noAdvancesTitle")}
-                    emptyDescription={t("noAdvancesDesc")}
+                    emptyDescription=""
                   />
                 </CardContent>
               </Card>
@@ -1418,9 +1407,6 @@ export default function PayrollClientTabs({
                   <CardTitle className="text-section-title font-bold text-gray-900">
                     {t("recordNewPhotocopyTitle")}
                   </CardTitle>
-                  <CardDescription className="text-form-helper text-muted">
-                    {t("recordNewPhotocopyDesc")}
-                  </CardDescription>
                 </CardHeader>
                 <CardContent className="p-5">
                   <form onSubmit={handleCreatePhotocopyCharge} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4 items-end">
@@ -1624,9 +1610,6 @@ export default function PayrollClientTabs({
               <Edit2 className="w-5 h-5 text-primary" />
               <span>{locale === "ar" ? "تعديل تسبيق مالي لأستاذ" : "Modifier l'avance sur salaire"}</span>
             </h3>
-            <p className="text-xs text-muted mb-4">
-              {locale === "ar" ? "تحديث بيانات التسبيق المالي المسجل للأستاذ." : "Mettre à jour les détails de l'avance accordée à l'enseignant."}
-            </p>
 
             <form onSubmit={handleUpdateSalaryAdvance} className="flex flex-col gap-4">
               <FormField label={`${t("teacher")}:`}>
@@ -1737,9 +1720,6 @@ export default function PayrollClientTabs({
               <Edit2 className="w-5 h-5 text-amber-600" />
               <span>{locale === "ar" ? "تعديل تكلفة النسخ" : "Modifier la charge de photocopie"}</span>
             </h3>
-            <p className="text-xs text-muted mb-4">
-              {locale === "ar" ? "تحديث بيانات تكلفة النسخ المسجلة للأستاذ." : "Mettre à jour les détails de la charge de photocopie de l'enseignant."}
-            </p>
 
             <form onSubmit={handleUpdatePhotocopyCharge} className="flex flex-col gap-4">
               <FormField label={`${t("teacher")}:`}>
@@ -1877,9 +1857,6 @@ export default function PayrollClientTabs({
               <CardTitle className="text-section-title font-bold text-gray-900">
                 {t("configureTeacherRatesTitle")}
               </CardTitle>
-              <CardDescription className="text-form-helper text-muted">
-                {t("configureTeacherRatesDesc")}
-              </CardDescription>
             </CardHeader>
             <CardContent className="p-5">
               <form onSubmit={handleSaveRates} className="space-y-5">
@@ -1918,7 +1895,6 @@ export default function PayrollClientTabs({
 
                   <FormField
                     label={t("generalRatePerSessionLabel")}
-                    helperText={t("generalRateHelper")}
                   >
                     <Input
                       type="number"
@@ -1931,7 +1907,6 @@ export default function PayrollClientTabs({
 
                   <FormField
                     label={t("orFixedMonthlySalary")}
-                    helperText={t("fixedMonthlyHelper")}
                   >
                     <Input
                       type="number"
@@ -2038,7 +2013,7 @@ export default function PayrollClientTabs({
                   </tr>
                 )}
                 emptyTitle={t("noTeachersTitle")}
-                emptyDescription={t("noTeachersDesc")}
+                emptyDescription=""
               />
             </CardContent>
           </Card>

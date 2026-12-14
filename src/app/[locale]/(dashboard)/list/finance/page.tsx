@@ -699,9 +699,6 @@ export default async function FinancePage(props: PageProps) {
                 {t("ownerOnlyBadge")}
               </Badge>
             </div>
-            <p className="text-form-helper text-muted mt-0.5">
-              {t("financeSubtitle")}
-            </p>
           </div>
         </div>
 
@@ -822,7 +819,6 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1">{t("turnoverDesc")}</p>
             {hasRevenueAdjustments && (
               <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
                 <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
@@ -871,7 +867,6 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-danger-soft whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1">{t("totalExpensesDesc")}</p>
             {(totalOperatingCashout > 0 || totalCaisseNoireOutcomes > 0) && (
               <div className="hidden sm:flex flex-wrap gap-1.5 mt-2">
                 {(["SCHOOL_MONTH_BENEFICE", "INSCRIPTION_FEES"] as const)
@@ -928,33 +923,32 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1 sm:hidden">{t("netProfitDesc")}</p>
-            <p className="hidden sm:block text-form-helper text-muted mt-1">
-              {treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0
-                ? isAr
-                  ? "المتبقي في خزينة المدرسة بعد التحويلات"
-                  : "Reste en caisse école (après transferts CN)"
-                : t("netProfitDesc")}
-            </p>
             {(treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0) && (
-              <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
-                <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
-                  {isAr ? "قبل التحويل:" : "Avant transfert:"}{" "}
-                  {Math.round(operatingProfitBeforeTransfers).toLocaleString(numLocale)}
-                </span>
-                {treasurySummary.transferredToCaisseNoire > 0 && (
-                  <span className="px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200">
-                    {isAr ? "→ الصندوق الأسود:" : "→ Caisse Noire:"} -
-                    {Math.round(treasurySummary.transferredToCaisseNoire).toLocaleString(numLocale)}
+              <>
+                <p className="hidden sm:block text-form-helper text-muted mt-1">
+                  {isAr
+                    ? "المتبقي في خزينة المدرسة بعد التحويلات"
+                    : "Reste en caisse école (après transferts CN)"}
+                </p>
+                <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
+                  <span className="px-1.5 py-0.5 rounded border bg-slate-50 text-slate-700 border-slate-200">
+                    {isAr ? "قبل التحويل:" : "Avant transfert:"}{" "}
+                    {Math.round(operatingProfitBeforeTransfers).toLocaleString(numLocale)}
                   </span>
-                )}
-                {treasurySummary.transferredFromCaisseNoire > 0 && (
-                  <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
-                    {isAr ? "← الصندوق الأسود:" : "← Caisse Noire:"} +
-                    {Math.round(treasurySummary.transferredFromCaisseNoire).toLocaleString(numLocale)}
-                  </span>
-                )}
-              </div>
+                  {treasurySummary.transferredToCaisseNoire > 0 && (
+                    <span className="px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200">
+                      {isAr ? "→ الصندوق الأسود:" : "→ Caisse Noire:"} -
+                      {Math.round(treasurySummary.transferredToCaisseNoire).toLocaleString(numLocale)}
+                    </span>
+                  )}
+                  {treasurySummary.transferredFromCaisseNoire > 0 && (
+                    <span className="px-1.5 py-0.5 rounded border bg-emerald-50 text-emerald-700 border-emerald-200">
+                      {isAr ? "← الصندوق الأسود:" : "← Caisse Noire:"} +
+                      {Math.round(treasurySummary.transferredFromCaisseNoire).toLocaleString(numLocale)}
+                    </span>
+                  )}
+                </div>
+              </>
             )}
           </div>
         </Card>
@@ -986,7 +980,6 @@ export default async function FinancePage(props: PageProps) {
               </span>
               <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
-            <p className="text-form-helper text-muted mt-1 sm:hidden">{t("caisseNoireDesc")}</p>
             <p className="hidden sm:block text-form-helper text-muted mt-1">
               {isAr
                 ? `الرصيد التراكمي الفعلي (صافي الفترة: ${cnPeriodNet >= 0 ? "+" : ""}${Math.round(cnPeriodNet).toLocaleString(numLocale)})`

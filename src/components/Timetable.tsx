@@ -524,41 +524,6 @@ const Timetable = ({
 
   return (
     <div className="bg-white p-3 sm:p-4 rounded-xl shadow-sm border border-gray-100 max-w-full overflow-hidden">
-      {/* Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4 p-2.5 bg-gray-50 rounded-lg border border-gray-200 text-xs">
-        <span className="font-semibold text-gray-700">{t("legendTitle")}</span>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-blue-100 border border-blue-400 inline-block"></span>
-            <span className="text-blue-950 font-medium">{t("legend.regular")}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-purple-100 border-2 border-purple-500 inline-block"></span>
-            <span className="text-purple-950 font-medium">{t("legend.extra")}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-amber-100 border-2 border-amber-500 inline-block"></span>
-            <span className="text-amber-950 font-medium">{t("legend.catchUp")}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-emerald-100 border-2 border-emerald-500 inline-block"></span>
-            <span className="text-emerald-950 font-medium">{t("legend.free")}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-teal-100 border-2 border-teal-500 inline-block"></span>
-            <span className="text-teal-950 font-medium">{t("legend.formation")}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-rose-100 border-2 border-rose-500 inline-block"></span>
-            <span className="text-rose-950 font-medium">{t("legend.workshop")}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded bg-rose-200 border-2 border-rose-600 inline-block"></span>
-            <span className="text-rose-950 font-medium">{t("legend.teacherAbsent")}</span>
-          </div>
-        </div>
-      </div>
-
       {/* Mobile Controls & Day Selector */}
       <div className="md:hidden mb-4 space-y-3">
         {/* Toggle Day Agenda vs Full Week Grid */}
@@ -762,14 +727,6 @@ const Timetable = ({
                           <ClipboardList className="w-3.5 h-3.5" />
                           <span>{t("takeAttendance")}</span>
                         </Link>
-                      </div>
-                    )}
-
-                    {isClickable && (
-                      <div className="text-right pt-0.5">
-                        <span className="text-[11px] text-blue-600 font-semibold">
-                          {t("clickToEdit")}
-                        </span>
                       </div>
                     )}
                   </div>

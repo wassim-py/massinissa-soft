@@ -29,8 +29,6 @@ import {
   BookOpen,
   DoorOpen,
   Calendar,
-  HelpCircle,
-  Info,
   Trash2,
   ChevronUp,
   Sparkles,
@@ -2458,11 +2456,6 @@ export default function BiometricMonitorProvider({
                             <Link
                               href={`/list/students/${alert.studentId}`}
                               className="flex items-center gap-1.5 min-w-0 truncate hover:text-blue-600 hover:underline cursor-pointer transition-colors"
-                              title={
-                                isAr
-                                  ? "فتح الملف الشخصي للتلميذ"
-                                  : "Ouvrir le profil de l'étudiant"
-                              }
                             >
                               <User className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                               <span className="truncate">{alert.studentName}</span>
@@ -2603,11 +2596,6 @@ export default function BiometricMonitorProvider({
                           <Link
                             href={`/list/students/${alert.studentId}`}
                             className="flex items-center gap-1.5 min-w-0 truncate hover:text-blue-600 hover:underline cursor-pointer transition-colors"
-                            title={
-                              isAr
-                                ? "فتح الملف الشخصي للتلميذ"
-                                : "Ouvrir le profil de l'étudiant"
-                            }
                           >
                             <User className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                             <span className="truncate">{alert.studentName}</span>
@@ -2651,11 +2639,6 @@ export default function BiometricMonitorProvider({
                         />
                       </div>
 
-                      <p className="text-gray-600">
-                        {isAr
-                          ? "التلميذ غير مسجل في أي فوج يدرس في هذا التوقيت."
-                          : "Inscrit dans aucun groupe ayant cours dans ce créneau."}
-                      </p>
                       {alert.nextLessonInfo &&
                         !alert.nextLessonInfo.startsWith("INSC_") && (
                           <div className="flex items-center gap-1.5 text-amber-800 bg-amber-50/80 border border-amber-200/70 rounded-md px-2.5 py-1.5 font-medium">
@@ -2837,24 +2820,6 @@ export default function BiometricMonitorProvider({
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <div className="space-y-1.5 text-xs text-gray-600">
-                    <div className="flex items-start gap-1.5 font-medium text-gray-800">
-                      <HelpCircle className="w-3.5 h-3.5 text-red-500 shrink-0 mt-0.5" />
-                      <span>
-                        {isAr
-                          ? "البصمة غير مسجلة في النظام أو لم توضع بشكل صحيح على القارئ."
-                          : "Doigt non enregistré ou mal positionné sur le lecteur K50 Pro."}
-                      </span>
-                    </div>
-                    <div className="flex items-start gap-1.5 text-gray-500 text-[11px]">
-                      <Info className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
-                      <span>
-                        {isAr
-                          ? "إذا كان التلميذ جديداً، يرجى تسجيل بصمته من استمارة التلميذ."
-                          : "Si l'étudiant est nouveau, enregistrez son empreinte depuis sa fiche."}
-                      </span>
-                    </div>
-                  </div>
                 </div>
               )}
             </div>
@@ -2901,11 +2866,6 @@ export default function BiometricMonitorProvider({
                   onClick={handleSyncK50Devices}
                   disabled={isSyncingK50}
                   className="px-2.5 py-1.5 rounded-md border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-blue-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
-                  title={
-                    isAr
-                      ? "مزامنة جميع البصمات مع أجهزة الفروع الأخرى"
-                      : "Synchroniser toutes les empreintes avec les lecteurs K50 des autres branches"
-                  }
                 >
                   <RefreshCw
                     className={`w-3.5 h-3.5 text-blue-600 ${
@@ -3164,11 +3124,6 @@ export default function BiometricMonitorProvider({
                               href={`/list/students/${scan.studentId}`}
                               onClick={() => setIsDrawerOpen(false)}
                               className="flex items-center gap-1.5 min-w-0 truncate hover:text-blue-600 hover:underline cursor-pointer transition-colors"
-                              title={
-                                isAr
-                                  ? "فتح الملف الشخصي للتلميذ"
-                                  : "Ouvrir le profil de l'étudiant"
-                              }
                             >
                               <User className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                               <span className="truncate">{scan.studentName}</span>
@@ -3393,14 +3348,14 @@ export default function BiometricMonitorProvider({
                 <div>
                   <label className="block font-semibold text-gray-700 mb-1">
                     {isAr
-                      ? "1. الحصة الفائتة المراد تعويضها :"
-                      : "1. Séance manquée à rattraper :"}
+                      ? "الحصة الفائتة المراد تعويضها :"
+                      : "Séance manquée à rattraper :"}
                   </label>
                   {catchUpOptions.uncaughtMissedLessons.length === 0 ? (
                     <p className="p-2.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800">
                       {isAr
-                        ? "لا توجد غيابات سابقة مسجلة لهذا التلميذ."
-                        : "Aucune absence non rattrapée trouvée pour cet étudiant."}
+                        ? "لا توجد غيابات سابقة."
+                        : "Aucune absence."}
                     </p>
                   ) : (
                     <select
@@ -3422,14 +3377,14 @@ export default function BiometricMonitorProvider({
                 <div>
                   <label className="block font-semibold text-gray-700 mb-1">
                     {isAr
-                      ? "2. الفوج الحالي الحاضر فيه الآن :"
-                      : "2. Séance actuelle d'accueil :"}
+                      ? "الفوج الحالي :"
+                      : "Séance d'accueil :"}
                   </label>
                   {catchUpOptions.activeBranchLessons.length === 0 ? (
                     <p className="p-2.5 rounded-md bg-gray-100 border border-gray-200 text-gray-600">
                       {isAr
-                        ? "لا توجد حصص جارية حالياً في هذا الفرع."
-                        : "Aucune séance active dans ce siège en ce moment."}
+                        ? "لا توجد حصص جارية حالياً."
+                        : "Aucune séance active."}
                     </p>
                   ) : (
                     <select
