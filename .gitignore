@@ -55,3 +55,7 @@ wa-bridge/package-lock.json
 wa-bridge/wa-session/
 wa-bridge/wa_bridge_config.json
 wa-bridge/*.log
+
+# figma plugin
+figma-classty-plugin/
+

@@ -795,29 +795,29 @@ export default async function FinancePage(props: PageProps) {
       />
 
       {/* Top 4 KPI Cards (Strictly Date-Range & Branch Synchronized) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Revenu Net */}
-        <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2">
+        <Card className="p-3.5 sm:p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
+          <div className="flex items-start sm:items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex flex-col min-w-0">
-              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+              <span className="text-[11px] sm:text-xs font-semibold text-muted uppercase tracking-wide sm:tracking-wider leading-snug">
                 {t("netRevenueCardTitle")}
               </span>
               <span className="hidden sm:block text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-5 h-5" />
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-blue-50 text-blue-700 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <div className="mt-4 min-w-0">
+          <div className="mt-3 sm:mt-4 min-w-0">
             <div
               dir="ltr"
-              className="inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono text-gray-900 tabular-nums"
+              className="inline-flex flex-wrap items-baseline gap-x-1 sm:gap-x-1.5 leading-tight max-w-full font-bold font-mono text-gray-900 tabular-nums"
             >
-              <span className="text-xl xl:text-2xl whitespace-nowrap">
+              <span className="text-base sm:text-xl xl:text-2xl whitespace-nowrap">
                 {Math.round(netRevenueSum).toLocaleString(numLocale)}
               </span>
-              <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
+              <span className="text-[10px] sm:text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
             {hasRevenueAdjustments && (
               <div className="hidden sm:flex flex-wrap gap-1.5 mt-2 text-[10px] font-mono">
@@ -845,27 +845,27 @@ export default async function FinancePage(props: PageProps) {
         </Card>
 
         {/* Card 2: Dépenses Totales (École — Operating Cashouts) */}
-        <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2">
+        <Card className="p-3.5 sm:p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
+          <div className="flex items-start sm:items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex flex-col min-w-0">
-              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+              <span className="text-[11px] sm:text-xs font-semibold text-muted uppercase tracking-wide sm:tracking-wider leading-snug">
                 {t("totalExpensesLabel")}
               </span>
               <span className="hidden sm:block text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-danger-light/50 text-danger flex items-center justify-center shrink-0">
-              <TrendingDown className="w-5 h-5" />
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-danger-light/50 text-danger flex items-center justify-center shrink-0">
+              <TrendingDown className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <div className="mt-4 min-w-0">
+          <div className="mt-3 sm:mt-4 min-w-0">
             <div
               dir="ltr"
-              className="inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono text-danger tabular-nums"
+              className="inline-flex flex-wrap items-baseline gap-x-1 sm:gap-x-1.5 leading-tight max-w-full font-bold font-mono text-danger tabular-nums"
             >
-              <span className="text-xl xl:text-2xl whitespace-nowrap">
+              <span className="text-base sm:text-xl xl:text-2xl whitespace-nowrap">
                 - {Math.round(totalOperatingCashout).toLocaleString(numLocale)}
               </span>
-              <span className="text-xs font-normal text-danger-soft whitespace-nowrap">{t("currency")}</span>
+              <span className="text-[10px] sm:text-xs font-normal text-danger-soft whitespace-nowrap">{t("currency")}</span>
             </div>
             {(totalOperatingCashout > 0 || totalCaisseNoireOutcomes > 0) && (
               <div className="hidden sm:flex flex-wrap gap-1.5 mt-2">
@@ -901,27 +901,27 @@ export default async function FinancePage(props: PageProps) {
         </Card>
 
         {/* Card 3: Bénéfice Net / Reste en Caisse École (after transfers to Caisse Noire) */}
-        <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2">
+        <Card className="p-3.5 sm:p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
+          <div className="flex items-start sm:items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex flex-col min-w-0">
-              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+              <span className="text-[11px] sm:text-xs font-semibold text-muted uppercase tracking-wide sm:tracking-wider leading-snug">
                 {t("netProfit")}
               </span>
               <span className="hidden sm:block text-[10px] font-mono text-muted">{periodRangeLabel}</span>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-success-light/50 text-success flex items-center justify-center shrink-0">
-              <Coins className="w-5 h-5" />
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-success-light/50 text-success flex items-center justify-center shrink-0">
+              <Coins className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <div className="mt-4 min-w-0">
+          <div className="mt-3 sm:mt-4 min-w-0">
             <div
               dir="ltr"
-              className={`inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${netProfitSum >= 0 ? "text-success-text" : "text-danger"}`}
+              className={`inline-flex flex-wrap items-baseline gap-x-1 sm:gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${netProfitSum >= 0 ? "text-success-text" : "text-danger"}`}
             >
-              <span className="text-xl xl:text-2xl whitespace-nowrap">
+              <span className="text-base sm:text-xl xl:text-2xl whitespace-nowrap">
                 {Math.round(netProfitSum).toLocaleString(numLocale)}
               </span>
-              <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
+              <span className="text-[10px] sm:text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
             {(treasurySummary.transferredToCaisseNoire > 0 || treasurySummary.transferredFromCaisseNoire > 0) && (
               <>
@@ -954,31 +954,31 @@ export default async function FinancePage(props: PageProps) {
         </Card>
 
         {/* Card 4: Caisse Noire (Cumulative Running Balance as of dateTo + Period Movement Pills) */}
-        <Card className="p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2">
+        <Card className="p-3.5 sm:p-5 border-border/80 shadow-xs bg-surface flex flex-col justify-between min-w-0 overflow-hidden">
+          <div className="flex items-start sm:items-center justify-between gap-1.5 sm:gap-2">
             <div className="flex flex-col min-w-0">
-              <span className="text-xs font-semibold text-muted uppercase tracking-wider">
+              <span className="text-[11px] sm:text-xs font-semibold text-muted uppercase tracking-wide sm:tracking-wider leading-snug">
                 {t("caisseNoireBalance")}
               </span>
               <span className="hidden sm:block text-[10px] font-mono text-muted">
                 {isAr ? `إلى غاية ${periodDateToStr}` : `Au ${periodDateToStr}`}
               </span>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-              <Wallet className="w-5 h-5" />
+            <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+              <Wallet className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
           </div>
-          <div className="mt-4 min-w-0">
+          <div className="mt-3 sm:mt-4 min-w-0">
             <div
               dir="ltr"
-              className={`inline-flex flex-wrap items-baseline gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${
+              className={`inline-flex flex-wrap items-baseline gap-x-1 sm:gap-x-1.5 leading-tight max-w-full font-bold font-mono tabular-nums ${
                 cnEndingBalance < 0 ? "text-danger" : "text-gray-900"
               }`}
             >
-              <span className="text-xl xl:text-2xl whitespace-nowrap">
+              <span className="text-base sm:text-xl xl:text-2xl whitespace-nowrap">
                 {Math.round(cnEndingBalance).toLocaleString(numLocale)}
               </span>
-              <span className="text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
+              <span className="text-[10px] sm:text-xs font-normal text-muted whitespace-nowrap">{t("currency")}</span>
             </div>
             <p className="hidden sm:block text-form-helper text-muted mt-1">
               {isAr
