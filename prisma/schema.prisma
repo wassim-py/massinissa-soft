@@ -995,6 +995,8 @@ enum WhatsAppTriggerType {
   SPECIAL_LESSON_NEW
   SPECIAL_LESSON_UPDATE
   SPECIAL_LESSON_CANCELLED
+  TEACHER_ABSENT
+  TEACHER_ABSENT_RESTORED
 }
 
 enum WhatsAppRecipientType {
@@ -1027,22 +1029,26 @@ model WhatsAppConfig {
   batteryLevel               Int?
   lastConnectedAt            DateTime?
   lastDisconnectedAt         DateTime?
-  enableAbsenceTrigger       Boolean      @default(true)
-  enableCreditZeroTrigger    Boolean      @default(true)
-  enablePreLesson24hTrigger  Boolean      @default(true)
-  enableSpecialLessonTrigger Boolean      @default(true)
-  templateAbsenceAr          String?      @db.Text
-  templateAbsenceFr          String?      @db.Text
-  templateAbsenceCorrectedAr String?      @db.Text
-  templateCreditZeroAr       String?      @db.Text
-  templateCreditZeroFr       String?      @db.Text
-  templatePreLesson24hAr     String?      @db.Text
-  templatePreLesson24hFr     String?      @db.Text
-  templateSpecialLessonNewAr String?      @db.Text
-  templateSpecialLessonUpdAr String?      @db.Text
-  templateSpecialLessonCanAr String?      @db.Text
-  minIntervalSeconds         Int          @default(4)
-  maxIntervalSeconds         Int          @default(8)
+  enableAbsenceTrigger            Boolean      @default(true)
+  enableCreditZeroTrigger         Boolean      @default(true)
+  enablePreLesson24hTrigger       Boolean      @default(true)
+  enableSpecialLessonTrigger      Boolean      @default(true)
+  enableTeacherAbsentTrigger      Boolean      @default(true)
+  templateAbsenceAr               String?      @db.Text
+  templateAbsenceFr               String?      @db.Text
+  templateAbsenceCorrectedAr      String?      @db.Text
+  templateCreditZeroAr            String?      @db.Text
+  templateCreditZeroFr            String?      @db.Text
+  templatePreLesson24hAr          String?      @db.Text
+  templatePreLesson24hFr          String?      @db.Text
+  templateSpecialLessonNewAr      String?      @db.Text
+  templateSpecialLessonUpdAr      String?      @db.Text
+  templateSpecialLessonCanAr      String?      @db.Text
+  templateTeacherAbsentAr         String?      @db.Text
+  templateTeacherAbsentFr         String?      @db.Text
+  templateTeacherAbsentRestoredAr String?      @db.Text
+  minIntervalSeconds              Int          @default(20)
+  maxIntervalSeconds              Int          @default(40)
   quietHoursEnabled          Boolean      @default(true)
   quietHoursStart            String       @default("22:00")
   quietHoursEnd              String       @default("08:00")

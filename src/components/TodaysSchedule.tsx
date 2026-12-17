@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { Prisma } from "@prisma/client";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { Sparkles } from "lucide-react";
 import { getTranslations, getLocale } from "next-intl/server";
 import { getAlgiersDateInfo, resolveRecurringLessonsForDate } from "@/lib/utils";
 import { ACTIVE_CLASS_WHERE, isClassInactive, isLessonVisibleForClassStatus } from "@/lib/classStatus";
@@ -43,43 +44,117 @@ const TodaysSchedule = async ({ studentId }: { studentId?: string }) => {
       }
     : { teacherId: targetUserId };
 
-  const candidateLessons = await prisma.lesson.findMany({
-    where: {
-      ...userCondition,
-      OR: [
-        {
-          startsAt: {
-            gte: startOfDay,
-            lte: endOfDay,
+  const [candidateLessons, todaysWorkshopSessions] = await Promise.all([
+    prisma.lesson.findMany({
+      where: {
+        ...userCondition,
+        OR: [
+          {
+            startsAt: {
+              gte: startOfDay,
+              lte: endOfDay,
+            },
+          },
+          {
+            isExtra: false,
+            isCatchUp: false,
+            isFree: false,
+            isSingleOccurrence: false,
+            class: ACTIVE_CLASS_WHERE,
+          },
+          {
+            isSingleOccurrence: true,
+            overridesDate: todayInfo.dateStr,
+          },
+        ],
+      },
+      include: {
+        class: true,
+        classroom: true,
+        teacher: true,
+      },
+      orderBy: {
+        startsAt: "asc",
+      },
+    }),
+    prisma.workshopSession.findMany({
+      where: {
+        OR: [
+          {
+            startsAt: {
+              gte: startOfDay,
+              lte: endOfDay,
+            },
+          },
+          {
+            AND: [
+              { startsAt: { lt: startOfDay } },
+              { endsAt: { gt: startOfDay } },
+            ],
+          },
+        ],
+        workshop: studentId
+          ? {
+              participants: {
+                some: {
+                  studentId,
+                  status: { notIn: ["SUSPENDED", "REFUNDED", "INACTIVE"] },
+                },
+              },
+            }
+          : {
+              teacherId: targetUserId,
+            },
+      },
+      include: {
+        workshop: {
+          include: {
+            teacher: true,
+            Branch: true,
           },
         },
-        {
-          isExtra: false,
-          isCatchUp: false,
-          isFree: false,
-          isSingleOccurrence: false,
-          class: ACTIVE_CLASS_WHERE,
-        },
-        {
-          isSingleOccurrence: true,
-          overridesDate: todayInfo.dateStr,
-        },
-      ],
-    },
-    include: {
-      class: true,
-      classroom: true,
-      teacher: true,
-    },
-    orderBy: {
-      startsAt: "asc",
-    },
-  });
+      },
+      orderBy: {
+        startsAt: "asc",
+      },
+    }),
+  ]);
 
   const todaysLessons = resolveRecurringLessonsForDate(
     candidateLessons.filter((l) => !isClassInactive(l.class)),
     now
   ).filter((l) => isLessonVisibleForClassStatus(l.endsAt, l.class));
+
+  type ScheduleEntry = {
+    key: string;
+    startsAt: Date;
+    endsAt: Date;
+    title: string;
+    roomOrBranch: string;
+    teacherName: string;
+    isWorkshop: boolean;
+  };
+
+  const scheduleEntries: ScheduleEntry[] = [
+    ...todaysLessons.map((lesson) => ({
+      key: `lesson-${lesson.id}`,
+      startsAt: new Date(lesson.startsAt),
+      endsAt: new Date(lesson.endsAt),
+      title: lesson.class.name,
+      roomOrBranch: lesson.classroom?.name || t("withoutRoom"),
+      teacherName: lesson.teacher.name,
+      isWorkshop: false,
+    })),
+    ...todaysWorkshopSessions.map((ws) => ({
+      key: `ws-${ws.id}`,
+      startsAt: new Date(ws.startsAt),
+      endsAt: new Date(ws.endsAt),
+      title: ws.workshop.title,
+      roomOrBranch: ws.workshop.Branch?.name || t("withoutRoom"),
+      teacherName: ws.workshop.teacher?.name || ws.workshop.guestTeacher || "—",
+      isWorkshop: true,
+    })),
+  ].sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
 
   return (
     <Card className="p-6 h-full font-sans">
@@ -97,21 +172,25 @@ const TodaysSchedule = async ({ studentId }: { studentId?: string }) => {
         </Badge>
       </div>
       <div className="space-y-3">
-        {todaysLessons.length > 0 ? (
-          todaysLessons.map((lesson) => {
-            const startTime = new Date(lesson.startsAt).toLocaleTimeString(
+        {scheduleEntries.length > 0 ? (
+          scheduleEntries.map((entry) => {
+            const startTime = entry.startsAt.toLocaleTimeString(
               "en-GB",
               { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Algiers" }
             );
-            const endTime = new Date(lesson.endsAt).toLocaleTimeString(
+            const endTime = entry.endsAt.toLocaleTimeString(
               "en-GB",
               { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Africa/Algiers" }
             );
 
             return (
               <div
-                key={lesson.id}
-                className="flex items-center gap-4 p-3 bg-surface-subtle rounded-xl border border-border"
+                key={entry.key}
+                className={`flex items-center gap-4 p-3 rounded-xl border ${
+                  entry.isWorkshop
+                    ? "bg-rose-50/40 border-rose-200/80"
+                    : "bg-surface-subtle border-border"
+                }`}
               >
                 <div className="w-20 text-center">
                   <p className="font-bold text-gray-900 text-sm">{startTime}</p>
@@ -119,18 +198,33 @@ const TodaysSchedule = async ({ studentId }: { studentId?: string }) => {
                 </div>
                 <div className="w-px bg-border self-stretch"></div>
                 <div className="flex-grow">
-                  <p className="font-bold text-gray-900 text-sm">{lesson.class.name}</p>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <p className="font-bold text-gray-900 text-sm">{entry.title}</p>
+                    {entry.isWorkshop && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] leading-4 font-bold rounded-full bg-rose-100 text-rose-800 border border-rose-300">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>{t("workshopBadge")}</span>
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-4 text-xs text-gray-600 mt-1">
                     <span>
-                      <strong className="text-gray-500">{t("room")}:</strong>{" "}
-                      {lesson.classroom?.name || t("withoutRoom")}
+                      <strong className="text-gray-500">
+                        {entry.isWorkshop
+                          ? locale === "ar"
+                            ? "الفرع"
+                            : "Siège"
+                          : t("room")}
+                        :
+                      </strong>{" "}
+                      {entry.roomOrBranch}
                     </span>
                     {studentId && (
                       <>
                         <span>|</span>
                         <span>
                           <strong className="text-gray-500">{t("teacher")}:</strong>{" "}
-                          {lesson.teacher.name}
+                          {entry.teacherName}
                         </span>
                       </>
                     )}

@@ -4,6 +4,7 @@ import {
   handleAttendanceWhatsAppTrigger,
   handleCreditZeroInstantTrigger,
   handleSpecialLessonWhatsAppTrigger,
+  handleTeacherAbsentWhatsAppTrigger,
 } from "./whatsappTriggers";
 import { verifyCreditIsStillZeroJit } from "./whatsappUtils";
 
@@ -2810,7 +2811,16 @@ export const toggleTeacherLessonAbsenceAction = async (input: {
       },
     });
 
+    if (Boolean(lesson.isTeacherAbsent) !== Boolean(input.isTeacherAbsent)) {
+      await handleTeacherAbsentWhatsAppTrigger({
+        lessonId: targetLessonId,
+        isTeacherAbsent: input.isTeacherAbsent,
+        adminId,
+      });
+    }
+
     safeRevalidatePath("/list/lessons");
+    safeRevalidatePath("/list/whatsapp-queue");
     safeRevalidatePath("/list/attendance");
     safeRevalidatePath(`/list/attendance/take/${targetLessonId}`);
     const affectedClassIds = new Set<number>();

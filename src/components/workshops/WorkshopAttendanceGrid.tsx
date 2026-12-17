@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { Link } from "@/i18n/navigation";
@@ -8,6 +8,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import WorkshopAttendanceForm from "@/components/forms/WorkshopAttendanceForm";
+import { matchesWorkshopParticipantSearch } from "@/lib/workshopSearch";
 import { ClipboardCheck, CheckCircle2, XCircle, HelpCircle, Search, Users, Check, X } from "lucide-react";
 
 export type WorkshopSessionItem = {
@@ -25,10 +26,12 @@ export type WorkshopSessionItem = {
 export type WorkshopParticipantItem = {
   id: number;
   studentId?: string | null;
+  globalNumber?: number | null;
   chairNumber?: number | null;
   gender?: string;
   name: string;
   phone?: string | null;
+  parentPhones?: string[];
 };
 
 export default function WorkshopAttendanceGrid({
@@ -36,6 +39,7 @@ export default function WorkshopAttendanceGrid({
   sessions,
   participants,
   canManageAttendance = true,
+  initialSessionId = null,
 }: {
   workshop: {
     id: number;
@@ -45,27 +49,43 @@ export default function WorkshopAttendanceGrid({
   sessions: WorkshopSessionItem[];
   participants: WorkshopParticipantItem[];
   canManageAttendance?: boolean;
+  initialSessionId?: number | null;
 }) {
   const t = useTranslations("workshops");
   const tAtt = useTranslations("attendance");
+  const tCommon = useTranslations("common");
   const locale = useLocale();
   const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedSessionForModal, setSelectedSessionForModal] = useState<WorkshopSessionItem | null>(null);
+  const [selectedSessionForModal, setSelectedSessionForModal] = useState<WorkshopSessionItem | null>(() => {
+    if (!canManageAttendance || !initialSessionId) return null;
+    return sessions.find((s) => s.id === initialSessionId) ?? null;
+  });
+  const handledInitialSessionRef = useRef<number | null>(
+    canManageAttendance && initialSessionId ? initialSessionId : null
+  );
+
+  useEffect(() => {
+    if (!canManageAttendance || !initialSessionId) return;
+    if (handledInitialSessionRef.current !== initialSessionId) {
+      const match = sessions.find((s) => s.id === initialSessionId);
+      if (match) {
+        handledInitialSessionRef.current = initialSessionId;
+        setSelectedSessionForModal(match);
+      }
+    }
+  }, [initialSessionId, sessions, canManageAttendance]);
 
   const dateLocale = locale === "ar" ? "ar-DZ" : "fr-DZ";
 
-  // Quick search filter
-  const filteredParticipants = participants.filter((p) => {
-    if (!searchQuery) return true;
-    const q = searchQuery.toLowerCase().trim();
-    return (
-      p.name.toLowerCase().includes(q) ||
-      (p.phone && p.phone.includes(q)) ||
-      (p.chairNumber && String(p.chairNumber).includes(q))
+  // Quick search filter (Arabic/Latin normalized, multi-word, chair #, #globalNumber, phones)
+  const filteredParticipants = useMemo(() => {
+    if (!searchQuery.trim()) return participants;
+    return participants.filter((p) =>
+      matchesWorkshopParticipantSearch(p, searchQuery)
     );
-  });
+  }, [participants, searchQuery]);
 
   // Calculate attendance map: studentId -> sessionId -> status
   const attendanceMap = new Map<string, Map<number, string>>();
@@ -103,24 +123,37 @@ export default function WorkshopAttendanceGrid({
         </div>
 
         {/* Search Input */}
-        <div className="relative min-w-[220px]">
-          <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={locale === "ar" ? "بحث برقم الكرسي أو الاسم..." : "Filtrer par nom ou N° chaise..."}
-            className="w-full ps-9 pe-8 py-1.5 text-xs bg-surface border border-border rounded-lg focus:outline-none focus:ring-1 focus:ring-primary text-gray-900 placeholder:text-muted"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery("")}
-              className="absolute end-2 top-1/2 -translate-y-1/2 text-muted hover:text-gray-700 p-0.5 rounded-md hover:bg-surface-subtle transition-colors cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          {searchQuery.trim() && (
+            <Badge variant="primary" size="sm" className="shrink-0">
+              {t("filteredParticipantsCount", {
+                shown: filteredParticipants.length,
+                total: totalParticipants,
+              })}
+            </Badge>
           )}
+          <div className="relative min-w-[240px] sm:min-w-[300px] flex-1 sm:flex-initial">
+            <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t("searchParticipantsPlaceholder")}
+              aria-label={t("searchParticipantsPlaceholder")}
+              className="w-full ps-9 pe-8 py-2 text-xs sm:text-sm bg-surface border border-border rounded-lg focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-gray-900 placeholder:text-muted transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute end-2 top-1/2 -translate-y-1/2 text-muted hover:text-gray-700 p-0.5 rounded-md hover:bg-surface-subtle transition-colors cursor-pointer"
+                title={tCommon("clearSearch")}
+                aria-label={tCommon("clearSearch")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -241,9 +274,17 @@ export default function WorkshopAttendanceGrid({
                             {participant.name}
                           </p>
                         )}
-                        {participant.phone && (
-                          <p className="text-[11px] text-muted font-mono" dir="ltr">
-                            {participant.phone}
+                        {(participant.globalNumber != null || participant.phone) && (
+                          <p className="text-[11px] text-muted font-mono flex items-center gap-1.5">
+                            {participant.globalNumber != null && (
+                              <span>#{participant.globalNumber}</span>
+                            )}
+                            {participant.globalNumber != null && participant.phone && (
+                              <span>•</span>
+                            )}
+                            {participant.phone && (
+                              <span dir="ltr">{participant.phone}</span>
+                            )}
                           </p>
                         )}
                       </div>
@@ -315,9 +356,24 @@ export default function WorkshopAttendanceGrid({
                   colSpan={sessions.length + 2}
                   className="text-center py-12 text-sm text-muted"
                 >
-                  {searchQuery
-                    ? (locale === "ar" ? "لم يتم العثور على أي مشارك يطابق البحث." : "Aucun participant ne correspond à la recherche.")
-                    : t("noParticipantsAdded")}
+                  {searchQuery.trim() ? (
+                    <div className="flex flex-col items-center gap-2">
+                      <p>
+                        {t("noParticipantsMatchingSearch", {
+                          query: searchQuery.trim(),
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                      >
+                        {tCommon("clearSearch")}
+                      </button>
+                    </div>
+                  ) : (
+                    t("noParticipantsAdded")
+                  )}
                 </td>
               </tr>
             )}
@@ -327,22 +383,39 @@ export default function WorkshopAttendanceGrid({
 
       {/* Attendance Taking Modal */}
       {selectedSessionForModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-          <div className="bg-surface rounded-2xl shadow-xl relative w-full max-w-lg overflow-hidden border border-border">
+        <div
+          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
+          onClick={() => setSelectedSessionForModal(null)}
+        >
+          <div
+            className="bg-surface rounded-2xl shadow-xl relative w-full max-w-xl max-h-[90vh] overflow-hidden border border-border"
+            onClick={(e) => e.stopPropagation()}
+          >
             <button
+              type="button"
               onClick={() => setSelectedSessionForModal(null)}
-              className="absolute top-4 end-4 text-muted hover:text-gray-900 p-1.5 rounded-lg hover:bg-surface-subtle z-10 transition-colors"
+              className="absolute top-4 end-4 text-muted hover:text-gray-900 p-1.5 rounded-lg hover:bg-surface-subtle z-10 transition-colors cursor-pointer"
             >
               <Image src="/close.png" alt="close" width={14} height={14} />
             </button>
             <WorkshopAttendanceForm
+              key={selectedSessionForModal.id}
               sessionId={selectedSessionForModal.id}
+              sessionInfo={{
+                startsAt: selectedSessionForModal.startsAt,
+                endsAt: selectedSessionForModal.endsAt,
+                sessionNumber:
+                  sessions.findIndex((s) => s.id === selectedSessionForModal.id) + 1 || undefined,
+              }}
               participants={participants.map((p) => ({
                 id: p.id,
                 studentId: p.studentId || "",
+                globalNumber: p.globalNumber ?? null,
                 gender: p.gender || "MALE",
                 chairNumber: p.chairNumber ?? null,
                 name: p.name,
+                phone: p.phone ?? null,
+                parentPhones: p.parentPhones || [],
                 workshopId: workshop.id,
                 totalPaid: 0 as any,
                 totalRefunded: 0 as any,

@@ -68,73 +68,130 @@ const AdminPage = async () => {
     Date.UTC(todayInfo.year, todayInfo.month - 1, todayInfo.day, 22, 59, 59, 999)
   );
 
-  // Stage 1: Lightweight metadata query for candidate lessons (no 7-level enrollment/voucher/attendance tree!)
-  const candidateLessons = await prisma.lesson.findMany({
-    where: {
-      OR: [
-        {
-          startsAt: {
-            gte: startOfToday,
-            lte: endOfToday,
+  // Stage 1: Lightweight metadata query for candidate lessons + today's Dawarat (Workshop) sessions in parallel
+  const [candidateLessons, todaysWorkshopSessions] = await Promise.all([
+    prisma.lesson.findMany({
+      where: {
+        OR: [
+          {
+            startsAt: {
+              gte: startOfToday,
+              lte: endOfToday,
+            },
+          },
+          {
+            isExtra: false,
+            isCatchUp: false,
+            isFree: false,
+            isSingleOccurrence: false,
+            class: ACTIVE_CLASS_WHERE,
+          },
+          {
+            isSingleOccurrence: true,
+            overridesDate: todayInfo.dateStr,
+          },
+        ],
+      },
+      select: {
+        id: true,
+        branchId: true,
+        classId: true,
+        teacherId: true,
+        startsAt: true,
+        endsAt: true,
+        isExtra: true,
+        isCatchUp: true,
+        isFree: true,
+        isTeacherAbsent: true,
+        recurrenceStartAt: true,
+        recurrenceEndAt: true,
+        isSingleOccurrence: true,
+        overridesDate: true,
+        overridesSlotKey: true,
+        classroom: {
+          select: { id: true, name: true, branchId: true },
+        },
+        class: {
+          select: {
+            id: true,
+            name: true,
+            branchId: true,
+            isCompleted: true,
+            completedAt: true,
+            isPaused: true,
+            pausedAt: true,
           },
         },
-        {
-          isExtra: false,
-          isCatchUp: false,
-          isFree: false,
-          isSingleOccurrence: false,
-          class: ACTIVE_CLASS_WHERE,
-        },
-        {
-          isSingleOccurrence: true,
-          overridesDate: todayInfo.dateStr,
-        },
-      ],
-    },
-    select: {
-      id: true,
-      branchId: true,
-      classId: true,
-      teacherId: true,
-      startsAt: true,
-      endsAt: true,
-      isExtra: true,
-      isCatchUp: true,
-      isFree: true,
-      isTeacherAbsent: true,
-      recurrenceStartAt: true,
-      recurrenceEndAt: true,
-      isSingleOccurrence: true,
-      overridesDate: true,
-      overridesSlotKey: true,
-      classroom: {
-        select: { id: true, name: true, branchId: true },
-      },
-      class: {
-        select: {
-          id: true,
-          name: true,
-          branchId: true,
-          isCompleted: true,
-          completedAt: true,
-          isPaused: true,
-          pausedAt: true,
-        },
-      },
-      teacher: {
-        select: {
-          id: true,
-          name: true,
-          TeacherBranch: {
-            select: { branchId: true },
+        teacher: {
+          select: {
+            id: true,
+            name: true,
+            TeacherBranch: {
+              select: { branchId: true },
+            },
           },
         },
       },
-    },
-    orderBy: {
-      startsAt: "asc",
-    },
-  });
+      orderBy: {
+        startsAt: "asc",
+      },
+    }),
+    prisma.workshopSession.findMany({
+      where: {
+        OR: [
+          {
+            startsAt: {
+              gte: startOfToday,
+              lte: endOfToday,
+            },
+          },
+          {
+            AND: [
+              { startsAt: { lt: startOfToday } },
+              { endsAt: { gt: startOfToday } },
+            ],
+          },
+        ],
+      },
+      select: {
+        id: true,
+        workshopId: true,
+        startsAt: true,
+        endsAt: true,
+        workshop: {
+          select: {
+            id: true,
+            title: true,
+            branchId: true,
+            teacherId: true,
+            guestTeacher: true,
+            Branch: { select: { id: true, name: true } },
+            teacher: {
+              select: {
+                id: true,
+                name: true,
+                TeacherBranch: {
+                  select: { branchId: true },
+                },
+              },
+            },
+            _count: {
+              select: {
+                participants: {
+                  where: {
+                    status: { notIn: ["SUSPENDED", "REFUNDED", "INACTIVE"] },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      orderBy: {
+        startsAt: "asc",
+      },
+    }),
+  ]);
 
   const taggedCandidateLessons = tagLessonSourceDates(candidateLessons);
   const allTodaysLessons = resolveRecurringLessonsForDate(taggedCandidateLessons, now).filter((l) =>
@@ -147,7 +204,14 @@ const AdminPage = async () => {
   );
 
   // Stage 2: Fetch heavy billing/attendance data ONLY for today's resolved branch classes & teachers
-  const todayTeacherIds = Array.from(new Set(allTodaysLessons.map((l) => l.teacherId).filter(Boolean)));
+  const todayTeacherIds = Array.from(
+    new Set(
+      [
+        ...allTodaysLessons.map((l) => l.teacherId),
+        ...todaysWorkshopSessions.map((ws) => ws.workshop.teacherId),
+      ].filter((id): id is string => Boolean(id))
+    )
+  );
   const thisBranchTodayClassIds = Array.from(
     new Set(thisBranchTodaysLessons.map((l) => l.classId).filter((id): id is number => id != null))
   );
@@ -298,8 +362,8 @@ const AdminPage = async () => {
     else todayCatchUpByLesson.set(cu.catchUpLessonId, [{ studentId: cu.studentId }]);
   }
 
-  // 1. Process Upcoming Lessons data (strictly today's lessons across branches)
-  const upcomingLessonsData: DashboardLessonItem[] = allTodaysLessons.map(
+  // 1. Process Upcoming Lessons data (strictly today's lessons + Dawarat sessions across branches)
+  const regularUpcomingLessonsData: DashboardLessonItem[] = allTodaysLessons.map(
     (l) => {
       const otherBranchesSet = new Set<string>();
       l.teacher.TeacherBranch.forEach((tb) => {
@@ -348,6 +412,7 @@ const AdminPage = async () => {
         isExtra: Boolean(l.isExtra),
         isCatchUp: Boolean(l.isCatchUp),
         isFree: Boolean(l.isFree),
+        isWorkshop: false,
         isTeacherAbsent: Boolean(l.isTeacherAbsent),
         otherBranches: Array.from(otherBranchesSet),
         canTakeAttendance,
@@ -356,6 +421,68 @@ const AdminPage = async () => {
       };
     }
   );
+
+  const workshopUpcomingLessonsData: DashboardLessonItem[] = todaysWorkshopSessions.map(
+    (ws) => {
+      const w = ws.workshop;
+      const otherBranchesSet = new Set<string>();
+      if (w.teacher) {
+        w.teacher.TeacherBranch.forEach((tb) => {
+          if (tb.branchId !== w.branchId) {
+            const bName = branchNameById.get(tb.branchId);
+            if (bName) otherBranchesSet.add(bName);
+          }
+        });
+        const lessonBranches = teacherBranchesMap.get(w.teacher.id);
+        if (lessonBranches) {
+          lessonBranches.forEach((bId) => {
+            if (bId !== w.branchId) {
+              const bName = branchNameById.get(bId);
+              if (bName) otherBranchesSet.add(bName);
+            }
+          });
+        }
+      }
+
+      const canTakeAttendance =
+        session.isOwner ||
+        (session.isOwnerOrAdmin &&
+          canUserAccessBranch(session.rawRole, session.branchIds, w.branchId));
+
+      return {
+        id: -ws.id,
+        branchId: w.branchId,
+        branchName: w.Branch?.name || branchNameById.get(w.branchId) || `Siège #${w.branchId}`,
+        startsAt: new Date(ws.startsAt).toISOString(),
+        endsAt: new Date(ws.endsAt).toISOString(),
+        dateStr: getAlgiersDateInfo(ws.startsAt).dateStr || todayInfo.dateStr,
+        className: w.title,
+        teacherName: w.teacher?.name || w.guestTeacher || "—",
+        classroomName: "",
+        isExtra: false,
+        isCatchUp: false,
+        isFree: false,
+        isWorkshop: true,
+        workshopId: w.id,
+        workshopSessionId: ws.id,
+        participantCount: w._count.participants,
+        isTeacherAbsent: false,
+        otherBranches: Array.from(otherBranchesSet),
+        canTakeAttendance,
+        isVisitingGroup: false,
+        isHostedOut: false,
+      };
+    }
+  );
+
+  const upcomingLessonsData: DashboardLessonItem[] = [
+    ...regularUpcomingLessonsData,
+    ...workshopUpcomingLessonsData,
+  ].sort((a, b) => {
+    const startDiff = new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime();
+    if (startDiff !== 0) return startDiff;
+    return new Date(a.endsAt).getTime() - new Date(b.endsAt).getTime();
+  });
 
   // 2. Process Students to Watch data (payment-reminder nudge for students having a lesson today at THIS branch)
   const studentsToWatchMap = new Map<string, StudentToWatchItem>();

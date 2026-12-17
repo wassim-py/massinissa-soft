@@ -84,6 +84,9 @@ export async function getOrCreateWhatsAppConfig() {
         templateSpecialLessonNewAr: DEFAULT_TEMPLATES.specialLessonNewAr,
         templateSpecialLessonUpdAr: DEFAULT_TEMPLATES.specialLessonUpdAr,
         templateSpecialLessonCanAr: DEFAULT_TEMPLATES.specialLessonCanAr,
+        templateTeacherAbsentAr: DEFAULT_TEMPLATES.teacherAbsentAr,
+        templateTeacherAbsentFr: DEFAULT_TEMPLATES.teacherAbsentFr,
+        templateTeacherAbsentRestoredAr: DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
       },
     });
   }
@@ -165,7 +168,7 @@ export async function filterActiveStudentNotifications<
 export function getOutdatedNotificationReason(notif: {
   triggerType: string;
   createdAt: Date | string;
-  lesson?: { startsAt: Date | string } | null;
+  lesson?: { startsAt: Date | string; endsAt?: Date | string | null } | null;
 }): string | null {
   const now = new Date();
   const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds(now);
@@ -175,6 +178,11 @@ export function getOutdatedNotificationReason(notif: {
       ? notif.lesson.startsAt
       : new Date(notif.lesson.startsAt)
     : null;
+  const lessonEnd = notif.lesson?.endsAt
+    ? notif.lesson.endsAt instanceof Date
+      ? notif.lesson.endsAt
+      : new Date(notif.lesson.endsAt)
+    : null;
 
   if (notif.triggerType === "ABSENCE" || notif.triggerType === "ABSENCE_CORRECTION") {
     if (lessonStart && lessonStart < startOfTodayAlgiers) {
@@ -182,6 +190,20 @@ export function getOutdatedNotificationReason(notif: {
     }
     if (createdAt < startOfTodayAlgiers) {
       return "Expiré : absence d'une journée précédente / منتهي الصلاحية (غياب يوم سابق)";
+    }
+    return null;
+  }
+
+  if (
+    notif.triggerType === "TEACHER_ABSENT" ||
+    notif.triggerType === "TEACHER_ABSENT_RESTORED"
+  ) {
+    const cutoff = lessonEnd || lessonStart;
+    if (cutoff && cutoff <= now) {
+      return "Expiré : la séance concernée est déjà terminée / منتهي الصلاحية (انتهى موعد الحصة)";
+    }
+    if (!cutoff && createdAt < startOfTodayAlgiers) {
+      return "Expiré : avis d'absence enseignant d'une journée passée / منتهي الصلاحية";
     }
     return null;
   }

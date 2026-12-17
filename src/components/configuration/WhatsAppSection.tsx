@@ -43,6 +43,7 @@ export default function WhatsAppSection() {
   const [enableCreditZeroTrigger, setEnableCreditZeroTrigger] = useState(true);
   const [enablePreLesson24hTrigger, setEnablePreLesson24hTrigger] = useState(true);
   const [enableSpecialLessonTrigger, setEnableSpecialLessonTrigger] = useState(true);
+  const [enableTeacherAbsentTrigger, setEnableTeacherAbsentTrigger] = useState(true);
 
   // Templates
   const [templates, setTemplates] = useState<Record<string, string>>({
@@ -53,13 +54,16 @@ export default function WhatsAppSection() {
     specialLessonNewAr: DEFAULT_TEMPLATES.specialLessonNewAr,
     specialLessonUpdAr: DEFAULT_TEMPLATES.specialLessonUpdAr,
     specialLessonCanAr: DEFAULT_TEMPLATES.specialLessonCanAr,
+    teacherAbsentAr: DEFAULT_TEMPLATES.teacherAbsentAr,
+    teacherAbsentFr: DEFAULT_TEMPLATES.teacherAbsentFr,
+    teacherAbsentRestoredAr: DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
   });
 
   const [selectedTemplateKey, setSelectedTemplateKey] = useState("absenceAr");
 
-  // Anti-Ban & Quiet Hours
-  const [minInterval, setMinInterval] = useState(4);
-  const [maxInterval, setMaxInterval] = useState(8);
+  // Anti-Ban & Quiet Hours (enforced safe floor >= 20s..40s)
+  const [minInterval, setMinInterval] = useState(20);
+  const [maxInterval, setMaxInterval] = useState(40);
   const [quietHoursEnabled, setQuietHoursEnabled] = useState(true);
   const [quietHoursStart, setQuietHoursStart] = useState("22:00");
   const [quietHoursEnd, setQuietHoursEnd] = useState("08:00");
@@ -82,8 +86,11 @@ export default function WhatsAppSection() {
         setEnableCreditZeroTrigger(res.config.enableCreditZeroTrigger);
         setEnablePreLesson24hTrigger(res.config.enablePreLesson24hTrigger);
         setEnableSpecialLessonTrigger(res.config.enableSpecialLessonTrigger);
-        setMinInterval(res.config.minIntervalSeconds);
-        setMaxInterval(res.config.maxIntervalSeconds);
+        setEnableTeacherAbsentTrigger(res.config.enableTeacherAbsentTrigger ?? true);
+        const safeMin = Math.max(20, Number(res.config.minIntervalSeconds || 20));
+        const safeMax = Math.max(safeMin + 15, Number(res.config.maxIntervalSeconds || 40));
+        setMinInterval(safeMin);
+        setMaxInterval(safeMax);
         setQuietHoursEnabled(res.config.quietHoursEnabled);
         setQuietHoursStart(res.config.quietHoursStart);
         setQuietHoursEnd(res.config.quietHoursEnd);
@@ -96,6 +103,10 @@ export default function WhatsAppSection() {
           specialLessonNewAr: res.config.templateSpecialLessonNewAr || DEFAULT_TEMPLATES.specialLessonNewAr,
           specialLessonUpdAr: res.config.templateSpecialLessonUpdAr || DEFAULT_TEMPLATES.specialLessonUpdAr,
           specialLessonCanAr: res.config.templateSpecialLessonCanAr || DEFAULT_TEMPLATES.specialLessonCanAr,
+          teacherAbsentAr: res.config.templateTeacherAbsentAr || DEFAULT_TEMPLATES.teacherAbsentAr,
+          teacherAbsentFr: res.config.templateTeacherAbsentFr || DEFAULT_TEMPLATES.teacherAbsentFr,
+          teacherAbsentRestoredAr:
+            res.config.templateTeacherAbsentRestoredAr || DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
         });
       }
       setLiveStatus(res.liveStatus);
@@ -161,6 +172,7 @@ export default function WhatsAppSection() {
         enableCreditZeroTrigger,
         enablePreLesson24hTrigger,
         enableSpecialLessonTrigger,
+        enableTeacherAbsentTrigger,
         templateAbsenceAr: templates.absenceAr,
         templateAbsenceFr: templates.absenceFr,
         templatePreLesson24hAr: templates.preLesson24hAr,
@@ -168,6 +180,9 @@ export default function WhatsAppSection() {
         templateSpecialLessonNewAr: templates.specialLessonNewAr,
         templateSpecialLessonUpdAr: templates.specialLessonUpdAr,
         templateSpecialLessonCanAr: templates.specialLessonCanAr,
+        templateTeacherAbsentAr: templates.teacherAbsentAr,
+        templateTeacherAbsentFr: templates.teacherAbsentFr,
+        templateTeacherAbsentRestoredAr: templates.teacherAbsentRestoredAr,
         minIntervalSeconds: Number(minInterval),
         maxIntervalSeconds: Number(maxInterval),
         quietHoursEnabled,
@@ -176,6 +191,10 @@ export default function WhatsAppSection() {
       });
 
       if (res.success) {
+        if (res.config) {
+          setMinInterval(res.config.minIntervalSeconds);
+          setMaxInterval(res.config.maxIntervalSeconds);
+        }
         toast.success(res.message);
       } else {
         toast.error(res.message);
@@ -687,6 +706,27 @@ export default function WhatsAppSection() {
               className="w-5 h-5 accent-blue-600 rounded"
             />
           </label>
+
+          <label className="flex items-center justify-between p-3.5 bg-gray-50 rounded-xl hover:bg-gray-100/80 transition cursor-pointer">
+            <div>
+              <span className="font-bold text-sm text-gray-900 block">
+                {isAr
+                  ? "5. إشعار إلغاء حصة بسبب غياب الأستاذ"
+                  : "5. Alerte annulation de séance (Enseignant absent)"}
+              </span>
+              <span className="text-xs text-gray-500">
+                {isAr
+                  ? "يُرسل للتلاميذ والأولياء فور تسجيل غياب الأستاذ عن الحصة، مع إشعار تأكيد إذا تم التراجع عن الغياب بعد الإرسال"
+                  : "Notifie les élèves/parents dès qu'une séance est marquée « Enseignant absent », avec avis de maintien en cas d'annulation du statut"}
+              </span>
+            </div>
+            <input
+              type="checkbox"
+              checked={enableTeacherAbsentTrigger}
+              onChange={(e) => setEnableTeacherAbsentTrigger(e.target.checked)}
+              className="w-5 h-5 accent-blue-600 rounded"
+            />
+          </label>
         </div>
       </div>
 
@@ -711,6 +751,9 @@ export default function WhatsAppSection() {
             <option value="specialLessonNewAr">حصة خاصة جديدة (عربية)</option>
             <option value="specialLessonUpdAr">⚠️ تأكيد تعديل موعد حصة خاصة (عربية)</option>
             <option value="specialLessonCanAr">❌ إلغاء حصة خاصة (عربية)</option>
+            <option value="teacherAbsentAr">🚫 غياب الأستاذ عن الحصة (عربية)</option>
+            <option value="teacherAbsentFr">🚫 Absence enseignant (Français)</option>
+            <option value="teacherAbsentRestoredAr">✅ تأكيد حضور الأستاذ والإبقاء على الحصة (عربية)</option>
           </select>
         </div>
 
@@ -791,13 +834,40 @@ export default function WhatsAppSection() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="bg-gray-50 p-4 rounded-xl border border-gray-100">
-            <span className="text-xs font-bold text-gray-800 block mb-3">
+            <span className="text-xs font-bold text-gray-800 block mb-1">
               {isAr ? "الفاصل الزمني العشوائي بين الرسائل" : "Délai aléatoire entre messages"}
             </span>
+            <p className="text-[11px] text-gray-500 mb-3">
+              {isAr
+                ? "الحد الأدنى الإجباري 20 ثانية لمنع الحظر الآلي من واتساب"
+                : "Minimum obligatoire de 20s pour éviter la suspension WhatsApp"}
+            </p>
             <div className="flex items-center gap-2 text-xs font-mono">
-              <span>{minInterval}s</span>
-              <span className="text-gray-400">إلى</span>
-              <span>{maxInterval}s</span>
+              <input
+                type="number"
+                min={20}
+                max={120}
+                value={minInterval}
+                onChange={(e) => {
+                  const val = Math.max(20, Number(e.target.value) || 20);
+                  setMinInterval(val);
+                  if (maxInterval < val + 15) setMaxInterval(val + 15);
+                }}
+                className="w-20 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-800"
+              />
+              <span className="text-gray-400">{isAr ? "إلى" : "à"}</span>
+              <input
+                type="number"
+                min={Math.max(35, minInterval + 15)}
+                max={180}
+                value={maxInterval}
+                onChange={(e) => {
+                  const val = Math.max(minInterval + 15, Number(e.target.value) || minInterval + 15);
+                  setMaxInterval(val);
+                }}
+                className="w-20 px-2.5 py-1.5 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-800"
+              />
+              <span className="text-gray-500">{isAr ? "ثانية" : "sec"}</span>
             </div>
           </div>
 
@@ -821,10 +891,39 @@ export default function WhatsAppSection() {
             <div className="flex items-center gap-2 text-xs font-mono">
               <Clock className="w-3.5 h-3.5 text-gray-400" />
               <span>{quietHoursStart}</span>
-              <span className="text-gray-400">إلى</span>
+              <span className="text-gray-400">{isAr ? "إلى" : "à"}</span>
               <span>{quietHoursEnd}</span>
             </div>
           </div>
+        </div>
+
+        {/* ACTIVE ANTI-BAN SHIELD SUMMARY */}
+        <div className="mt-4 p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 text-xs text-emerald-950 space-y-1.5">
+          <div className="font-bold flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-emerald-600" />
+            <span>
+              {isAr
+                ? "درع الحماية النشط تلقائياً (على الخادم وعلى الجسر):"
+                : "Bouclier Anti-Ban actif automatiquement (Serveur + Pont) :"}
+            </span>
+          </div>
+          <ul className="list-disc ps-5 space-y-1 text-[11px] text-emerald-900">
+            <li>
+              {isAr
+                ? "حد سرعة عام عبر الفروع الأربعة: حد أقصى 20 رسالة/ساعة و100 رسالة/يوم."
+                : "Plafond global sur les 4 sièges : max 20 messages/heure et 100 messages/jour."}
+            </li>
+            <li>
+              {isAr
+                ? "استراحة تبريد إجبارية 3 دقائق بعد كل 10 رسائل، وحد أقصى 15 رسالة لكل نقرة إرسال جماعي."
+                : "Pause de refroidissement obligatoire de 3 minutes après chaque lot de 10 messages (max 15 par clic groupé)."}
+            </li>
+            <li>
+              {isAr
+                ? "محاكاة كتابة بشرية (جارٍ الكتابة 2.5–5.5 ثانية)، تنويع التحية والمرجع الفريد، وتخزين مؤقت لأرقام واتساب لمدة 14 يوماً."
+                : "Simulation de frappe humaine (2,5–5,5s), variation des salutations + référence unique, et cache des numéros WhatsApp pendant 14 jours."}
+            </li>
+          </ul>
         </div>
       </div>
 

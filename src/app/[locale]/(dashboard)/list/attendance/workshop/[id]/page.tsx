@@ -13,12 +13,18 @@ import { Sparkles, Users, Calendar, Award, ArrowLeft, ArrowRight } from "lucide-
 
 export default async function WorkshopAttendancePage(props: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ session?: string }>;
 }) {
-  const params = await props.params;
+  const [params, searchParams] = await Promise.all([props.params, props.searchParams]);
   const session = await getAuthSession();
   const t = await getTranslations("workshops");
   const tAtt = await getTranslations("attendance");
   const locale = await getLocale();
+
+  const parsedInitialSessionId = searchParams.session
+    ? parseInt(searchParams.session, 10)
+    : NaN;
+  const initialSessionId = !isNaN(parsedInitialSessionId) ? parsedInitialSessionId : null;
 
   const workshopId = parseInt(params.id, 10);
   if (isNaN(workshopId)) {
@@ -77,7 +83,15 @@ export default async function WorkshopAttendancePage(props: {
           status: { notIn: ["SUSPENDED", "REFUNDED", "INACTIVE"] },
         },
         include: {
-          Student: { select: { id: true, name: true, phone: true } },
+          Student: {
+            select: {
+              id: true,
+              name: true,
+              phone: true,
+              globalNumber: true,
+              parentPhoneNumbers: { select: { phone: true } },
+            },
+          },
         },
         orderBy: [
           { chairNumber: "asc" },
@@ -117,10 +131,12 @@ export default async function WorkshopAttendancePage(props: {
     processedParticipants.push({
       id: p.id,
       studentId: p.studentId,
+      globalNumber: p.Student?.globalNumber ?? null,
       chairNumber: num,
       gender: p.gender,
       name: p.Student?.name || `${t("student")} #${p.id}`,
       phone: p.Student?.phone || null,
+      parentPhones: (p.Student?.parentPhoneNumbers || []).map((pp) => pp.phone),
     });
   }
 
@@ -283,6 +299,7 @@ export default async function WorkshopAttendancePage(props: {
           }))}
           participants={processedParticipants}
           canManageAttendance={canManage}
+          initialSessionId={initialSessionId}
         />
       </CardContent>
     </Card>

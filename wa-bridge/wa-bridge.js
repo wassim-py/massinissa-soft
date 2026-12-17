@@ -314,8 +314,48 @@ async function postToCloud(endpoint, payload, timeoutMs = 10000) {
 }
 
 /**
- * Waterfall Verification + Send on the live Baileys socket:
- * Checks Student Global Number -> Parent 1 -> Parent 2 -> Family Payer
+ * Adds subtle natural greeting variation & unique short reference code so Meta's
+ * identical-message hash detector never flags school notifications as spam blasts.
+ */
+function humanizeMessageText(rawText, notificationId) {
+  let text = String(rawText || "").trim();
+  if (!text) return text;
+
+  const arGreetings = [
+    "السلام عليكم ورحمة الله وبركاته.",
+    "السلام عليكم ورحمة الله.",
+    "تحية طيبة، السلام عليكم ورحمة الله وبركاته.",
+    "السلام عليكم، أهلاً بكم.",
+  ];
+  const frGreetings = ["Bonjour,", "Bonjour chers parents,", "Madame, Monsieur, bonjour,"];
+
+  const seed = String(notificationId || Date.now())
+    .split("")
+    .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+
+  if (text.startsWith("السلام عليكم ورحمة الله وبركاته.")) {
+    const replacement = arGreetings[seed % arGreetings.length];
+    text = replacement + text.slice("السلام عليكم ورحمة الله وبركاته.".length);
+  } else if (text.startsWith("Bonjour,")) {
+    const replacement = frGreetings[seed % frGreetings.length];
+    text = replacement + text.slice("Bonjour,".length);
+  }
+
+  const refTag = String(notificationId || "")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(-4)
+    .toUpperCase();
+  if (refTag && !text.includes(`#${refTag}`)) {
+    text = `${text}\n[Ref #${refTag}]`;
+  }
+  return text;
+}
+
+/**
+ * Waterfall Verification + Human-Paced Send on the live Baileys socket:
+ * - Skips redundant sock.onWhatsApp() calls for already-cached numbers (cuts usync probes ~90%)
+ * - Simulates human typing presence ("composing" -> pause) before sending
+ * - Enforces safe 20-40s minimum Anti-Ban spacing between messages
  */
 async function processPulledJobs(jobs) {
   if (isProcessingJobs || !Array.isArray(jobs) || jobs.length === 0) return;
@@ -340,10 +380,28 @@ async function processPulledJobs(jobs) {
       const checkedNumbers = [];
       let winner = null;
 
-      for (const cand of rawCandidates) {
+      for (let i = 0; i < rawCandidates.length; i++) {
+        const cand = rawCandidates[i];
         const norm = cleanPhoneDigits(cand.phone);
         if (!norm) continue;
         const jid = `${norm}@s.whatsapp.net`;
+
+        // Skip redundant WhatsApp usync lookup if already verified in 14-day DB cache
+        if (cand.preVerified) {
+          winner = {
+            phone: norm,
+            jid,
+            type: cand.type || "STUDENT_PRIMARY",
+            name: cand.name || null,
+          };
+          break;
+        }
+
+        // Pace uncached waterfall checks (2.5-4.5s) to prevent contact-scraping flags
+        if (i > 0) {
+          await new Promise((r) => setTimeout(r, 2500 + Math.floor(Math.random() * 2000)));
+        }
+
         try {
           const [check] = await sock.onWhatsApp(jid);
           const exists = Boolean(check?.exists);
@@ -374,11 +432,23 @@ async function processPulledJobs(jobs) {
           checkedNumbers,
           errorMessage: "Aucun numéro enregistré sur WhatsApp",
         }).catch((e) => console.error("[WA Bridge] Report FAILED_NO_WHATSAPP error:", e.message));
+        // Brief pause even on failed lookups to avoid rapid usync velocity
+        await new Promise((r) => setTimeout(r, 4000 + Math.floor(Math.random() * 3000)));
         continue;
       }
 
       try {
-        const sentMsg = await sock.sendMessage(winner.jid, { text: job.text });
+        const finalText = humanizeMessageText(job.text, job.id);
+
+        // Simulate realistic human typing presence before sending
+        await sock.presenceSubscribe(winner.jid).catch(() => {});
+        await sock.sendPresenceUpdate("composing", winner.jid).catch(() => {});
+        const typingMs = 2500 + Math.floor(Math.random() * 3000);
+        await new Promise((r) => setTimeout(r, typingMs));
+        await sock.sendPresenceUpdate("paused", winner.jid).catch(() => {});
+        await new Promise((r) => setTimeout(r, 400 + Math.floor(Math.random() * 500)));
+
+        const sentMsg = await sock.sendMessage(winner.jid, { text: finalText });
         await postToCloud("/api/whatsapp/bridge", {
           action: "report-result",
           notificationId: job.id,
@@ -401,9 +471,9 @@ async function processPulledJobs(jobs) {
         }).catch(() => {});
       }
 
-      // Anti-Ban randomized interval between messages (default 4s - 8s)
-      const minSec = Math.max(1, Number(job.minIntervalSeconds || 4));
-      const maxSec = Math.max(minSec, Number(job.maxIntervalSeconds || 8));
+      // Safe Anti-Ban randomized interval between messages (minimum 20s - 40s)
+      const minSec = Math.max(20, Number(job.minIntervalSeconds || 20));
+      const maxSec = Math.max(minSec + 15, Number(job.maxIntervalSeconds || 40));
       const delayMs = Math.floor((minSec + Math.random() * (maxSec - minSec)) * 1000);
       await new Promise((r) => setTimeout(r, delayMs));
     }

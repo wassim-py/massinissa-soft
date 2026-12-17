@@ -397,6 +397,7 @@ export async function run24hPreLessonScan(): Promise<{ stagedCount: number; skip
     where: {
       startsAt: { gte: windowStart, lte: windowEnd },
       isFree: false,
+      isTeacherAbsent: false,
       OR: [{ recurrenceEndAt: null }, { recurrenceEndAt: { gte: windowEnd } }],
       class: { isFormation: false, isCompleted: false, isPaused: false },
     },
@@ -798,5 +799,272 @@ export async function handleSpecialLessonWhatsAppTrigger({
     }
   } catch (err) {
     console.error("[WA Trigger] handleSpecialLessonWhatsAppTrigger error:", err);
+  }
+}
+
+// =================================================================
+// 4. TRIGGER 4: TEACHER ABSENT ON A LESSON (MARKED & RESTORED)
+// =================================================================
+
+export async function handleTeacherAbsentWhatsAppTrigger({
+  lessonId,
+  isTeacherAbsent,
+  adminId,
+}: {
+  lessonId: number;
+  isTeacherAbsent: boolean;
+  adminId: string;
+}) {
+  try {
+    const config = await getOrCreateWhatsAppConfig();
+    if (config.mode === "OFF" || !config.enableTeacherAbsentTrigger) return;
+
+    const lesson = await prisma.lesson.findUnique({
+      where: { id: lessonId },
+      include: {
+        class: true,
+        teacher: true,
+        classroom: true,
+        branch: true,
+        lessonGroups: { include: { class: true } },
+      },
+    });
+
+    if (!lesson) return;
+
+    // Outdated Guard: Never notify parents if the lesson has already completely ended
+    // (e.g., retroactive teacher-absence edits for payroll). Still allowed right before or during class.
+    if (lesson.endsAt <= new Date()) {
+      return;
+    }
+
+    const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
+      timeZone: "Africa/Algiers",
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    });
+    const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
+      timeZone: "Africa/Algiers",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    const endTimeStr = lesson.endsAt.toLocaleTimeString("fr-FR", {
+      timeZone: "Africa/Algiers",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+
+    // 4A. TEACHER MARKED ABSENT -> Notify all active enrolled students across associated groups
+    if (isTeacherAbsent) {
+      // Cancel any conflicting pending/queued notifications for this lesson (24h warning, absence, prior restore)
+      await prisma.whatsAppNotification.updateMany({
+        where: {
+          lessonId,
+          triggerType: {
+            in: [
+              "ABSENCE",
+              "ABSENCE_CORRECTION",
+              "CREDIT_ZERO_PRE_LESSON_24H",
+              "TEACHER_ABSENT_RESTORED",
+            ],
+          },
+          status: { in: ["PENDING_MANUAL", "QUEUED"] },
+        },
+        data: {
+          status: "DISMISSED",
+          errorMessage:
+            "Séance annulée (absence de l'enseignant) / تم إلغاء الحصة بسبب غياب الأستاذ",
+        },
+      });
+
+      const allAssociatedClassIds = Array.from(
+        new Set([lesson.classId, ...(lesson.lessonGroups?.map((g) => g.classId) || [])])
+      );
+
+      const activeEnrollments = await prisma.enrollment.findMany({
+        where: {
+          classId: { in: allAssociatedClassIds },
+          status: "ACTIVE",
+          class: { isCompleted: false, isPaused: false },
+        },
+        include: {
+          student: true,
+          class: true,
+        },
+      });
+
+      const seenStudentIds = new Set<string>();
+
+      for (const enr of activeEnrollments) {
+        if (seenStudentIds.has(enr.studentId)) continue;
+        seenStudentIds.add(enr.studentId);
+
+        // Deduplicate: skip if an active/sent TEACHER_ABSENT notice already exists for this student & lesson
+        const existing = await prisma.whatsAppNotification.findFirst({
+          where: {
+            studentId: enr.studentId,
+            lessonId,
+            triggerType: "TEACHER_ABSENT",
+            status: { in: ["PENDING_MANUAL", "QUEUED", "SENDING", "SENT"] },
+          },
+        });
+        if (existing) continue;
+
+        const recipient = await resolveStudentWhatsAppRecipient(enr.studentId);
+        const msg = formatWhatsAppMessage(
+          config.templateTeacherAbsentAr || DEFAULT_TEMPLATES.teacherAbsentAr,
+          {
+            student_name: enr.student.name,
+            global_number: enr.student.globalNumber,
+            class_name: enr.class?.name || lesson.class.name,
+            teacher_name: lesson.teacher.name,
+            date: dateStr,
+            start_time: startTimeStr,
+            end_time: endTimeStr,
+            classroom_name: lesson.classroom.name,
+            branch_name: lesson.branch.name,
+          }
+        );
+
+        const notifStatus = !recipient.recipientPhone
+          ? "FAILED_NO_WHATSAPP"
+          : config.mode === "AUTO"
+          ? "QUEUED"
+          : "PENDING_MANUAL";
+
+        const createdNotif = await prisma.whatsAppNotification.create({
+          data: {
+            branchId: lesson.branchId,
+            studentId: enr.studentId,
+            lessonId,
+            classId: enr.classId,
+            triggerType: "TEACHER_ABSENT",
+            recipientPhone: recipient.recipientPhone,
+            recipientType: recipient.recipientType,
+            recipientName: recipient.recipientName,
+            messageContent: msg,
+            status: notifStatus,
+            contextData: { candidates: recipient.candidates } as any,
+            checkedNumbers: recipient.checkedAudit as any,
+            triggeredBy: adminId,
+          },
+        });
+
+        if (config.mode === "AUTO" && recipient.recipientPhone) {
+          await tryAutoDispatchOrLeaveQueued(
+            createdNotif.id,
+            recipient.recipientPhone,
+            msg,
+            recipient.candidates,
+            config
+          );
+        }
+      }
+      return;
+    }
+
+    // 4B. TEACHER PRESENCE RESTORED (isTeacherAbsent: true -> false)
+    // Revoke any unsent cancellation notices; send restoration confirmation to anyone already notified.
+    const priorAlerts = await prisma.whatsAppNotification.findMany({
+      where: {
+        lessonId,
+        triggerType: "TEACHER_ABSENT",
+        status: { in: ["PENDING_MANUAL", "QUEUED", "SENT"] },
+      },
+      include: {
+        student: true,
+        class: true,
+      },
+    });
+
+    const restoredStudentIds = new Set<string>();
+
+    for (const prior of priorAlerts) {
+      if (prior.status === "PENDING_MANUAL" || prior.status === "QUEUED") {
+        await prisma.whatsAppNotification.update({
+          where: { id: prior.id },
+          data: {
+            status: "REVOKED_CORRECTED",
+            errorMessage:
+              "Présence de l'enseignant rétablie avant l'envoi / تم إلغاء غياب الأستاذ قبل الإرسال",
+          },
+        });
+        continue;
+      }
+
+      if (prior.status === "SENT") {
+        if (restoredStudentIds.has(prior.studentId)) continue;
+        restoredStudentIds.add(prior.studentId);
+
+        const isActive = await isStudentActiveForWhatsApp(prior.studentId, prior.classId);
+        if (!isActive) continue;
+
+        const alreadyRestored = await prisma.whatsAppNotification.findFirst({
+          where: {
+            studentId: prior.studentId,
+            lessonId,
+            triggerType: "TEACHER_ABSENT_RESTORED",
+            status: { in: ["PENDING_MANUAL", "QUEUED", "SENDING", "SENT"] },
+          },
+        });
+        if (alreadyRestored) continue;
+
+        if (!prior.recipientPhone) continue;
+
+        const restoredMsg = formatWhatsAppMessage(
+          config.templateTeacherAbsentRestoredAr || DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
+          {
+            student_name: prior.student?.name || prior.recipientName || "التلميذ",
+            global_number: prior.student?.globalNumber ?? "",
+            class_name: prior.class?.name || lesson.class.name,
+            teacher_name: lesson.teacher.name,
+            date: dateStr,
+            start_time: startTimeStr,
+            end_time: endTimeStr,
+            classroom_name: lesson.classroom.name,
+            branch_name: lesson.branch.name,
+          }
+        );
+
+        const candidates: PhoneCandidate[] = [
+          {
+            phone: prior.recipientPhone,
+            type: prior.recipientType || "STUDENT_PRIMARY",
+            name: prior.recipientName || prior.student?.name || "",
+          },
+        ];
+
+        const restoredNotif = await prisma.whatsAppNotification.create({
+          data: {
+            branchId: lesson.branchId,
+            studentId: prior.studentId,
+            lessonId,
+            classId: prior.classId ?? lesson.classId,
+            triggerType: "TEACHER_ABSENT_RESTORED",
+            recipientPhone: prior.recipientPhone,
+            recipientType: prior.recipientType,
+            recipientName: prior.recipientName,
+            messageContent: restoredMsg,
+            status: config.mode === "AUTO" ? "QUEUED" : "PENDING_MANUAL",
+            contextData: { candidates } as any,
+            triggeredBy: adminId,
+          },
+        });
+
+        if (config.mode === "AUTO") {
+          await tryAutoDispatchOrLeaveQueued(
+            restoredNotif.id,
+            prior.recipientPhone,
+            restoredMsg,
+            candidates,
+            config
+          );
+        }
+      }
+    }
+  } catch (err) {
+    console.error("[WA Trigger] handleTeacherAbsentWhatsAppTrigger error:", err);
   }
 }

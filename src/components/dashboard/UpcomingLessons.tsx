@@ -19,6 +19,8 @@ import {
   Building,
   Lock,
   MapPin,
+  Sparkles,
+  Users,
 } from "lucide-react";
 
 export interface DashboardLessonItem {
@@ -34,6 +36,10 @@ export interface DashboardLessonItem {
   isExtra: boolean;
   isCatchUp: boolean;
   isFree: boolean;
+  isWorkshop?: boolean;
+  workshopId?: number;
+  workshopSessionId?: number;
+  participantCount?: number;
   isTeacherAbsent?: boolean;
   otherBranches?: string[];
   canTakeAttendance: boolean;
@@ -230,7 +236,7 @@ export default function UpcomingLessons({
           <div className="flex items-center gap-2 text-xs pt-1 border-t border-border/60">
             <span className="text-muted font-medium flex items-center gap-1">
               <Building className="w-3.5 h-3.5" />
-              <span>Filtrer :</span>
+              <span>{t("filterLabel")}</span>
             </span>
             <div className="flex items-center gap-1 bg-surface-subtle p-0.5 rounded-md border border-border/60">
               <button
@@ -276,10 +282,26 @@ export default function UpcomingLessons({
               new Date(lesson.endsAt).getTime() <= currentTime;
             const isDifferentBranch = lesson.branchId !== activeBranchId;
             const isTeacherAbsent = Boolean(lesson.isTeacherAbsent);
+            const isWorkshop = Boolean(lesson.isWorkshop);
+            const itemKey = isWorkshop
+              ? `ws_${lesson.workshopSessionId ?? Math.abs(lesson.id)}_${lesson.dateStr || ""}`
+              : `lesson_${lesson.id}_${lesson.dateStr || ""}`;
+            const takeAttendanceHref =
+              isWorkshop && lesson.workshopId
+                ? `/list/attendance/workshop/${lesson.workshopId}?session=${lesson.workshopSessionId ?? Math.abs(lesson.id)}`
+                : `/list/attendance/take/${lesson.id}?date=${encodeURIComponent(
+                    lesson.dateStr ||
+                      new Intl.DateTimeFormat("en-CA", {
+                        timeZone: "Africa/Algiers",
+                        year: "numeric",
+                        month: "2-digit",
+                        day: "2-digit",
+                      }).format(new Date())
+                  )}`;
 
             return (
               <div
-                key={`${lesson.id}_${lesson.dateStr || ""}`}
+                key={itemKey}
                 className={`p-3.5 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                   isTeacherAbsent
                     ? hasEnded
@@ -289,6 +311,8 @@ export default function UpcomingLessons({
                     ? "bg-surface-subtle/40 border-border/50 opacity-60"
                     : hasStarted
                     ? "bg-amber-50/40 border-amber-200/80"
+                    : isWorkshop
+                    ? "bg-rose-50/30 border-rose-200/90 hover:border-rose-300 hover:shadow-xs"
                     : "bg-surface border-border hover:border-primary/40 hover:shadow-xs"
                 }`}
               >
@@ -360,6 +384,13 @@ export default function UpcomingLessons({
                       </Badge>
                     )}
 
+                    {isWorkshop && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] leading-4 font-bold rounded-full bg-rose-100 text-rose-800 border border-rose-300 select-none whitespace-nowrap">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>{t("workshop")}</span>
+                      </span>
+                    )}
+
                     {lesson.isExtra && (
                       <Badge variant="accent" size="sm">
                         {t("extra")}
@@ -378,13 +409,23 @@ export default function UpcomingLessons({
                   </div>
 
                   <div>
-                    <h4
-                      className={`text-sm font-bold truncate ${
-                        isTeacherAbsent ? "text-red-950" : "text-gray-900"
-                      }`}
-                    >
-                      {lesson.className}
-                    </h4>
+                    {isWorkshop && lesson.workshopId ? (
+                      <Link
+                        prefetch={false}
+                        href={`/list/workshops/${lesson.workshopId}`}
+                        className="text-sm font-bold truncate text-gray-900 hover:text-primary hover:underline transition-colors block"
+                      >
+                        {lesson.className}
+                      </Link>
+                    ) : (
+                      <h4
+                        className={`text-sm font-bold truncate ${
+                          isTeacherAbsent ? "text-red-950" : "text-gray-900"
+                        }`}
+                      >
+                        {lesson.className}
+                      </h4>
+                    )}
                     <div
                       className={`flex items-center gap-2 text-xs mt-0.5 flex-wrap ${
                         isTeacherAbsent ? "text-red-800/85" : "text-muted"
@@ -415,16 +456,27 @@ export default function UpcomingLessons({
                           )}
                       </span>
                       <span>•</span>
-                      <span>
-                        <strong
-                          className={
-                            isTeacherAbsent ? "text-red-950" : "text-gray-700"
-                          }
-                        >
-                          {t("room")}:
-                        </strong>{" "}
-                        {lesson.classroomName || "—"}
-                      </span>
+                      {isWorkshop ? (
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="w-3 h-3 shrink-0" />
+                          <span>
+                            {t("participantsCount", {
+                              count: lesson.participantCount ?? 0,
+                            })}
+                          </span>
+                        </span>
+                      ) : (
+                        <span>
+                          <strong
+                            className={
+                              isTeacherAbsent ? "text-red-950" : "text-gray-700"
+                            }
+                          >
+                            {t("room")}:
+                          </strong>{" "}
+                          {lesson.classroomName || "—"}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -432,18 +484,7 @@ export default function UpcomingLessons({
                 {/* Right: Take Attendance button ONLY for logged-in branch */}
                 <div className="shrink-0 flex items-center">
                   {lesson.canTakeAttendance ? (
-                    <Link
-                      prefetch={false}
-                      href={`/list/attendance/take/${lesson.id}?date=${encodeURIComponent(
-                        lesson.dateStr ||
-                          new Intl.DateTimeFormat("en-CA", {
-                            timeZone: "Africa/Algiers",
-                            year: "numeric",
-                            month: "2-digit",
-                            day: "2-digit",
-                          }).format(new Date())
-                      )}`}
-                    >
+                    <Link prefetch={false} href={takeAttendanceHref}>
                       <Button
                         size="sm"
                         variant={

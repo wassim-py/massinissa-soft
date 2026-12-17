@@ -19,11 +19,14 @@ import {
   ChevronRight,
   Users,
   X,
+  ShieldCheck,
+  PauseCircle,
 } from "lucide-react";
 import {
   getBranchWhatsAppQueueAction,
   sendSingleWhatsAppNotificationAction,
   sendAllPendingBranchAction,
+  cancelQueuedBranchAction,
   dismissWhatsAppNotificationAction,
   updatePendingNotificationMessageAction,
 } from "@/lib/whatsappActions";
@@ -111,6 +114,14 @@ export default function WhatsAppQueueClient({
   const [items, setItems] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [pendingCount, setPendingCount] = useState(0);
+  const [queuedCount, setQueuedCount] = useState(0);
+  const [antiBanStats, setAntiBanStats] = useState<{
+    sentLastHour: number;
+    hourlyCap: number;
+    sentToday: number;
+    dailyCap: number;
+    maxPerClick: number;
+  } | null>(null);
   const [totalPages, setTotalPages] = useState(1);
 
   // Edit message modal state
@@ -151,6 +162,8 @@ export default function WhatsAppQueueClient({
           setItems(res.items || []);
           setTotal(res.total || 0);
           setPendingCount(res.pendingCount || 0);
+          setQueuedCount(res.queuedCount || 0);
+          if (res.antiBanStats) setAntiBanStats(res.antiBanStats);
           setTotalPages(res.totalPages || 1);
           if (res.todayDate) setTodayDate(res.todayDate);
         }
@@ -172,16 +185,48 @@ export default function WhatsAppQueueClient({
 
   // Auto-poll silently while queued/sending items are dispatching via wa-bridge
   useEffect(() => {
-    const hasInFlight = items.some((i) => i.status === "QUEUED" || i.status === "SENDING");
+    const hasInFlight =
+      queuedCount > 0 || items.some((i) => i.status === "QUEUED" || i.status === "SENDING");
     if (!hasInFlight) return;
     const timer = setInterval(() => {
       loadQueue(true);
     }, 4500);
     return () => clearInterval(timer);
-  }, [items, loadQueue]);
+  }, [items, queuedCount, loadQueue]);
 
   const isViewingPastDate = selectedDate !== "ALL" && selectedDate < todayDate;
   const isViewingToday = selectedDate === todayDate;
+  const isSearchPending = searchTerm.trim() !== debouncedSearch;
+  const hasActiveFilters =
+    classFilter !== "ALL" ||
+    triggerFilter !== "ALL" ||
+    statusFilter !== "ALL" ||
+    Boolean(debouncedSearch);
+  const maxPerClick = antiBanStats?.maxPerClick || 15;
+  const batchSendCount = Math.min(pendingCount, maxPerClick);
+
+  const getTriggerFilterLabel = (type: string) => {
+    switch (type) {
+      case "ABSENCE":
+        return isAr ? "الغيابات" : "Absences";
+      case "CREDIT_ZERO_PRE_LESSON_24H":
+        return isAr ? "تنبيه 24h قبل الحصة (-1)" : "Alerte 24h (-1)";
+      case "CREDIT_ZERO_INSTANT":
+        return isAr ? "نفاد الرصيد (0)" : "Solde à 0";
+      case "SPECIAL_LESSON_NEW":
+        return isAr ? "حصص خاصة جديدة" : "Séances Spéciales";
+      case "SPECIAL_LESSON_UPDATE":
+        return isAr ? "تعديلات المواعيد" : "Modifications";
+      case "SPECIAL_LESSON_CANCELLED":
+        return isAr ? "الحصص الملغاة" : "Annulations";
+      case "TEACHER_ABSENT":
+        return isAr ? "غياب الأستاذ" : "Enseignant absent";
+      case "TEACHER_ABSENT_RESTORED":
+        return isAr ? "تأكيد حضور الأستاذ" : "Séance maintenue (Prof)";
+      default:
+        return type;
+    }
+  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,19 +250,44 @@ export default function WhatsAppQueueClient({
   };
 
   const handleSendAllPending = () => {
-    if (pendingCount === 0 || isViewingPastDate) return;
+    if (pendingCount === 0 || isViewingPastDate || isSearchPending) return;
     const selectedGroupName =
       classFilter !== "ALL"
         ? branchClasses.find((c) => String(c.id) === classFilter)?.name
         : null;
 
+    const filterParts: string[] = [];
+    if (selectedGroupName) {
+      filterParts.push(isAr ? `الفوج: ${selectedGroupName}` : `Groupe : ${selectedGroupName}`);
+    }
+    if (triggerFilter !== "ALL") {
+      filterParts.push(
+        isAr
+          ? `النوع: ${getTriggerFilterLabel(triggerFilter)}`
+          : `Type : ${getTriggerFilterLabel(triggerFilter)}`
+      );
+    }
+    if (debouncedSearch) {
+      filterParts.push(isAr ? `البحث: «${debouncedSearch}»` : `Recherche : « ${debouncedSearch} »`);
+    }
+
+    const scopeLine =
+      filterParts.length > 0
+        ? `\n${isAr ? "الفلاتر المطبّقة:" : "Filtres appliqués :"} ${filterParts.join(" • ")}`
+        : "";
+
+    const capWarning =
+      pendingCount > maxPerClick
+        ? isAr
+          ? `\n\n🛡️ حماية ضد الحظر: سيتم إرسال دفعة أولى من ${batchSendCount} رسالة فقط الآن (بفاصل 20–40 ثانية، بحد أقصى ${antiBanStats?.hourlyCap || 20}/ساعة) وإبقاء ${pendingCount - batchSendCount} معلقة للدفعة القادمة.`
+          : `\n\n🛡️ Protection Anti-Ban : seul un premier lot de ${batchSendCount} messages sera mis en file maintenant (espacés de 20 à 40s, max ${antiBanStats?.hourlyCap || 20}/h). Les ${pendingCount - batchSendCount} restants resteront en attente.`
+        : isAr
+        ? `\n\n🛡️ الإرسال مؤمّن بفاصل 20–40 ثانية بين كل رسالة.`
+        : `\n\n🛡️ Envoi sécurisé avec délai de 20 à 40 secondes entre chaque message.`;
+
     const confirmText = isAr
-      ? selectedGroupName
-        ? `هل أنت متأكد من إرسال (${pendingCount}) رسالة معلقة اليوم لفوج «${selectedGroupName}»؟`
-        : `هل أنت متأكد من إرسال جميع رسائل اليوم المعلقة (${pendingCount}) لهذا الفرع؟`
-      : selectedGroupName
-      ? `Confirmez-vous l'envoi des ${pendingCount} notifications d'aujourd'hui pour le groupe « ${selectedGroupName} » ?`
-      : `Confirmez-vous l'envoi de toutes les notifications d'aujourd'hui (${pendingCount}) pour ce siège ?`;
+      ? `هل تؤكد إرسال (${batchSendCount}) من أصل (${pendingCount}) رسالة مطابقة للفلاتر الحالية فقط؟${scopeLine}${capWarning}`
+      : `Confirmez-vous l'envoi de ${batchSendCount} notification(s) (sur ${pendingCount} correspondant aux filtres actifs uniquement) ?${scopeLine}${capWarning}`;
 
     if (!confirm(confirmText)) return;
 
@@ -225,9 +295,30 @@ export default function WhatsAppQueueClient({
       const res = await sendAllPendingBranchAction(selectedBranchId, {
         date: selectedDate === "ALL" ? todayDate : selectedDate,
         classId: classFilter === "ALL" ? "ALL" : Number(classFilter),
+        triggerType: triggerFilter as any,
+        status: statusFilter,
+        search: debouncedSearch,
       });
       if (res.success) {
         toast.success(res.message);
+        loadQueue();
+      } else {
+        toast.error(res.message);
+      }
+    });
+  };
+
+  const handleCancelQueued = () => {
+    if (queuedCount === 0) return;
+    const msg = isAr
+      ? `هل تريد إيقاف إرسال (${queuedCount}) رسالة موجودة في قائمة الانتظار وإعادتها إلى حالة «بانتظار الإرسال»؟`
+      : `Mettre en pause les ${queuedCount} message(s) en file d'envoi et les remettre en attente ?`;
+    if (!confirm(msg)) return;
+
+    startTransition(async () => {
+      const res = await cancelQueuedBranchAction(selectedBranchId);
+      if (res.success) {
+        toast.info(res.message);
         loadQueue();
       } else {
         toast.error(res.message);
@@ -303,6 +394,18 @@ export default function WhatsAppQueueClient({
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-gray-200 text-gray-800">
             ❌ {isAr ? "إلغاء حصة" : "Séance Annulée"}
+          </span>
+        );
+      case "TEACHER_ABSENT":
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-900 border border-rose-200">
+            🚫 {isAr ? "غياب الأستاذ" : "Prof. absent"}
+          </span>
+        );
+      case "TEACHER_ABSENT_RESTORED":
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-900 border border-emerald-200">
+            ✅ {isAr ? "الإبقاء على الحصة (حضور الأستاذ)" : "Séance maintenue"}
           </span>
         );
       default:
@@ -463,32 +566,108 @@ export default function WhatsAppQueueClient({
             </span>
           )}
 
-          {/* BULK SEND BUTTON (Scoped strictly to Today / active non-past date + optional group) */}
+          {/* EMERGENCY QUEUE PAUSE BUTTON */}
+          {queuedCount > 0 && (
+            <button
+              type="button"
+              onClick={handleCancelQueued}
+              disabled={isPending}
+              className="px-4 py-2.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+              title={
+                isAr
+                  ? "إيقاف فوري للرسائل التي لم تُرسل بعد"
+                  : "Mettre immédiatement en pause la file d'envoi"
+              }
+            >
+              <PauseCircle className="w-4 h-4" />
+              <span>
+                {isAr ? `إيقاف الملف (${queuedCount})` : `Pause file (${queuedCount})`}
+              </span>
+            </button>
+          )}
+
+          {/* BULK SEND BUTTON (Scoped strictly to ALL active filters + 15/click Anti-Ban cap) */}
           <button
             onClick={handleSendAllPending}
-            disabled={isPending || pendingCount === 0 || isViewingPastDate}
+            disabled={isPending || loading || isSearchPending || pendingCount === 0 || isViewingPastDate}
             className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-sm disabled:bg-gray-200 disabled:text-gray-400 disabled:cursor-not-allowed flex items-center gap-2"
             title={
               isViewingPastDate
                 ? isAr
                   ? "لا يمكن إرسال رسائل يوم سابق"
                   : "Envoi bloqué pour les journées passées"
-                : ""
+                : hasActiveFilters
+                ? isAr
+                  ? "يرسل فقط الحالات المطابقة للفلاتر الحالية (بحد أقصى 15 رسالة/دفعة)"
+                  : "Envoie uniquement les cas correspondant aux filtres actifs (max 15/lot)"
+                : isAr
+                ? "يرسل رسائل اليوم المعلقة فقط (بحد أقصى 15 رسالة/دفعة)"
+                : "Envoie les messages du jour uniquement (max 15/lot)"
             }
           >
             <Send className="w-4 h-4" />
             <span>
-              {isAr
-                ? classFilter !== "ALL"
-                  ? `إرسال رسائل الفوج اليوم (${pendingCount})`
-                  : `إرسال رسائل اليوم المعلقة (${pendingCount})`
-                : classFilter !== "ALL"
-                ? `Envoyer le groupe (${pendingCount})`
+              {hasActiveFilters
+                ? isAr
+                  ? pendingCount > maxPerClick
+                    ? `إرسال ${batchSendCount} من ${pendingCount} (المصفّاة)`
+                    : `إرسال الحالات المصفّاة (${pendingCount})`
+                  : pendingCount > maxPerClick
+                  ? `Envoyer ${batchSendCount}/${pendingCount} (filtre)`
+                  : `Envoyer la sélection (${pendingCount})`
+                : isAr
+                ? pendingCount > maxPerClick
+                  ? `إرسال ${batchSendCount} من ${pendingCount} (اليوم)`
+                  : `إرسال رسائل اليوم (${pendingCount})`
+                : pendingCount > maxPerClick
+                ? `Envoyer ${batchSendCount}/${pendingCount} (jour)`
                 : `Tout envoyer aujourd'hui (${pendingCount})`}
             </span>
           </button>
         </div>
       </div>
+
+      {/* ANTI-BAN LIVE QUOTA BAR */}
+      {antiBanStats && (
+        <div
+          className={`px-3.5 py-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            antiBanStats.sentLastHour >= antiBanStats.hourlyCap ||
+            antiBanStats.sentToday >= antiBanStats.dailyCap
+              ? "bg-rose-50 border-rose-200 text-rose-900"
+              : antiBanStats.sentLastHour >= antiBanStats.hourlyCap - 4 ||
+                antiBanStats.sentToday >= antiBanStats.dailyCap - 15
+              ? "bg-amber-50 border-amber-200 text-amber-900"
+              : "bg-emerald-50/70 border-emerald-200 text-emerald-900"
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <ShieldCheck className="w-4 h-4 shrink-0" />
+            <span className="font-bold">
+              {isAr ? "الحماية ضد حظر واتساب:" : "Protection Anti-Ban :"}
+            </span>
+            <span className="font-mono font-bold px-2 py-0.5 rounded bg-white/80 border border-current/15">
+              {isAr
+                ? `${antiBanStats.sentLastHour}/${antiBanStats.hourlyCap} هذه الساعة`
+                : `${antiBanStats.sentLastHour}/${antiBanStats.hourlyCap} cette heure`}
+            </span>
+            <span className="font-mono font-bold px-2 py-0.5 rounded bg-white/80 border border-current/15">
+              {isAr
+                ? `${antiBanStats.sentToday}/${antiBanStats.dailyCap} اليوم (كل الفروع)`
+                : `${antiBanStats.sentToday}/${antiBanStats.dailyCap} aujourd'hui (global)`}
+            </span>
+          </div>
+          <span className="text-[11px] opacity-85">
+            {antiBanStats.sentLastHour >= antiBanStats.hourlyCap ||
+            antiBanStats.sentToday >= antiBanStats.dailyCap
+              ? isAr
+                ? "تم بلوغ الحد الآمن مؤقتاً — سيستأنف الجسر الإرسال تلقائياً بعد التبريد"
+                : "Quota sécurisé atteint — reprise automatique après refroidissement"
+              : isAr
+              ? `فاصل 20–40 ثانية • حد أقصى ${antiBanStats.maxPerClick} رسالة لكل نقرة • الإرسال يشمل الحالات المصفّاة فقط`
+              : `Délai 20–40s • Max ${antiBanStats.maxPerClick}/clic • Envoi limité aux filtres actifs`}
+          </span>
+        </div>
+      )}
 
       {/* WHATSAPP DEVICE PAIRING PANEL (OWNER & ANNEX BRANCH ADMIN ONLY) */}
       {canLinkWhatsApp && <WhatsAppPairingPanel compactWhenConnected />}
@@ -657,6 +836,10 @@ export default function WhatsAppQueueClient({
           <option value="SPECIAL_LESSON_NEW">{isAr ? "حصص خاصة جديدة" : "Séances Spéciales"}</option>
           <option value="SPECIAL_LESSON_UPDATE">{isAr ? "تعديلات المواعيد" : "Modifications"}</option>
           <option value="SPECIAL_LESSON_CANCELLED">{isAr ? "الحصص الملغاة" : "Annulations"}</option>
+          <option value="TEACHER_ABSENT">{isAr ? "غياب الأستاذ" : "Enseignant absent"}</option>
+          <option value="TEACHER_ABSENT_RESTORED">
+            {isAr ? "تأكيد حضور الأستاذ" : "Séance maintenue (Prof)"}
+          </option>
         </select>
 
         {/* STATUS FILTER */}

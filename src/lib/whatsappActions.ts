@@ -15,7 +15,7 @@ import {
   PhoneCandidate,
 } from "./whatsappUtils";
 import { getAlgiersDayBounds, getAlgiersTodayDateString } from "./algiersDate";
-import { WhatsAppMode, WhatsAppTriggerType } from "@prisma/client";
+import { Prisma, WhatsAppMode, WhatsAppTriggerType } from "@prisma/client";
 
 const DIRECT_BRIDGE_URL = process.env.WHATSAPP_BRIDGE_URL?.trim() || "";
 const BRIDGE_API_KEY = process.env.WHATSAPP_BRIDGE_SECRET || "massinissa_secret_key_2026";
@@ -215,6 +215,7 @@ export async function updateWhatsAppConfigAction(data: {
   enableCreditZeroTrigger: boolean;
   enablePreLesson24hTrigger: boolean;
   enableSpecialLessonTrigger: boolean;
+  enableTeacherAbsentTrigger?: boolean;
   templateAbsenceAr?: string;
   templateAbsenceFr?: string;
   templateAbsenceCorrectedAr?: string;
@@ -225,6 +226,9 @@ export async function updateWhatsAppConfigAction(data: {
   templateSpecialLessonNewAr?: string;
   templateSpecialLessonUpdAr?: string;
   templateSpecialLessonCanAr?: string;
+  templateTeacherAbsentAr?: string;
+  templateTeacherAbsentFr?: string;
+  templateTeacherAbsentRestoredAr?: string;
   minIntervalSeconds?: number;
   maxIntervalSeconds?: number;
   quietHoursEnabled?: boolean;
@@ -248,6 +252,9 @@ export async function updateWhatsAppConfigAction(data: {
         enableCreditZeroTrigger: data.enableCreditZeroTrigger,
         enablePreLesson24hTrigger: data.enablePreLesson24hTrigger,
         enableSpecialLessonTrigger: data.enableSpecialLessonTrigger,
+        ...(data.enableTeacherAbsentTrigger !== undefined
+          ? { enableTeacherAbsentTrigger: data.enableTeacherAbsentTrigger }
+          : {}),
         templateAbsenceAr: data.templateAbsenceAr,
         templateAbsenceFr: data.templateAbsenceFr,
         templateAbsenceCorrectedAr: data.templateAbsenceCorrectedAr,
@@ -258,8 +265,14 @@ export async function updateWhatsAppConfigAction(data: {
         templateSpecialLessonNewAr: data.templateSpecialLessonNewAr,
         templateSpecialLessonUpdAr: data.templateSpecialLessonUpdAr,
         templateSpecialLessonCanAr: data.templateSpecialLessonCanAr,
-        minIntervalSeconds: data.minIntervalSeconds ?? 4,
-        maxIntervalSeconds: data.maxIntervalSeconds ?? 8,
+        templateTeacherAbsentAr: data.templateTeacherAbsentAr,
+        templateTeacherAbsentFr: data.templateTeacherAbsentFr,
+        templateTeacherAbsentRestoredAr: data.templateTeacherAbsentRestoredAr,
+        minIntervalSeconds: Math.max(20, Number(data.minIntervalSeconds ?? 20)),
+        maxIntervalSeconds: Math.max(
+          Math.max(20, Number(data.minIntervalSeconds ?? 20)) + 15,
+          Number(data.maxIntervalSeconds ?? 40)
+        ),
         quietHoursEnabled: data.quietHoursEnabled ?? true,
         quietHoursStart: data.quietHoursStart ?? "22:00",
         quietHoursEnd: data.quietHoursEnd ?? "08:00",
@@ -271,6 +284,7 @@ export async function updateWhatsAppConfigAction(data: {
         enableCreditZeroTrigger: data.enableCreditZeroTrigger,
         enablePreLesson24hTrigger: data.enablePreLesson24hTrigger,
         enableSpecialLessonTrigger: data.enableSpecialLessonTrigger,
+        enableTeacherAbsentTrigger: data.enableTeacherAbsentTrigger ?? true,
       },
     });
 
@@ -367,10 +381,33 @@ export async function disconnectWhatsAppSessionAction() {
   }
 }
 
+const ANTIBAN_HOURLY_CAP = Number(process.env.WHATSAPP_HOURLY_CAP || 20);
+const ANTIBAN_DAILY_CAP = Number(process.env.WHATSAPP_DAILY_CAP || 100);
+const BULK_SEND_MAX_PER_CLICK = 15;
+
+function buildWhatsAppSearchOrClause(
+  search?: string
+): Prisma.WhatsAppNotificationWhereInput[] | undefined {
+  if (!search?.trim()) return undefined;
+  const term = search.trim();
+  const numericTerm = /^\d+$/.test(term) ? Number(term) : null;
+  return [
+    { student: { name: { contains: term, mode: "insensitive" } } },
+    { student: { phone: { contains: term } } },
+    ...(numericTerm !== null ? [{ student: { globalNumber: numericTerm } }] : []),
+    { recipientPhone: { contains: term } },
+    { class: { name: { contains: term, mode: "insensitive" } } },
+    { class: { teacher: { name: { contains: term, mode: "insensitive" } } } },
+    { lesson: { teacher: { name: { contains: term, mode: "insensitive" } } } },
+    { messageContent: { contains: term, mode: "insensitive" } },
+  ];
+}
+
 /**
  * Fetches the branch-scoped WhatsApp outbox queue.
  * Defaults to TODAY (Africa/Algiers) day-by-day view so outdated cases are isolated,
  * with by-group filtering and search across students, teachers, groups, matricules, and phones.
+ * `pendingCount` reflects ONLY the sendable cases matching ALL active filters.
  */
 export async function getBranchWhatsAppQueueAction(params: {
   branchId?: number;
@@ -414,6 +451,11 @@ export async function getBranchWhatsAppQueueAction(params: {
       ? { classId: Number(params.classId) }
       : {};
 
+  const triggerFilter: any =
+    params.triggerType && params.triggerType !== "ALL" ? { triggerType: params.triggerType } : {};
+
+  const searchOr = buildWhatsAppSearchOrClause(params.search);
+
   const activeStudentPreFilter = {
     student: {
       enrollments: {
@@ -429,63 +471,63 @@ export async function getBranchWhatsAppQueueAction(params: {
     ...branchFilter,
     ...dateFilter,
     ...classFilter,
+    ...triggerFilter,
     ...activeStudentPreFilter,
+    ...(searchOr ? { OR: searchOr } : {}),
   };
-
-  if (params.triggerType && params.triggerType !== "ALL") {
-    where.triggerType = params.triggerType;
-  }
 
   if (params.status && params.status !== "ALL") {
     where.status = params.status;
   }
 
-  if (params.search?.trim()) {
-    const term = params.search.trim();
-    const numericTerm = /^\d+$/.test(term) ? Number(term) : null;
-    where.OR = [
-      { student: { name: { contains: term, mode: "insensitive" } } },
-      { student: { phone: { contains: term } } },
-      ...(numericTerm !== null ? [{ student: { globalNumber: numericTerm } }] : []),
-      { recipientPhone: { contains: term } },
-      { class: { name: { contains: term, mode: "insensitive" } } },
-      { class: { teacher: { name: { contains: term, mode: "insensitive" } } } },
-      { lesson: { teacher: { name: { contains: term, mode: "insensitive" } } } },
-      { messageContent: { contains: term, mode: "insensitive" } },
-    ];
-  }
-
   const todayBounds = getAlgiersDayBounds(todayStr);
+  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+  const statusAllowsManualSend =
+    !params.status || params.status === "ALL" || params.status === "PENDING_MANUAL";
 
   // Fetch matching candidate stubs first so suspended/inactive enrollments for the specific
   // notification's class are excluded BEFORE pagination (guaranteeing exact totals & full pages).
-  const [candidateStubs, sendablePendingRows] = await Promise.all([
-    prisma.whatsAppNotification.findMany({
-      where,
-      select: { id: true, studentId: true, classId: true },
-      orderBy: [{ createdAt: "desc" }],
-    }),
-    prisma.whatsAppNotification.findMany({
-      where: {
-        ...branchFilter,
-        ...classFilter,
-        ...activeStudentPreFilter,
-        ...(effectiveDate === "ALL"
-          ? { createdAt: { gte: todayBounds.startUtc, lte: todayBounds.endUtc } }
-          : dateFilter),
-        status: "PENDING_MANUAL",
-        recipientPhone: { not: null },
-      },
-      select: {
-        id: true,
-        studentId: true,
-        classId: true,
-        triggerType: true,
-        createdAt: true,
-        lesson: { select: { startsAt: true } },
-      },
-    }),
-  ]);
+  const [candidateStubs, sendablePendingRows, queuedCount, sentLastHour, sentToday] =
+    await Promise.all([
+      prisma.whatsAppNotification.findMany({
+        where,
+        select: { id: true, studentId: true, classId: true },
+        orderBy: [{ createdAt: "desc" }],
+      }),
+      statusAllowsManualSend
+        ? prisma.whatsAppNotification.findMany({
+            where: {
+              ...branchFilter,
+              ...classFilter,
+              ...triggerFilter,
+              ...activeStudentPreFilter,
+              ...(searchOr ? { OR: searchOr } : {}),
+              ...(effectiveDate === "ALL"
+                ? { createdAt: { gte: todayBounds.startUtc, lte: todayBounds.endUtc } }
+                : dateFilter),
+              status: "PENDING_MANUAL",
+              recipientPhone: { not: null },
+            },
+            select: {
+              id: true,
+              studentId: true,
+              classId: true,
+              triggerType: true,
+              createdAt: true,
+              lesson: { select: { startsAt: true, endsAt: true } },
+            },
+          })
+        : Promise.resolve([]),
+      prisma.whatsAppNotification.count({
+        where: { ...branchFilter, status: "QUEUED" },
+      }),
+      prisma.whatsAppNotification.count({
+        where: { status: "SENT", sentAt: { gte: oneHourAgo } },
+      }),
+      prisma.whatsAppNotification.count({
+        where: { status: "SENT", sentAt: { gte: todayBounds.startUtc } },
+      }),
+    ]);
 
   const [activeStubs, activePendingRows] = await Promise.all([
     filterActiveStudentNotifications(candidateStubs),
@@ -513,6 +555,8 @@ export async function getBranchWhatsAppQueueAction(params: {
               select: {
                 id: true,
                 startsAt: true,
+                endsAt: true,
+                isTeacherAbsent: true,
                 teacher: { select: { id: true, name: true } },
               },
             },
@@ -537,6 +581,14 @@ export async function getBranchWhatsAppQueueAction(params: {
     items,
     total,
     pendingCount,
+    queuedCount,
+    antiBanStats: {
+      sentLastHour,
+      hourlyCap: ANTIBAN_HOURLY_CAP,
+      sentToday,
+      dailyCap: ANTIBAN_DAILY_CAP,
+      maxPerClick: BULK_SEND_MAX_PER_CLICK,
+    },
     todayDate: todayStr,
     page,
     totalPages: Math.ceil(total / pageSize),
@@ -554,7 +606,7 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
     include: {
       student: true,
       class: true,
-      lesson: { select: { startsAt: true } },
+      lesson: { select: { startsAt: true, endsAt: true, isTeacherAbsent: true } },
     },
   });
 
@@ -606,6 +658,46 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
       success: false,
       revoked: true,
       message: `Envoi bloqué (${outdatedReason})`,
+    };
+  }
+
+  // Conflict Protection 0C: Live Teacher-Absence Status Guard
+  if (
+    notification.triggerType === "TEACHER_ABSENT" &&
+    notification.lesson &&
+    !notification.lesson.isTeacherAbsent
+  ) {
+    await prisma.whatsAppNotification.update({
+      where: { id: notificationId },
+      data: {
+        status: "REVOKED_CORRECTED",
+        errorMessage: "Présence de l'enseignant rétablie / تم إلغاء غياب الأستاذ",
+      },
+    });
+    revalidatePath("/list/whatsapp-queue");
+    return {
+      success: false,
+      revoked: true,
+      message: "Notification annulée : la présence de l'enseignant a déjà été rétablie.",
+    };
+  }
+  if (
+    (notification.triggerType === "ABSENCE" ||
+      notification.triggerType === "CREDIT_ZERO_PRE_LESSON_24H") &&
+    notification.lesson?.isTeacherAbsent
+  ) {
+    await prisma.whatsAppNotification.update({
+      where: { id: notificationId },
+      data: {
+        status: "DISMISSED",
+        errorMessage: "Séance annulée (absence de l'enseignant) / تم إلغاء الحصة بسبب غياب الأستاذ",
+      },
+    });
+    revalidatePath("/list/whatsapp-queue");
+    return {
+      success: false,
+      revoked: true,
+      message: "Envoi bloqué : cette séance est marquée « Enseignant absent ».",
     };
   }
 
@@ -735,16 +827,31 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
 }
 
 /**
- * Bulk dispatches non-outdated PENDING_MANUAL notifications for a specific branch & day (default: Today).
- * Optionally scoped to a specific group (`classId`). Never blasts outdated cases from previous days.
+ * Bulk dispatches ONLY the non-outdated PENDING_MANUAL notifications matching ALL active UI filters
+ * (branch, day, group, trigger type, status, search query).
+ * Capped at BULK_SEND_MAX_PER_CLICK (15) per click for Anti-Ban safety.
  */
 export async function sendAllPendingBranchAction(
   branchId: number,
-  options?: { date?: string; classId?: number | "ALL" }
+  options?: {
+    date?: string;
+    classId?: number | "ALL";
+    triggerType?: WhatsAppTriggerType | "ALL";
+    status?: string;
+    search?: string;
+  }
 ) {
   const session = await getAuthSession();
   if (!session.isOwner && !session.branchIds.includes(branchId)) {
     return { success: false, message: "Accès non autorisé pour ce siège" };
+  }
+
+  if (options?.status && options.status !== "ALL" && options.status !== "PENDING_MANUAL") {
+    return {
+      success: false,
+      message:
+        "Le filtre de statut actuel n'affiche aucune notification en attente d'envoi / الفلتر الحالي لا يحتوي على رسائل معلقة.",
+    };
   }
 
   const todayStr = getAlgiersTodayDateString();
@@ -780,28 +887,49 @@ export async function sendAllPendingBranchAction(
     options?.classId && options.classId !== "ALL" && Number(options.classId) > 0
       ? { classId: Number(options.classId) }
       : {};
+  const triggerFilter =
+    options?.triggerType && options.triggerType !== "ALL"
+      ? { triggerType: options.triggerType }
+      : {};
+  const searchOr = buildWhatsAppSearchOrClause(options?.search);
 
   const pending = await prisma.whatsAppNotification.findMany({
     where: {
       branchId,
       ...classFilter,
+      ...triggerFilter,
+      ...(searchOr ? { OR: searchOr } : {}),
       createdAt: { gte: startUtc, lte: endUtc },
       status: "PENDING_MANUAL",
       recipientPhone: { not: null },
+      student: {
+        enrollments: {
+          some: {
+            status: "ACTIVE",
+            class: { isCompleted: false, isPaused: false },
+          },
+        },
+      },
     },
     include: {
-      lesson: { select: { startsAt: true } },
+      lesson: { select: { startsAt: true, endsAt: true, isTeacherAbsent: true } },
     },
-    take: 50,
+    orderBy: { createdAt: "asc" },
+    take: 100,
   });
 
   if (pending.length === 0) {
-    return { success: true, count: 0, message: "Aucune notification en attente pour cette journée." };
+    return {
+      success: true,
+      count: 0,
+      message: "Aucune notification en attente pour les filtres sélectionnés.",
+    };
   }
 
   let queuedCount = 0;
   let revokedCount = 0;
   let expiredCount = 0;
+  let deferredCount = 0;
 
   for (const notif of pending) {
     const isActiveStudent = await isStudentActiveForWhatsApp(notif.studentId, notif.classId);
@@ -830,6 +958,34 @@ export async function sendAllPendingBranchAction(
       continue;
     }
 
+    if (notif.triggerType === "TEACHER_ABSENT" && notif.lesson && !notif.lesson.isTeacherAbsent) {
+      await prisma.whatsAppNotification.update({
+        where: { id: notif.id },
+        data: {
+          status: "REVOKED_CORRECTED",
+          errorMessage: "Présence de l'enseignant rétablie / تم إلغاء غياب الأستاذ",
+        },
+      });
+      expiredCount++;
+      continue;
+    }
+
+    if (
+      (notif.triggerType === "ABSENCE" || notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H") &&
+      notif.lesson?.isTeacherAbsent
+    ) {
+      await prisma.whatsAppNotification.update({
+        where: { id: notif.id },
+        data: {
+          status: "DISMISSED",
+          errorMessage:
+            "Séance annulée (absence de l'enseignant) / تم إلغاء الحصة بسبب غياب الأستاذ",
+        },
+      });
+      expiredCount++;
+      continue;
+    }
+
     if (
       notif.triggerType === "CREDIT_ZERO_INSTANT" ||
       notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H"
@@ -848,6 +1004,12 @@ export async function sendAllPendingBranchAction(
       }
     }
 
+    // Anti-Ban batch cap: queue at most 15 messages per click
+    if (queuedCount >= BULK_SEND_MAX_PER_CLICK) {
+      deferredCount++;
+      continue;
+    }
+
     await prisma.whatsAppNotification.update({
       where: { id: notif.id },
       data: {
@@ -862,13 +1024,48 @@ export async function sendAllPendingBranchAction(
 
   revalidatePath("/list/whatsapp-queue");
   const expiredSuffix = expiredCount > 0 ? `, ${expiredCount} expiré(s) ignoré(s)` : "";
+  const deferredSuffix =
+    deferredCount > 0
+      ? ` (${deferredCount} autre(s) laissé(s) en attente par sécurité Anti-Ban — max ${BULK_SEND_MAX_PER_CLICK}/lot)`
+      : "";
   return {
     success: true,
     sentCount: queuedCount,
     revokedCount,
     expiredCount,
+    deferredCount,
     failedCount: 0,
-    message: `Envoi lancé : ${queuedCount} message(s) en cours d'expédition automatique (espacés de 4 à 8s), ${revokedCount} annulé(s) car déjà payé(s)${expiredSuffix}.`,
+    message: `Envoi sécurisé lancé : ${queuedCount} message(s) en file (espacés de 20 à 40s, max ${ANTIBAN_HOURLY_CAP}/h), ${revokedCount} déjà payé(s)${expiredSuffix}.${deferredSuffix}`,
+  };
+}
+
+/**
+ * Emergency brake: moves currently QUEUED notifications for a branch back to PENDING_MANUAL
+ * so they are paused and not sent until re-approved.
+ */
+export async function cancelQueuedBranchAction(branchId: number) {
+  const session = await getAuthSession();
+  if (!session.isOwner && !session.branchIds.includes(branchId)) {
+    return { success: false, message: "Accès non autorisé pour ce siège" };
+  }
+
+  const res = await prisma.whatsAppNotification.updateMany({
+    where: { branchId, status: "QUEUED" },
+    data: {
+      status: "PENDING_MANUAL",
+      approvedBy: null,
+      approvedAt: null,
+    },
+  });
+
+  revalidatePath("/list/whatsapp-queue");
+  return {
+    success: true,
+    count: res.count,
+    message:
+      res.count > 0
+        ? `${res.count} message(s) en file mis en pause (remis en attente).`
+        : "Aucun message en file d'envoi.",
   };
 }
 

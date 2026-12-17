@@ -1,7 +1,7 @@
 "use client";
 
 import { Workshop, WorkshopParticipant } from "@prisma/client";
-import { useState, Fragment } from "react";
+import { useState, useMemo, Fragment } from "react";
 import { Link } from "@/i18n/navigation";
 import Image from "next/image";
 import WorkshopParticipantForm from "./forms/WorkshopParticipantForm";
@@ -11,10 +11,11 @@ import PrintWorkshopTicketButton from "./PrintWorkshopTicketButton";
 import RefundForm from "./forms/RefundForm";
 import { formatVoucherDisplay } from "@/lib/voucherUtils";
 import { formatAlgiersDate } from "@/lib/algiersDate";
+import { matchesWorkshopParticipantSearch } from "@/lib/workshopSearch";
 import { useTranslations, useLocale } from "next-intl";
 import { usePermission } from "@/hooks/usePermission";
 import { Badge } from "@/components/ui/Badge";
-import { CreditCard, PlusCircle } from "lucide-react";
+import { CreditCard, PlusCircle, Search, X } from "lucide-react";
 
 type FullParticipant = Omit<WorkshopParticipant, "totalPaid" | "totalRefunded" | "ccpPaidAmount" | "ccpPaidAt"> & {
   totalPaid: number | any;
@@ -22,7 +23,14 @@ type FullParticipant = Omit<WorkshopParticipant, "totalPaid" | "totalRefunded" |
   isCcpPaid?: boolean;
   ccpPaidAmount?: number | any;
   ccpPaidAt?: Date | string | null;
-  Student?: { name: string; phone: string | null } | null;
+  Student?: {
+    name: string;
+    phone: string | null;
+    globalNumber?: number | null;
+    parentPhoneNumbers?: { phone: string }[];
+  } | null;
+  globalNumber?: number | null;
+  parentPhones?: string[];
   name?: string;
   phone?: string;
   gender?: string;
@@ -67,6 +75,7 @@ const WorkshopRoster = ({
   canRecordPayment?: boolean;
 }) => {
   const t = useTranslations("workshops");
+  const tCommon = useTranslations("common");
   const locale = useLocale();
   const { can, isLoaded } = usePermission();
   const canEditRoster = (canRecordPayment || !isLoaded || can("update", "workshops")) && canManageBranch;
@@ -83,6 +92,7 @@ const WorkshopRoster = ({
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [paymentModalData, setPaymentModalData] = useState<PaymentModalData | null>(null);
   const [visibleHistory, setVisibleHistory] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const toggleHistory = (participantId: number) => {
     setVisibleHistory((prev) => (prev === participantId ? null : participantId));
@@ -136,44 +146,57 @@ const WorkshopRoster = ({
   };
 
   // Fallback calculation starting past highest assigned chairNumber per gender (§7.14)
-  let boyCounter = participants.reduce(
-    (max, p) => (p.gender !== "FEMALE" && p.chairNumber && p.chairNumber > max ? p.chairNumber : max),
-    0
-  );
-  let girlCounter = participants.reduce(
-    (max, p) => (p.gender === "FEMALE" && p.chairNumber && p.chairNumber > max ? p.chairNumber : max),
-    0
-  );
-  const processedParticipants = [];
-  for (const p of participants) {
-    const isGirl = p.gender === "FEMALE";
-    let num = p.chairNumber;
-    if (!num) {
-      if (isGirl) {
-        girlCounter += 1;
-        num = girlCounter;
-      } else {
-        boyCounter += 1;
-        num = boyCounter;
+  // Sort by chair number: Boy #1 then Girl #1, Boy #2 then Girl #2...
+  const sortedParticipants = useMemo(() => {
+    let boyCounter = 0;
+    let girlCounter = 0;
+    for (const p of participants) {
+      if (p.chairNumber) {
+        if (p.gender === "FEMALE" && p.chairNumber > girlCounter) {
+          girlCounter = p.chairNumber;
+        } else if (p.gender !== "FEMALE" && p.chairNumber > boyCounter) {
+          boyCounter = p.chairNumber;
+        }
       }
     }
-    processedParticipants.push({
-      ...p,
-      chairNumber: num,
-    });
-  }
 
-  // Sort by chair number: Boy #1 then Girl #1, Boy #2 then Girl #2...
-  const sortedParticipants = [...processedParticipants].sort((a, b) => {
-    const chairA = a.chairNumber ?? 0;
-    const chairB = b.chairNumber ?? 0;
-    if (chairA !== chairB) {
-      return chairA - chairB;
+    const processed: FullParticipant[] = [];
+    for (const p of participants) {
+      const isGirl = p.gender === "FEMALE";
+      let num = p.chairNumber;
+      if (!num) {
+        if (isGirl) {
+          girlCounter += 1;
+          num = girlCounter;
+        } else {
+          boyCounter += 1;
+          num = boyCounter;
+        }
+      }
+      processed.push({
+        ...p,
+        chairNumber: num,
+      });
     }
-    const weightA = a.gender === "MALE" ? 0 : 1;
-    const weightB = b.gender === "MALE" ? 0 : 1;
-    return weightA - weightB;
-  });
+
+    return processed.sort((a, b) => {
+      const chairA = a.chairNumber ?? 0;
+      const chairB = b.chairNumber ?? 0;
+      if (chairA !== chairB) {
+        return chairA - chairB;
+      }
+      const weightA = a.gender === "MALE" ? 0 : 1;
+      const weightB = b.gender === "MALE" ? 0 : 1;
+      return weightA - weightB;
+    });
+  }, [participants]);
+
+  const filteredParticipants = useMemo(() => {
+    if (!searchQuery.trim()) return sortedParticipants;
+    return sortedParticipants.filter((p) =>
+      matchesWorkshopParticipantSearch(p, searchQuery)
+    );
+  }, [sortedParticipants, searchQuery]);
 
   const participantsOwingBalance = sortedParticipants.filter((p) => {
     const { isPaidInFull, isRefundedStatus, amountOwed } = getParticipantBalance(p);
@@ -217,6 +240,40 @@ const WorkshopRoster = ({
           )}
         </div>
 
+        {/* SEARCH REGISTERED STUDENTS BAR */}
+        <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="relative flex-1 max-w-md">
+            <Search className="w-4 h-4 absolute start-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t("searchParticipantsPlaceholder")}
+              aria-label={t("searchParticipantsPlaceholder")}
+              className="w-full ps-9 pe-8 py-2 text-sm bg-gray-50/70 border border-gray-300 rounded-lg focus:bg-white focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 text-gray-900 placeholder:text-gray-400 transition-all"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className="absolute end-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 p-1 rounded-md hover:bg-gray-100 transition-colors cursor-pointer"
+                title={tCommon("clearSearch")}
+                aria-label={tCommon("clearSearch")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          {searchQuery.trim() && (
+            <Badge variant="primary" size="sm" className="self-start sm:self-center shrink-0">
+              {t("filteredParticipantsCount", {
+                shown: filteredParticipants.length,
+                total: sortedParticipants.length,
+              })}
+            </Badge>
+          )}
+        </div>
+
         {/* WORKSHOP STUDENT LIST TABLE (§7.14) */}
         <div className="overflow-x-auto rounded-lg border border-gray-200">
           <table className="min-w-full divide-y divide-gray-200 text-start">
@@ -237,7 +294,7 @@ const WorkshopRoster = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-200 bg-white text-sm">
-              {sortedParticipants.map((participant) => {
+              {filteredParticipants.map((participant) => {
                 const { cashNetPaid, ccpPaid, netPaid, isRefundedStatus, isPaidInFull, amountOwed } =
                   getParticipantBalance(participant);
                 const hasCcpPayment = Boolean(participant.isCcpPaid && ccpPaid > 0);
@@ -283,9 +340,21 @@ const WorkshopRoster = ({
                             ) : (
                               <p className="font-semibold text-gray-900">{participantName}</p>
                             )}
-                            {participantPhone && participantPhone !== "-" && (
-                              <p className="text-xs text-gray-500">{participantPhone}</p>
-                            )}
+                            <div className="flex items-center gap-1.5 text-xs text-gray-500">
+                              {(participant.globalNumber ?? participant.Student?.globalNumber) != null && (
+                                <span className="font-mono text-[11px] font-semibold text-gray-500">
+                                  #{participant.globalNumber ?? participant.Student?.globalNumber}
+                                </span>
+                              )}
+                              {participantPhone && participantPhone !== "-" && (
+                                <>
+                                  {(participant.globalNumber ?? participant.Student?.globalNumber) != null && (
+                                    <span>•</span>
+                                  )}
+                                  <span dir="ltr">{participantPhone}</span>
+                                </>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -652,13 +721,32 @@ const WorkshopRoster = ({
                 );
               })}
 
-              {sortedParticipants.length === 0 && (
+              {sortedParticipants.length === 0 ? (
                 <tr>
                   <td colSpan={4} className="text-sm text-gray-500 text-center py-6">
                     {t("noParticipantsAdded")}
                   </td>
                 </tr>
-              )}
+              ) : filteredParticipants.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="text-sm text-gray-500 text-center py-8">
+                    <div className="flex flex-col items-center gap-2">
+                      <p>
+                        {t("noParticipantsMatchingSearch", {
+                          query: searchQuery.trim(),
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery("")}
+                        className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                      >
+                        {tCommon("clearSearch")}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>

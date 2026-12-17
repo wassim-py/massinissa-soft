@@ -935,7 +935,12 @@
     "female": "Fille (Féminin)",
     "chairNumber": "N° Chaise",
     "boy": "Garçon",
-    "girl": "Fille"
+    "girl": "Fille",
+    "searchParticipantsPlaceholder": "Rechercher par nom, N° chaise (#), ID ou téléphone...",
+    "noParticipantsMatchingSearch": "Aucun participant ne correspond à « {query} ».",
+    "filteredParticipantsCount": "{shown} / {total} participant(s)",
+    "presentCount": "{count} présent(s)",
+    "absentCount": "{count} absent(s)"
   },
   "formations": {
     "title": "Formations de langues",
@@ -2073,7 +2078,10 @@
       "allBranches": "Tous les sièges",
       "myBranchOnly": "Ce siège ({branch})",
       "sharedTeacherNotice": "enseigne aussi à {branches}",
-      "teacherAbsent": "Prof. absent"
+      "teacherAbsent": "Prof. absent",
+      "workshop": "Dawara / Atelier",
+      "participantsCount": "{count} participant(s)",
+      "filterLabel": "Filtrer :"
     },
     "studentsToWatch": {
       "title": "Élèves à surveiller",
@@ -2146,7 +2154,8 @@
     "notSignedIn": "Non connecté.",
     "room": "Salle",
     "teacher": "Enseignant",
-    "noLessonsToday": "Aucune séance prévue pour aujourd'hui."
+    "noLessonsToday": "Aucune séance prévue pour aujourd'hui.",
+    "workshopBadge": "Dawara / Atelier"
   },
   "classes": {
     "title": "Tous les groupes",

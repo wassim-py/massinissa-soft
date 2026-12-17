@@ -41,7 +41,15 @@ const WorkshopDetailsPage = async (props: { params: Promise<{ id: string }> }) =
             ? {
                 participants: {
                   include: {
-                    Student: { select: { id: true, name: true, phone: true } },
+                    Student: {
+                      select: {
+                        id: true,
+                        name: true,
+                        phone: true,
+                        globalNumber: true,
+                        parentPhoneNumbers: { select: { phone: true } },
+                      },
+                    },
                   },
                   orderBy: [{ chairNumber: "asc" }, { id: "asc" }],
                 },
@@ -162,8 +170,10 @@ const WorkshopDetailsPage = async (props: { params: Promise<{ id: string }> }) =
                 return {
                   id: p.id,
                   studentId: p.studentId,
+                  globalNumber: p.Student?.globalNumber ?? null,
                   name: p.Student?.name || `${t("student")} #${p.studentId}`,
                   phone: p.Student?.phone || "-",
+                  parentPhones: (p.Student?.parentPhoneNumbers || []).map((pp: any) => pp.phone),
                   gender: p.gender || "MALE",
                   chairNumber: p.chairNumber ?? null,
                   totalPaid: computedTotalPaid,

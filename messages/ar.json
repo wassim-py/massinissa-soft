@@ -935,7 +935,12 @@
     "female": "أنثى (بنت)",
     "chairNumber": "رقم الكرسي",
     "boy": "ولد",
-    "girl": "بنت"
+    "girl": "بنت",
+    "searchParticipantsPlaceholder": "بحث بالاسم، رقم الكرسي (#)، المعرف أو الهاتف...",
+    "noParticipantsMatchingSearch": "لم يتم العثور على أي مشارك يطابق « {query} ».",
+    "filteredParticipantsCount": "{shown} / {total} مشارك",
+    "presentCount": "{count} حاضر",
+    "absentCount": "{count} غائب"
   },
   "formations": {
     "title": "التكوينات اللغوية",
@@ -2073,7 +2078,10 @@
       "allBranches": "جميع الفروع",
       "myBranchOnly": "هذا الفرع ({branch})",
       "sharedTeacherNotice": "يدرّس أيضاً في {branches}",
-      "teacherAbsent": "الأستاذ غائب"
+      "teacherAbsent": "الأستاذ غائب",
+      "workshop": "دورة تدريبية",
+      "participantsCount": "{count} مشارك",
+      "filterLabel": "تصفية:"
     },
     "studentsToWatch": {
       "title": "تلاميذ للمتابعة",
@@ -2146,7 +2154,8 @@
     "notSignedIn": "لم يتم تسجيل الدخول.",
     "room": "القاعة",
     "teacher": "الأستاذ",
-    "noLessonsToday": "لا توجد حصص مجدولة لهذا اليوم."
+    "noLessonsToday": "لا توجد حصص مجدولة لهذا اليوم.",
+    "workshopBadge": "دورة تدريبية"
   },
   "classes": {
     "title": "جميع الأفواج",

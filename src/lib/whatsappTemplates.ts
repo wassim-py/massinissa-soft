@@ -76,6 +76,26 @@ Afin d'éviter toute interruption, merci de bien vouloir régulariser le paiemen
 نحيطكم علماً بأنه قد تقرر *إلغاء* {lesson_type} لفوج: *{class_name}* (الأستاذ: *{teacher_name}*) التي كانت مقررة يوم *{date}* على الساعة *{start_time}*.
 يرجى عدم تنقل التلميذ(ة) *{student_name}* إلى المؤسسة في هذا الموعد. سنوافيكم بأي موعد بديل لاحقاً.
 — *إدارة مؤسسة ماسينيسا التعليمية*`,
+
+  // 4a. Teacher Absent (Lesson Cancelled Due to Teacher Absence)
+  teacherAbsentAr: `⚠️ *إشعار هام: إلغاء حصة بسبب غياب الأستاذ*
+السلام عليكم ورحمة الله وبركاته.
+نحيطكم علماً بأنه تم إلغاء حصة فوج: *{class_name}* مع الأستاذ: *{teacher_name}*، المقررة يوم *{date}* من الساعة *{start_time}* إلى *{end_time}* (فرع *{branch_name}*) بسبب غياب الأستاذ.
+يرجى عدم تنقل التلميذ(ة) *{student_name}* إلى المؤسسة في هذا الموعد، ولن يتم احتساب هذه الحصة من رصيد التلميذ. سنوافيكم بموعد الحصة الاستدراكية لاحقاً.
+— *إدارة مؤسسة ماسينيسا التعليمية*`,
+
+  teacherAbsentFr: `⚠️ *Avis important : Annulation de séance (Absence de l'enseignant)*
+Bonjour,
+Nous vous informons que la séance du groupe *{class_name}* avec l'enseignant *{teacher_name}*, prévue le *{date}* de *{start_time}* à *{end_time}* (siège *{branch_name}*), est annulée en raison de l'absence de l'enseignant.
+Merci de ne pas faire déplacer l'élève *{student_name}* pour cet horaire. Cette séance ne sera pas déduite de son solde et une séance de rattrapage vous sera communiquée ultérieurement.
+— *Administration École Massinissa*`,
+
+  // 4b. Teacher Presence Restored (Reversal after cancellation was already sent)
+  teacherAbsentRestoredAr: `✅ *تأكيد هام: الإبقاء على موعد الحصة (حضور الأستاذ مؤكد)*
+السلام عليكم ورحمة الله وبركاته.
+نحيطكم علماً بأن حصة فوج: *{class_name}* مع الأستاذ: *{teacher_name}* المقررة يوم *{date}* من الساعة *{start_time}* إلى *{end_time}* (فرع *{branch_name}*) *مؤكدة وقائمة في موعدها الطبيعي* بعد تأكيد حضور الأستاذ.
+نرجو حضور التلميذ(ة) *{student_name}* في الوقت المحدد، ونعتذر عن الإشعار السابق.
+— *إدارة مؤسسة ماسينيسا التعليمية*`,
 };
 
 export interface TemplateVariables {

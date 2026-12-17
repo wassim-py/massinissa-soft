@@ -9,11 +9,18 @@ import {
   isStudentActiveForWhatsApp,
   PhoneCandidate,
 } from "@/lib/whatsappUtils";
+import { getAlgiersDayBounds } from "@/lib/algiersDate";
 import { WhatsAppNotificationStatus, WhatsAppRecipientType } from "@prisma/client";
 
 const BRIDGE_API_KEY = process.env.WHATSAPP_BRIDGE_SECRET || "massinissa_secret_key_2026";
 const STATE_SETTING_KEY = "WHATSAPP_BRIDGE_STATE";
 const CMD_SETTING_KEY = "WHATSAPP_BRIDGE_CMD";
+
+// Hard Anti-Ban safety ceilings across the entire school WhatsApp account
+const ANTIBAN_HOURLY_CAP = Number(process.env.WHATSAPP_HOURLY_CAP || 20);
+const ANTIBAN_DAILY_CAP = Number(process.env.WHATSAPP_DAILY_CAP || 100);
+const ANTIBAN_BATCH_COOLDOWN_COUNT = 10;
+const ANTIBAN_BATCH_COOLDOWN_MS = 3 * 60 * 1000; // 3-minute breather after every 10 sends
 
 function isAuthorized(req: NextRequest): boolean {
   const key = req.headers.get("x-api-key") || "";
@@ -109,6 +116,59 @@ export async function POST(req: NextRequest) {
         }),
       ]);
 
+      // Server-side Anti-Ban Velocity Shield (global across all 4 branches)
+      const now = new Date();
+      const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
+      const twelveMinsAgo = new Date(now.getTime() - 12 * 60 * 1000);
+      const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds(now);
+
+      const safeMinDelaySec = Math.max(20, config.minIntervalSeconds || 20);
+      const safeMaxDelaySec = Math.max(safeMinDelaySec + 15, config.maxIntervalSeconds || 40);
+
+      const [sentLastHour, sentToday, recentSends] = await Promise.all([
+        prisma.whatsAppNotification.count({
+          where: { status: "SENT", sentAt: { gte: oneHourAgo } },
+        }),
+        prisma.whatsAppNotification.count({
+          where: { status: "SENT", sentAt: { gte: startOfTodayAlgiers } },
+        }),
+        prisma.whatsAppNotification.findMany({
+          where: { status: "SENT", sentAt: { gte: twelveMinsAgo } },
+          select: { sentAt: true },
+          orderBy: { sentAt: "desc" },
+          take: ANTIBAN_BATCH_COOLDOWN_COUNT,
+        }),
+      ]);
+
+      if (sentLastHour >= ANTIBAN_HOURLY_CAP || sentToday >= ANTIBAN_DAILY_CAP) {
+        return NextResponse.json({
+          success: true,
+          command: null,
+          jobs: [],
+          rateLimited: sentToday >= ANTIBAN_DAILY_CAP ? "DAILY_CAP" : "HOURLY_CAP",
+        });
+      }
+
+      const lastSentAt = recentSends[0]?.sentAt;
+      if (lastSentAt) {
+        const elapsedMs = now.getTime() - lastSentAt.getTime();
+        if (elapsedMs < safeMinDelaySec * 1000) {
+          return NextResponse.json({ success: true, command: null, jobs: [], rateLimited: "SPACING" });
+        }
+        // Mandatory 3-minute cooldown break after 10 messages within 12 minutes
+        if (
+          recentSends.length >= ANTIBAN_BATCH_COOLDOWN_COUNT &&
+          elapsedMs < ANTIBAN_BATCH_COOLDOWN_MS
+        ) {
+          return NextResponse.json({
+            success: true,
+            command: null,
+            jobs: [],
+            rateLimited: "BATCH_COOLDOWN",
+          });
+        }
+      }
+
       // During Quiet Hours, hold automatic jobs until morning, but still send manual admin clicks
       const inQuietHours = isWithinQuietHours(config);
       const candidatesQueue = await prisma.whatsAppNotification.findMany({
@@ -117,10 +177,10 @@ export async function POST(req: NextRequest) {
           ...(inQuietHours ? { approvedBy: { not: null } } : {}),
         },
         include: {
-          lesson: { select: { startsAt: true } },
+          lesson: { select: { startsAt: true, endsAt: true, isTeacherAbsent: true } },
         },
         orderBy: { createdAt: "asc" },
-        take: 10,
+        take: 15,
       });
 
       const jobs: Array<{
@@ -129,10 +189,12 @@ export async function POST(req: NextRequest) {
         recipientPhone: string | null;
         recipientType: string | null;
         recipientName: string | null;
-        candidates: PhoneCandidate[];
+        candidates: Array<PhoneCandidate & { preVerified?: boolean }>;
         minIntervalSeconds: number;
         maxIntervalSeconds: number;
       }> = [];
+
+      const fourteenDaysAgo = new Date(now.getTime() - 14 * 24 * 60 * 60 * 1000);
 
       for (const notif of candidatesQueue) {
         // Inactive / Suspended Student Guard: Never send to suspended/transferred/unenrolled students
@@ -161,7 +223,39 @@ export async function POST(req: NextRequest) {
           continue;
         }
 
-        if (jobs.length >= 5) break;
+        // Teacher-Absence JIT Guard: keep cancellation/presence notices consistent right before send
+        if (
+          notif.triggerType === "TEACHER_ABSENT" &&
+          notif.lesson &&
+          !notif.lesson.isTeacherAbsent
+        ) {
+          await prisma.whatsAppNotification.update({
+            where: { id: notif.id },
+            data: {
+              status: "REVOKED_CORRECTED",
+              errorMessage: "Présence de l'enseignant rétablie / تم إلغاء غياب الأستاذ",
+            },
+          });
+          continue;
+        }
+        if (
+          (notif.triggerType === "ABSENCE" ||
+            notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H") &&
+          notif.lesson?.isTeacherAbsent
+        ) {
+          await prisma.whatsAppNotification.update({
+            where: { id: notif.id },
+            data: {
+              status: "DISMISSED",
+              errorMessage:
+                "Séance annulée (absence de l'enseignant) / تم إلغاء الحصة بسبب غياب الأستاذ",
+            },
+          });
+          continue;
+        }
+
+        // Claim only 1 job per poll so server enforces exact Anti-Ban pacing globally
+        if (jobs.length >= 1) break;
 
         // Conflict Protection: Live JIT payment check right before handing to bridge
         if (
@@ -181,13 +275,6 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        // Atomic lock so concurrent polls never claim the same notification
-        const claimed = await prisma.whatsAppNotification.updateMany({
-          where: { id: notif.id, status: "QUEUED" },
-          data: { status: "SENDING", attemptCount: { increment: 1 } },
-        });
-        if (claimed.count === 0) continue;
-
         const ctx = (notif.contextData || {}) as { candidates?: PhoneCandidate[] };
         let phoneCandidates: PhoneCandidate[] = Array.isArray(ctx.candidates)
           ? ctx.candidates
@@ -198,15 +285,56 @@ export async function POST(req: NextRequest) {
           phoneCandidates = built.candidates;
         }
 
+        // Enrich candidates with 14-day WhatsAppNumberCache to eliminate redundant usync lookups
+        const cachedRows =
+          phoneCandidates.length > 0
+            ? await prisma.whatsAppNumberCache.findMany({
+                where: {
+                  phone: { in: phoneCandidates.map((c) => c.phone) },
+                  lastCheckedAt: { gte: fourteenDaysAgo },
+                },
+              })
+            : [];
+        const cacheMap = new Map(cachedRows.map((r) => [r.phone, r.hasWhatsApp]));
+
+        const enrichedCandidates: Array<PhoneCandidate & { preVerified?: boolean }> = [];
+        for (const c of phoneCandidates) {
+          if (cacheMap.get(c.phone) === false) continue; // skip already-known non-WA numbers
+          enrichedCandidates.push({
+            ...c,
+            preVerified: cacheMap.get(c.phone) === true,
+          });
+        }
+
+        // If all candidate numbers are already cached as non-WhatsApp (or no phone exists),
+        // resolve immediately server-side with ZERO WhatsApp socket/usync traffic!
+        if (enrichedCandidates.length === 0) {
+          await prisma.whatsAppNotification.update({
+            where: { id: notif.id },
+            data: {
+              status: "FAILED_NO_WHATSAPP",
+              errorMessage: "Aucun numéro enregistré sur WhatsApp (cache 14j)",
+            },
+          });
+          continue;
+        }
+
+        // Atomic lock so concurrent polls never claim the same notification
+        const claimed = await prisma.whatsAppNotification.updateMany({
+          where: { id: notif.id, status: "QUEUED" },
+          data: { status: "SENDING", attemptCount: { increment: 1 } },
+        });
+        if (claimed.count === 0) continue;
+
         jobs.push({
           id: notif.id,
           text: notif.messageContent,
           recipientPhone: notif.recipientPhone,
           recipientType: notif.recipientType,
           recipientName: notif.recipientName,
-          candidates: phoneCandidates,
-          minIntervalSeconds: config.minIntervalSeconds || 4,
-          maxIntervalSeconds: config.maxIntervalSeconds || 8,
+          candidates: enrichedCandidates,
+          minIntervalSeconds: safeMinDelaySec,
+          maxIntervalSeconds: safeMaxDelaySec,
         });
       }
 
