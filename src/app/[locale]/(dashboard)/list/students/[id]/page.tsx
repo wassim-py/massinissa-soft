@@ -312,6 +312,7 @@ const SingleStudentPage = async (
         select: {
           id: true,
           name: true,
+          teacherId: true,
           levelId: true,
           formationLevelId: true,
           isFormation: true,

@@ -1540,6 +1540,8 @@ export interface StudentCreditResult {
   transferredIn: number;
   transferredOut: number;
   attendedSessions: number;
+  sameTeacherHeldSessions: number;
+  absorbedHeldSessions: number;
   creditResetOffset: number;
   netSessions: number;
   effectiveLessonPrice: number;
@@ -2003,6 +2005,39 @@ export function resolveCurrentTransferInStartMs(
   }
   const stintStart = inTimes.find((inMs) => inMs > lastPriorOut!);
   return stintStart ?? latestIn;
+}
+
+/**
+ * Resolves the earliest lesson timestamp (ms) at which a student's PRESENT or CAUGHT_UP_ABSENCE
+ * in the destination group counts as resuming attendance to settle carried-over `[SAME_TEACHER_HELD:N]`.
+ *
+ * Normally anchored on `resolveCurrentTransferInStartMs - 2h`. When the student was already enrolled
+ * and attending the destination group prior to a recreated/late transfer (with no prior transfer-out
+ * from this destination group), anchors on `enrolledAt - 2h` so recreating a transfer >2h after an
+ * attended lesson never leaves carried-over held absences stuck unresolved in billing or payroll.
+ */
+export function resolveSameTeacherHeldPresenceAnchorMs({
+  transfersIn,
+  transfersOut,
+  enrolledAt,
+}: {
+  transfersIn?: Array<{ transferredAt?: Date | string | null }> | number | null;
+  transfersOut?: Array<{ transferredAt?: Date | string | null }> | number | null;
+  enrolledAt?: Date | string | null;
+}): number | null {
+  const transferInStartMs = resolveCurrentTransferInStartMs(transfersIn, transfersOut);
+  if (transferInStartMs === null) return null;
+  const twoHoursMs = 2 * 60 * 60 * 1000;
+  const transferBoundMs = transferInStartMs - twoHoursMs;
+
+  const hasPriorTransferOut =
+    Array.isArray(transfersOut) &&
+    transfersOut.some((t) => t?.transferredAt && !isNaN(new Date(t.transferredAt).getTime()));
+  const enrolledMs = enrolledAt ? new Date(enrolledAt).getTime() : NaN;
+  if (!hasPriorTransferOut && Number.isFinite(enrolledMs) && enrolledMs < transferBoundMs) {
+    return enrolledMs - twoHoursMs;
+  }
+  return transferBoundMs;
 }
 
 /**
@@ -3014,11 +3049,16 @@ export function computeStudentCreditAndSessions({
     }
   });
 
+  const sameTeacherPresenceAnchorMs = resolveSameTeacherHeldPresenceAnchorMs({
+    transfersIn,
+    transfersOut,
+    enrolledAt,
+  });
   const hasPostTransferPresence = history.some(
     (h) =>
       h.isConsumedCredit &&
       (h.classification === "PRESENT" || h.classification === "CAUGHT_UP_ABSENCE") &&
-      (postTransferThresholdMs === null || h.startsAt.getTime() >= postTransferThresholdMs)
+      (sameTeacherPresenceAnchorMs === null || h.startsAt.getTime() >= sameTeacherPresenceAnchorMs)
   );
   const resolvedSameTeacherHeld = hasPostTransferPresence ? sameTeacherHeldFromTransfers : 0;
   const pendingSameTeacherHeld = hasPostTransferPresence ? 0 : sameTeacherHeldFromTransfers;
@@ -3177,7 +3217,9 @@ export function computeStudentCreditAndSessions({
     purchasedSessions,
     transferredIn: tIn,
     transferredOut: tOut,
-    attendedSessions,
+    attendedSessions: effectiveAttendedSessions,
+    sameTeacherHeldSessions: sameTeacherHeldFromTransfers,
+    absorbedHeldSessions,
     creditResetOffset: offset,
     netSessions,
     effectiveLessonPrice,

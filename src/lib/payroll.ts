@@ -8,6 +8,7 @@ import {
   isLessonApplicableToEnrollment,
   extractSameTeacherHeldFromTransfers,
   resolveCurrentTransferInStartMs,
+  resolveSameTeacherHeldPresenceAnchorMs,
   buildPaidSessionSlotSchedule,
   computeStudentSessionFee,
   resolvePayerPeriodAtDate,
@@ -1254,8 +1255,11 @@ export async function computeTeacherPayrollFromData(params: {
       });
 
       const sameTeacherHeldAtEnd = extractSameTeacherHeldFromTransfers(validTransfersInAtEnd);
-      const postTransferStartBoundAtEnd =
-        transferInStartAtEnd !== null ? transferInStartAtEnd - 2 * 60 * 60 * 1000 : null;
+      const postTransferStartBoundAtEnd = resolveSameTeacherHeldPresenceAnchorMs({
+        transfersIn: validTransfersInAtEnd,
+        transfersOut: validTransfersOutAtEnd,
+        enrolledAt: enrollment?.enrolledAt,
+      });
       const hasPostTransferPresenceAtEnd =
         postTransferStartBoundAtEnd !== null &&
         classifiedAtEnd.some(
@@ -1343,8 +1347,11 @@ export async function computeTeacherPayrollFromData(params: {
         });
 
         const sameTeacherHeldAtStart = extractSameTeacherHeldFromTransfers(validTransfersInAtStart);
-        const postTransferStartBoundAtStart =
-          transferInStartAtStart !== null ? transferInStartAtStart - 2 * 60 * 60 * 1000 : null;
+        const postTransferStartBoundAtStart = resolveSameTeacherHeldPresenceAnchorMs({
+          transfersIn: validTransfersInAtStart,
+          transfersOut: validTransfersOutAtStart,
+          enrolledAt: enrollment?.enrolledAt,
+        });
         const hasPostTransferPresenceAtStart =
           postTransferStartBoundAtStart !== null &&
           classifiedAtStart.some(

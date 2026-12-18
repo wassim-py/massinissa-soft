@@ -105,6 +105,7 @@ export default function PaymentGrid({
   availableClassesForTransfer: {
     id: number;
     name: string;
+    teacherId?: string | null;
     levelId?: number | null;
     formationLevelId?: number | null;
     isFormation?: boolean;
@@ -705,6 +706,7 @@ export default function PaymentGrid({
       transferredIn,
       transferredOut,
       attendedSessions,
+      sameTeacherHeldSessions: creditMetrics.sameTeacherHeldSessions,
       consumedLessons: attendedSessions,
       revisionGapInfo,
       netSessions,
@@ -1288,9 +1290,23 @@ export default function PaymentGrid({
 
         {/* 3. Consumed Lessons */}
         <td className="py-3 px-3 text-center">
-          <Badge variant="neutral" size="sm">
-            {t("sessionsCount", { count: item.attendedSessions })}
-          </Badge>
+          <div className="flex flex-col items-center gap-0.5">
+            <Badge variant="neutral" size="sm">
+              {t("sessionsCount", { count: item.attendedSessions })}
+            </Badge>
+            {item.sameTeacherHeldSessions > 0 && (
+              <span
+                className="inline-flex items-center text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-medium cursor-help"
+                title={
+                  locale === "ar"
+                    ? `يشمل ${item.sameTeacherHeldSessions} حصة غياب مفتوح محولة من الفوج السابق لنفس الأستاذ`
+                    : `Inclut ${item.sameTeacherHeldSessions} absence(s) ouverte(s) transférée(s) du groupe précédent du même professeur`
+                }
+              >
+                +{item.sameTeacherHeldSessions} {locale === "ar" ? "غياب محول" : "abs. transf."}
+              </span>
+            )}
+          </div>
         </td>
 
         {/* 4. Inscription Fee Badge (§7.8: paid / not paid / waived via 3rd enrollment) */}
@@ -1843,6 +1859,18 @@ export default function PaymentGrid({
                     <Badge variant="neutral" size="sm">
                       {t("consumedLessons")}: {t("sessionsCount", { count: item.attendedSessions })}
                     </Badge>
+                    {item.sameTeacherHeldSessions > 0 && (
+                      <span
+                        className="inline-flex items-center text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-medium cursor-help"
+                        title={
+                          locale === "ar"
+                            ? `يشمل ${item.sameTeacherHeldSessions} حصة غياب مفتوح محولة من الفوج السابق لنفس الأستاذ`
+                            : `Inclut ${item.sameTeacherHeldSessions} absence(s) ouverte(s) transférée(s) du groupe précédent du même professeur`
+                        }
+                      >
+                        +{item.sameTeacherHeldSessions} {locale === "ar" ? "غياب محول" : "abs. transf."}
+                      </span>
+                    )}
                     {(classData.hasBooks || classBooks.length > 0) && (
                       <BookStatusBadge
                         status={item.bookStatus}
@@ -2020,13 +2048,47 @@ export default function PaymentGrid({
                     {t("sessionsCount", { count: transferModal.maxSessions })}
                   </strong>
                 </div>
-                {Boolean(transferModal.openEndedHeldSessions && transferModal.openEndedHeldSessions > 0) && (
-                  <p className="text-[11px] text-blue-800 bg-blue-100/60 p-2 rounded border border-blue-200 leading-relaxed font-medium">
-                    {locale === "ar"
-                      ? `يشمل الرصيد المتاح ${transferModal.openEndedHeldSessions} حصة غياب في نهاية المسار قابلة للاسترجاع والتحويل دون خصم من رصيد التلميذ.`
-                      : `Inclut ${transferModal.openEndedHeldSessions} séance(s) d'absence ouverte de fin de parcours, remboursable(s) et transférable(s) sans pénalité.`}
-                  </p>
-                )}
+                {Boolean(transferModal.openEndedHeldSessions && transferModal.openEndedHeldSessions > 0) && (() => {
+                  const srcTeacherId = classData.teacherId ?? (classData as any).teacher?.id ?? null;
+                  const selectedTarget = targetClassId
+                    ? availableClassesForTransfer.find((c) => c.id === Number(targetClassId))
+                    : null;
+                  const isSameTeacherTarget = Boolean(
+                    srcTeacherId &&
+                      selectedTarget?.teacherId &&
+                      srcTeacherId === selectedTarget.teacherId
+                  );
+                  const isDifferentTeacherTarget = Boolean(
+                    selectedTarget && !isSameTeacherTarget
+                  );
+                  const heldCount = transferModal.openEndedHeldSessions;
+
+                  if (isSameTeacherTarget) {
+                    return (
+                      <p className="text-[11px] text-amber-900 bg-amber-50 p-2 rounded border border-amber-300 leading-relaxed font-medium">
+                        {locale === "ar"
+                          ? `تنبيه (نفس الأستاذ): يشمل الرصيد المتاح ${heldCount} حصة غياب مفتوح. عند التحويل إلى فوج آخر لنفس الأستاذ، تُنقل هذه الغيابات وتُخصم من الرصيد عند استئناف الحضور.`
+                          : `Attention (même professeur) : inclut ${heldCount} absence(s) ouverte(s). En transférant vers un autre groupe du même professeur, ces absences suivent l'élève et sont déduites à la reprise.`}
+                      </p>
+                    );
+                  }
+                  if (isDifferentTeacherTarget) {
+                    return (
+                      <p className="text-[11px] text-blue-800 bg-blue-100/60 p-2 rounded border border-blue-200 leading-relaxed font-medium">
+                        {locale === "ar"
+                          ? `يشمل الرصيد المتاح ${heldCount} حصة غياب في نهاية المسار قابلة للاسترجاع والتحويل لأستاذ آخر دون خصم من رصيد التلميذ.`
+                          : `Inclut ${heldCount} séance(s) d'absence ouverte de fin de parcours, transférable(s) vers un autre professeur sans pénalité.`}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="text-[11px] text-blue-800 bg-blue-100/60 p-2 rounded border border-blue-200 leading-relaxed font-medium">
+                      {locale === "ar"
+                        ? `يشمل الرصيد المتاح ${heldCount} حصة غياب في نهاية المسار (تُحوّل دون خصم لأستاذ مختلف، وتُحتسب عند استئناف الحضور إذا كان التحويل لفوج آخر لنفس الأستاذ).`
+                        : `Inclut ${heldCount} absence(s) ouverte(s) de fin de parcours (transférées sans pénalité vers un autre professeur, ou déduites à la reprise pour le même professeur).`}
+                    </p>
+                  );
+                })()}
               </div>
 
               <FormField label={t("targetClassLabel")} required>

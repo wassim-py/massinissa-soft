@@ -2907,6 +2907,7 @@ export const saveAttendance = async (
         classroomId: true,
         teacherId: true,
         classId: true,
+        endsAt: true,
         classroom: { select: { branchId: true } },
         lessonGroups: { select: { classId: true } },
       },
@@ -2943,10 +2944,16 @@ export const saveAttendance = async (
             classId: { in: targetClassIds },
             status: "ACTIVE",
           },
-          select: { studentId: true, classId: true },
+          select: { studentId: true, classId: true, enrolledAt: true },
         })
       : [];
-    const allActiveStudentIds = Array.from(new Set(activeEnrollments.map((e) => e.studentId)));
+    const lessonEndsAtMs = lessonInfo.endsAt ? new Date(lessonInfo.endsAt).getTime() : NaN;
+    const eligibleActiveEnrollments = Number.isFinite(lessonEndsAtMs)
+      ? activeEnrollments.filter(
+          (e) => !e.enrolledAt || new Date(e.enrolledAt).getTime() <= lessonEndsAtMs
+        )
+      : activeEnrollments;
+    const allActiveStudentIds = Array.from(new Set(eligibleActiveEnrollments.map((e) => e.studentId)));
 
     if (attendanceEntries.length === 0 && allActiveStudentIds.length === 0) {
       return { success: false, error: true, message: "Aucune donnée de présence fournie / لم يتم تقديم أي بيانات حضور." };
@@ -3462,14 +3469,26 @@ export const autoSaveLessonAttendanceAction = async (lessonId: number): Promise<
         classId: { in: targetClassIds },
         status: "ACTIVE",
       },
-      select: { studentId: true, classId: true },
+      select: { studentId: true, classId: true, enrolledAt: true },
     });
 
     if (activeEnrollments.length === 0) {
       return { success: true, error: false, message: "Aucun élève actif", savedCount: 0 };
     }
 
-    const activeStudentIds = Array.from(new Set(activeEnrollments.map((e) => e.studentId)));
+    // Never backfill ABSENT on historical lessons that ended before the student enrolled in the group
+    const lessonEndsAtMs = lessonInfo.endsAt ? new Date(lessonInfo.endsAt).getTime() : NaN;
+    const eligibleEnrollments = Number.isFinite(lessonEndsAtMs)
+      ? activeEnrollments.filter(
+          (e) => !e.enrolledAt || new Date(e.enrolledAt).getTime() <= lessonEndsAtMs
+        )
+      : activeEnrollments;
+
+    if (eligibleEnrollments.length === 0) {
+      return { success: true, error: false, message: "Aucun élève inscrit avant la fin de la séance", savedCount: 0 };
+    }
+
+    const activeStudentIds = Array.from(new Set(eligibleEnrollments.map((e) => e.studentId)));
 
     const existingRecords = await prisma.attendance.findMany({
       where: { lessonId },
@@ -3702,6 +3721,7 @@ export const autoSaveEndedLessonsAction = async (branchId?: number): Promise<{
           SELECT 1
           FROM "Enrollment" e
           WHERE e.status = 'ACTIVE'
+            AND e."enrolledAt" <= l."endsAt"
             AND (
               e."classId" = l."classId"
               OR EXISTS (

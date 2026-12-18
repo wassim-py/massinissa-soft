@@ -4,6 +4,7 @@ import { describe, test, expect, runner } from "./helpers/runner";
 import {
   computeStudentCreditAndSessions,
   resolveCurrentTransferInStartMs,
+  resolveSameTeacherHeldPresenceAnchorMs,
   computeMaxAllowedSameTeacherHeld,
   rewriteSameTeacherHeldNote,
 } from "@/lib/studentBilling";
@@ -334,6 +335,217 @@ export async function runTransferReconciliationHardeningTests() {
       expect(actionsSrc.includes("al.action = 'ATTENDANCE_DELETED'")).toBe(true);
       expect(actionsSrc.includes("isSameTeacher && !isTargetAlreadyEnrolled && finalTransferredSessions >= unheldRemaining")).toBe(true);
       expect(actionsSrc.includes("unpaidHeldDeficit")).toBe(true);
+    });
+
+    test("TRH-08: Source enrollment excludes absorbedHeldSessions from attendedSessions so source + destination cards never double-count", () => {
+      const srcLessons = [
+        { id: 1, startsAt: new Date("2026-11-07T12:30:00Z"), isFree: false, isTeacherAbsent: false },
+        { id: 2, startsAt: new Date("2026-11-14T12:30:00Z"), isFree: false, isTeacherAbsent: false },
+        { id: 3, startsAt: new Date("2026-11-21T12:30:00Z"), isFree: false, isTeacherAbsent: false },
+        { id: 4, startsAt: new Date("2026-11-28T12:30:00Z"), isFree: false, isTeacherAbsent: false },
+      ];
+      const srcMetrics = computeStudentCreditAndSessions({
+        pricePerCycle: 2500,
+        payerStatus: "NORMAL",
+        tuitionVouchers: [
+          { id: 1, amount: 2500, paymentType: "TUITION_4SESSION", issuedAt: new Date("2026-10-01T10:00:00Z"), effectiveSessionPrice: 625, appliedPayerStatus: "NORMAL" },
+          { id: 2, amount: 2500, paymentType: "TUITION_4SESSION", issuedAt: new Date("2026-12-04T06:40:00Z"), effectiveSessionPrice: 625, appliedPayerStatus: "NORMAL" },
+        ],
+        transfersOut: [
+          {
+            transferredSessions: 6,
+            amount: 3750,
+            transferredAt: new Date("2026-12-04T06:41:00Z"),
+            notes: "[SAME_TEACHER_HELD:2]",
+          },
+        ],
+        attendances: [
+          { lessonId: 1, status: "PRESENT" },
+          { lessonId: 2, status: "PRESENT" },
+          { lessonId: 3, status: "ABSENT" },
+          { lessonId: 4, status: "ABSENT" },
+        ],
+        lessons: srcLessons,
+        enrolledAt: new Date("2026-10-01T10:00:00Z"),
+        enrollmentStatus: "TRANSFERRED",
+      });
+
+      // 8 paid - 6 transferredOut - 2 settled = 0; absorbedHeldSessions = 2 must NOT inflate attendedSessions to 4
+      expect(srcMetrics.purchasedSessions).toBe(8);
+      expect(srcMetrics.transferredOut).toBe(6);
+      expect(srcMetrics.absorbedHeldSessions).toBe(2);
+      expect(srcMetrics.attendedSessions).toBe(2);
+      expect(srcMetrics.netSessions).toBe(0);
+
+      const destLessons = [
+        { id: 10, startsAt: new Date("2026-12-04T06:30:00Z"), isFree: false, isTeacherAbsent: false },
+        { id: 11, startsAt: new Date("2026-12-11T06:30:00Z"), isFree: false, isTeacherAbsent: false },
+        { id: 12, startsAt: new Date("2026-12-18T06:30:00Z"), isFree: false, isTeacherAbsent: false },
+      ];
+      const destMetrics = computeStudentCreditAndSessions({
+        pricePerCycle: 2500,
+        payerStatus: "NORMAL",
+        tuitionVouchers: [],
+        transfersIn: [
+          {
+            transferredSessions: 6,
+            amount: 3750,
+            transferredAt: new Date("2026-12-04T06:41:00Z"),
+            notes: "[SAME_TEACHER_HELD:2]",
+            fromEnrollment: { class: { id: 17, pricePerCycle: 2500 } },
+          },
+        ],
+        attendances: [
+          { lessonId: 10, status: "PRESENT" },
+          { lessonId: 11, status: "PRESENT" },
+          { lessonId: 12, status: "PRESENT" },
+        ],
+        lessons: destLessons,
+        enrolledAt: new Date("2026-12-04T06:40:56Z"),
+        enrollmentStatus: "ACTIVE",
+      });
+
+      expect(destMetrics.sameTeacherHeldSessions).toBe(2);
+      expect(destMetrics.attendedSessions).toBe(5); // 3 PRESENT + 2 carried-over held
+      expect(destMetrics.netSessions).toBe(1); // 6 - 5
+      // Source (2) + Dest (5) = 7 total sessions (2 src PRESENT + 2 carried held + 3 dest PRESENT), zero double-count
+      expect(srcMetrics.attendedSessions + destMetrics.attendedSessions).toBe(7);
+    });
+
+    test("TRH-09: Recreated same-teacher transfer >2h after attended lessons still resolves SAME_TEACHER_HELD in billing & payroll, while A->B->A stays strict", async () => {
+      // Enrolled Dec 04, attended Dec 04, Dec 11, Dec 18 06:30Z; admin cancels & recreates transfer at Dec 18 11:00Z (>4h after lesson!)
+      const recreatedTransfer = {
+        id: 396,
+        transferredSessions: 4,
+        amount: 2500,
+        transferredAt: new Date("2026-12-18T11:00:00Z"),
+        notes: "[SAME_TEACHER_HELD:2]",
+        fromEnrollment: { class: { id: 17, pricePerCycle: 2500 } },
+      };
+      const enrolledDec4 = new Date("2026-12-04T06:40:56Z");
+
+      // Anchor must fall back to enrolledAt - 2h when no prior transfer-out exists
+      const anchor = resolveSameTeacherHeldPresenceAnchorMs({
+        transfersIn: [recreatedTransfer],
+        transfersOut: [],
+        enrolledAt: enrolledDec4,
+      });
+      expect(anchor).toBe(enrolledDec4.getTime() - 2 * 60 * 60 * 1000);
+
+      // Round-trip A -> B -> A must STILL anchor on the return transfer, NOT the ancient enrolledAt
+      const roundTripAnchor = resolveSameTeacherHeldPresenceAnchorMs({
+        transfersIn: [recreatedTransfer],
+        transfersOut: [{ transferredAt: new Date("2026-11-15T10:00:00Z") }],
+        enrolledAt: new Date("2026-10-01T10:00:00Z"),
+      });
+      expect(roundTripAnchor).toBe(recreatedTransfer.transferredAt.getTime() - 2 * 60 * 60 * 1000);
+
+      const decLessons = [
+        { id: 1276, classId: 18, branchId: 4, startsAt: new Date("2026-12-04T06:30:00Z"), isFree: false, isExtra: false, isCatchUp: false, isTeacherAbsent: false },
+        { id: 1508, classId: 18, branchId: 4, startsAt: new Date("2026-12-11T06:30:00Z"), isFree: false, isExtra: false, isCatchUp: false, isTeacherAbsent: false },
+        { id: 1939, classId: 18, branchId: 4, startsAt: new Date("2026-12-18T06:30:00Z"), isFree: false, isExtra: false, isCatchUp: false, isTeacherAbsent: false },
+      ];
+      const metrics = computeStudentCreditAndSessions({
+        pricePerCycle: 2500,
+        payerStatus: "NORMAL",
+        tuitionVouchers: [],
+        transfersIn: [recreatedTransfer],
+        attendances: decLessons.map((l) => ({ lessonId: l.id, status: "PRESENT" })),
+        lessons: decLessons,
+        enrolledAt: enrolledDec4,
+        enrollmentStatus: "ACTIVE",
+      });
+
+      expect(metrics.openEndedHeldSessions).toBe(0);
+      expect(metrics.sameTeacherHeldSessions).toBe(2);
+      expect(metrics.attendedSessions).toBe(5);
+      expect(metrics.netSessions).toBe(-1);
+      expect(metrics.netRefundableSessions).toBe(-1);
+
+      // Verify payroll Condition D STILL resolves the 2 carried-over held slots + 2 covered PRESENT slots = 4 paid slots (2000 DA at 80% of 625)
+      const studentId = "stu_recreated_transfer";
+      const teacher = {
+        id: "tch_nadhir",
+        name: "بوعبدالله نذير",
+        TeacherPayRate: [{ percentageOfSessionFee: 80, effectiveFrom: new Date("2026-01-01T00:00:00Z") }],
+        TeacherBranch: [{ branchId: 4, payRate: null, Branch: { id: 4, name: "Local4" } }],
+        teacherClassRates: [],
+      };
+      const classInfo = {
+        id: 18,
+        name: "نذير رياضيات bac ف1",
+        branchId: 4,
+        pricePerCycle: 2500,
+        isFormation: false,
+        enrollments: [
+          {
+            id: 3534,
+            studentId,
+            classId: 18,
+            status: "ACTIVE",
+            payerStatus: "NORMAL",
+            enrolledAt: enrolledDec4,
+            creditResetOffset: 0,
+            transfersTo: [recreatedTransfer],
+            transfersFrom: [],
+            payerHistory: [],
+            student: { id: studentId, family: null },
+          },
+        ],
+      };
+      const periodLessons = decLessons.map((l) => ({
+        ...l,
+        branch: { name: "Local4" },
+        class: classInfo,
+        attendances: [{ studentId, lessonId: l.id, status: "PRESENT", isRevisionVisitor: false }],
+        vouchers: [],
+      }));
+      const classHistoryMap = new Map<number, any>([
+        [
+          18,
+          {
+            lessons: decLessons,
+            attendances: decLessons.map((l) => ({ lessonId: l.id, studentId, status: "PRESENT", isRevisionVisitor: false })),
+            catchUps: [],
+            classInfo,
+            vouchers: [],
+          },
+        ],
+      ]);
+      const payroll = await computeTeacherPayrollFromData({
+        startDate: new Date("2026-12-01T00:00:00Z"),
+        endDate: new Date("2026-12-31T23:59:59Z"),
+        groupFilter: "all",
+        teacher,
+        lessons: periodLessons,
+        teacherClasses: [{ id: 18, isFormation: false }],
+        salaryAdvancesList: [],
+        photocopyChargesList: [],
+        catchUpVisitors: [],
+        catchUpsForMissedLessons: [],
+        bookVouchers: [],
+        formationClasses: [],
+        prefetchedFormationData: [[], []],
+        classHistoryMap,
+        lessonByIdMap: new Map(periodLessons.map((pl) => [pl.id, pl])),
+      });
+
+      // 4 paid slots transferred in (2 Condition D held + 2 Dec PRESENT; 3rd Dec PRESENT is unpaid slot #5): 4 * 500 DA = 2000 DA
+      expect(payroll!.grossAmount).toBeCloseTo(2000, 0.01);
+    });
+
+    test("TRH-10: Pre-enrollment auto-save guard and same-teacher transfer UI messaging invariants", () => {
+      const actionsSrc = fs.readFileSync(path.resolve(process.cwd(), "src/lib/actions.ts"), "utf8");
+      expect(actionsSrc.includes('AND e."enrolledAt" <= l."endsAt"')).toBe(true);
+      expect(actionsSrc.includes("new Date(e.enrolledAt).getTime() <= lessonEndsAtMs")).toBe(true);
+
+      const spdSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/StudentPaymentDetails.tsx"), "utf8");
+      expect(spdSrc.includes("sameTeacherHeldSessions")).toBe(true);
+      expect(spdSrc.includes("isSameTeacherTarget")).toBe(true);
+
+      const pgSrc = fs.readFileSync(path.resolve(process.cwd(), "src/components/PaymentGrid.tsx"), "utf8");
+      expect(pgSrc.includes("sameTeacherHeldSessions")).toBe(true);
+      expect(pgSrc.includes("isSameTeacherTarget")).toBe(true);
     });
   });
 

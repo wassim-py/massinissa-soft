@@ -76,6 +76,7 @@ export type ExtendedEnrollmentItem = {
       Language?: { id: number; name: string } | null;
     } | null;
     branch: { id: number; name: string };
+    teacherId?: string | null;
     levelId?: number | null;
     level?: { id: number; name: string } | null;
     teacher?: { id: string; name: string; TeacherPayRate?: Array<{ percentageOfSessionFee: any }> } | null;
@@ -191,6 +192,7 @@ interface StudentPaymentDetailsProps {
   availableClassesForTransfer?: Array<{
     id: number;
     name: string;
+    teacherId?: string | null;
     levelId?: number | null;
     formationLevelId?: number | null;
     isFormation?: boolean;
@@ -872,6 +874,7 @@ export default function StudentPaymentDetails({
       transferredIn,
       transferredOut,
       attendedSessions,
+      sameTeacherHeldSessions: creditMetrics.sameTeacherHeldSessions,
       revisionGapInfo,
       netSessions,
       unconsumedInCycle,
@@ -1698,6 +1701,18 @@ export default function StudentPaymentDetails({
                           <span className="font-mono font-semibold text-gray-800 text-sm">
                             {cm.attendedSessions}
                           </span>
+                          {cm.sameTeacherHeldSessions > 0 && (
+                            <span
+                              className="block text-[10px] text-amber-800 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded font-medium mt-1 mx-auto max-w-fit cursor-help"
+                              title={
+                                locale === "ar"
+                                  ? `يشمل ${cm.sameTeacherHeldSessions} حصة غياب مفتوح محولة من الفوج السابق لنفس الأستاذ`
+                                  : `Inclut ${cm.sameTeacherHeldSessions} absence(s) ouverte(s) transférée(s) du groupe précédent du même professeur`
+                              }
+                            >
+                              +{cm.sameTeacherHeldSessions} {locale === "ar" ? "غياب محول" : "abs. transf."}
+                            </span>
+                          )}
                         </div>
                         <div>
                           <span className="text-[10px] text-muted block">{t("inscriptionFeeStatus")}</span>
@@ -2651,13 +2666,50 @@ export default function StudentPaymentDetails({
                 <div>
                   {t("modalTransferAvailable")} <strong>{transferModal.maxSessions} {t("sessionsUnit")}</strong>
                 </div>
-                {Boolean(transferModal.openEndedHeldSessions && transferModal.openEndedHeldSessions > 0) && (
-                  <p className="text-[11px] text-blue-800 bg-white/80 p-1.5 rounded border border-blue-100 font-medium leading-relaxed">
-                    {locale === "ar"
-                      ? `يشمل الرصيد المتاح ${transferModal.openEndedHeldSessions} حصة غياب في نهاية المسار قابلة للاسترجاع والتحويل دون خصم من رصيد التلميذ.`
-                      : `Inclut ${transferModal.openEndedHeldSessions} séance(s) d'absence ouverte de fin de parcours, remboursable(s) et transférable(s) sans pénalité.`}
-                  </p>
-                )}
+                {Boolean(transferModal.openEndedHeldSessions && transferModal.openEndedHeldSessions > 0) && (() => {
+                  const srcTeacherId =
+                    transferModal.enrollment?.class?.teacherId ??
+                    transferModal.enrollment?.class?.teacher?.id ??
+                    null;
+                  const selectedTarget = targetClassId
+                    ? availableClassesForTransfer.find((c) => c.id === Number(targetClassId))
+                    : null;
+                  const isSameTeacherTarget = Boolean(
+                    srcTeacherId &&
+                      selectedTarget?.teacherId &&
+                      srcTeacherId === selectedTarget.teacherId
+                  );
+                  const isDifferentTeacherTarget = Boolean(
+                    selectedTarget && !isSameTeacherTarget
+                  );
+                  const heldCount = transferModal.openEndedHeldSessions;
+
+                  if (isSameTeacherTarget) {
+                    return (
+                      <p className="text-[11px] text-amber-900 bg-amber-50 p-1.5 rounded border border-amber-300 font-medium leading-relaxed">
+                        {locale === "ar"
+                          ? `تنبيه (نفس الأستاذ): يشمل الرصيد المتاح ${heldCount} حصة غياب مفتوح. عند التحويل إلى فوج آخر لنفس الأستاذ، تُنقل هذه الغيابات وتُخصم من الرصيد عند استئناف الحضور.`
+                          : `Attention (même professeur) : inclut ${heldCount} absence(s) ouverte(s). En transférant vers un autre groupe du même professeur, ces absences suivent l'élève et sont déduites à la reprise.`}
+                      </p>
+                    );
+                  }
+                  if (isDifferentTeacherTarget) {
+                    return (
+                      <p className="text-[11px] text-blue-800 bg-white/80 p-1.5 rounded border border-blue-100 font-medium leading-relaxed">
+                        {locale === "ar"
+                          ? `يشمل الرصيد المتاح ${heldCount} حصة غياب في نهاية المسار قابلة للاسترجاع والتحويل لأستاذ آخر دون خصم من رصيد التلميذ.`
+                          : `Inclut ${heldCount} séance(s) d'absence ouverte de fin de parcours, transférable(s) vers un autre professeur sans pénalité.`}
+                      </p>
+                    );
+                  }
+                  return (
+                    <p className="text-[11px] text-blue-800 bg-white/80 p-1.5 rounded border border-blue-100 font-medium leading-relaxed">
+                      {locale === "ar"
+                        ? `يشمل الرصيد المتاح ${heldCount} حصة غياب في نهاية المسار (تُحوّل دون خصم لأستاذ مختلف، وتُحتسب عند استئناف الحضور إذا كان التحويل لفوج آخر لنفس الأستاذ).`
+                        : `Inclut ${heldCount} absence(s) ouverte(s) de fin de parcours (transférées sans pénalité vers un autre professeur, ou déduites à la reprise pour le même professeur).`}
+                    </p>
+                  );
+                })()}
               </div>
 
               <div>
