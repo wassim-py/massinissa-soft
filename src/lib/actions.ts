@@ -77,6 +77,10 @@ import {
   resolveCurrentTransferInStartMs,
   computeMaxAllowedSameTeacherHeld,
   rewriteSameTeacherHeldNote,
+  parseCreditResetEventsFromAuditLogs,
+  computeSuspensionDebtBreakdown,
+  formatSuspensionDebtToastMessage,
+  type SuspensionDebtBreakdown,
 } from "./studentBilling";
 import { getFixedInscriptionFeeAction, getFormationInscriptionFeeAction, getActiveTrimester } from "./configurationActions";
 import { splitFullName, getLessonDateTime, getAlgiersDateInfo, getAlgiersWeekBounds, serializeForClient } from "./utils";
@@ -2960,6 +2964,66 @@ export const saveAttendance = async (
     }
 
     const syncAffectedDestClassIds = new Set<number>();
+    const blockedSuspendedStudentIds = new Set<string>();
+    const suspensionAlerts: Array<{
+      studentId: string;
+      studentName: string;
+      className: string;
+      blocked: boolean;
+      debtBreakdown: SuspensionDebtBreakdown;
+    }> = [];
+
+    // Before writing PRESENT rows, verify any SUSPENDED student submitted as PRESENT has no unsettled old debt
+    if (lessonInfo?.classId) {
+      const submittedPresentIds = attendanceEntries
+        .filter(([, val]) => val === "PRESENT")
+        .map(([key]) => key.substring(key.indexOf("[") + 1, key.indexOf("]")));
+
+      if (submittedPresentIds.length > 0 && targetClassIds.length > 0) {
+        const suspendedEnrollments = await prisma.enrollment.findMany({
+          where: {
+            studentId: { in: submittedPresentIds },
+            classId: { in: targetClassIds },
+            status: "SUSPENDED",
+          },
+          select: { id: true, studentId: true, classId: true },
+        });
+        for (const enr of suspendedEnrollments) {
+          const unsuspendRes = await unsuspendEnrollmentWithDebtClearance(prisma, {
+            studentId: enr.studentId,
+            classId: enr.classId,
+            enrollmentId: enr.id,
+            trigger: "ATTENDANCE",
+            actorId: adminId,
+            actorName: adminId,
+            excludeLessonIds: [lessonId],
+            referenceDate: new Date(),
+          });
+          if (unsuspendRes.blockedByDebt && unsuspendRes.debtBreakdown) {
+            blockedSuspendedStudentIds.add(enr.studentId);
+            suspensionAlerts.push({
+              studentId: enr.studentId,
+              studentName: unsuspendRes.studentName || enr.studentId,
+              className: unsuspendRes.className || "",
+              blocked: true,
+              debtBreakdown: unsuspendRes.debtBreakdown,
+            });
+          } else if (
+            unsuspendRes.success &&
+            unsuspendRes.debtBreakdown &&
+            unsuspendRes.debtBreakdown.paidContinuedAbsenceLessons.length > 0
+          ) {
+            suspensionAlerts.push({
+              studentId: enr.studentId,
+              studentName: unsuspendRes.studentName || enr.studentId,
+              className: unsuspendRes.className || "",
+              blocked: false,
+              debtBreakdown: unsuspendRes.debtBreakdown,
+            });
+          }
+        }
+      }
+    }
 
     await prisma.$transaction(
       async (tx) => {
@@ -3014,6 +3078,10 @@ export const saveAttendance = async (
           processedStudentIds.add(studentId);
           if (externalVisitorStudentIds.has(studentId)) {
             // External catch-up visitors are tracked via CatchUpAttendance
+            continue;
+          }
+          if (blockedSuspendedStudentIds.has(studentId) && value === "PRESENT") {
+            // Blocked from marking PRESENT because suspended student still has unsettled old debt
             continue;
           }
           const existingRecord = recordsMap.get(studentId);
@@ -3103,6 +3171,7 @@ export const saveAttendance = async (
           for (const sid of statusChangedFromAbsentStudentIds) {
             const destIds = await syncOutgoingSameTeacherHeldTagsTx(tx, sid, targetClassIds, syncAdminId);
             for (const dId of destIds) syncAffectedDestClassIds.add(dId);
+            await syncCreditResetOffsetOnAttendanceChangeTx(tx, sid, targetClassIds, syncAdminId);
           }
         }
 
@@ -3184,41 +3253,11 @@ export const saveAttendance = async (
   // Auto-suspension and restoration logic (Rules 5 & 9)
   if (lessonInfo?.classId) {
     try {
-      const presentStudentIds: string[] = [];
       const absentStudentIds: string[] = [];
 
       for (const [key, value] of attendanceEntries) {
         const studentId = key.substring(key.indexOf("[") + 1, key.indexOf("]"));
-        if (value === "PRESENT") presentStudentIds.push(studentId);
-        else if (value === "ABSENT") absentStudentIds.push(studentId);
-      }
-
-      // Restore ACTIVE status for attending students who were SUSPENDED
-      if (presentStudentIds.length > 0) {
-        const targetClassIds = [
-          ...(lessonInfo.classId ? [lessonInfo.classId] : []),
-          ...(lessonInfo.lessonGroups?.map((lg: any) => lg.classId) || []),
-        ];
-        const suspendedEnrollments = await prisma.enrollment.findMany({
-          where: {
-            studentId: { in: presentStudentIds },
-            classId: { in: targetClassIds },
-            status: "SUSPENDED",
-          },
-          select: { id: true, studentId: true, classId: true },
-        });
-        for (const enr of suspendedEnrollments) {
-          await unsuspendEnrollmentWithDebtClearance(prisma, {
-            studentId: enr.studentId,
-            classId: enr.classId,
-            enrollmentId: enr.id,
-            trigger: "ATTENDANCE",
-            actorId: adminId,
-            actorName: adminId,
-            excludeLessonIds: [lessonId],
-            referenceDate: new Date(),
-          });
-        }
+        if (value === "ABSENT") absentStudentIds.push(studentId);
       }
 
       // Check for 4+ consecutive absences among absent students
@@ -3364,7 +3403,10 @@ export const saveAttendance = async (
       .filter(([_, v]) => v === "ABSENT")
       .map(([k]) => k.substring(k.indexOf("[") + 1, k.indexOf("]")));
     const presentStudentIds = attendanceEntries
-      .filter(([_, v]) => v === "PRESENT")
+      .filter(([k, v]) => {
+        const sid = k.substring(k.indexOf("[") + 1, k.indexOf("]"));
+        return v === "PRESENT" && !blockedSuspendedStudentIds.has(sid);
+      })
       .map(([k]) => k.substring(k.indexOf("[") + 1, k.indexOf("]")));
 
     await handleAttendanceWhatsAppTrigger({
@@ -3391,7 +3433,12 @@ export const saveAttendance = async (
     console.error("[WA Trigger] Attendance save trigger failed:", waErr);
   }
 
-  return { success: true, error: false, message: "Présences et distribution des livres enregistrées avec succès / تم حفظ بيانات الحضور وتوزيع الكتب بنجاح." };
+  return {
+    success: true,
+    error: false,
+    message: "Présences et distribution des livres enregistrées avec succès / تم حفظ بيانات الحضور وتوزيع الكتب بنجاح.",
+    ...(suspensionAlerts.length > 0 ? { suspensionAlerts } : {}),
+  };
 
   } catch (err: any) {
     console.error("saveAttendance error:", err);
@@ -3865,6 +3912,69 @@ export const markSingleAttendanceAction = async (input: {
       ])
     );
     let syncDestClassIds: number[] = [];
+    const suspensionAlerts: Array<{
+      studentId: string;
+      studentName: string;
+      className: string;
+      blocked: boolean;
+      debtBreakdown: SuspensionDebtBreakdown;
+    }> = [];
+
+    // Before writing PRESENT, check if student has any SUSPENDED enrollment in this lesson's class(es)
+    if (input.status === "PRESENT" && markSourceClassIds.length > 0) {
+      const suspendedEnrollments = await prisma.enrollment.findMany({
+        where: {
+          studentId: input.studentId,
+          classId: { in: markSourceClassIds },
+          status: "SUSPENDED",
+        },
+        select: { id: true, studentId: true, classId: true },
+      });
+      for (const enr of suspendedEnrollments) {
+        const unsuspendRes = await unsuspendEnrollmentWithDebtClearance(prisma, {
+          studentId: enr.studentId,
+          classId: enr.classId,
+          enrollmentId: enr.id,
+          trigger: "ATTENDANCE",
+          actorId: adminId,
+          actorName: adminId,
+          excludeLessonIds: [input.lessonId],
+          referenceDate: new Date(),
+        });
+        if (unsuspendRes.blockedByDebt && unsuspendRes.debtBreakdown) {
+          return {
+            success: false,
+            error: true,
+            blockedByDebt: true,
+            message:
+              unsuspendRes.message ||
+              "Réactivation bloquée : dettes antérieures à régler d'abord / لا يمكن إلغاء التعليق لوجود ديون قديمة",
+            suspensionAlerts: [
+              {
+                studentId: enr.studentId,
+                studentName: unsuspendRes.studentName || enr.studentId,
+                className: unsuspendRes.className || "",
+                blocked: true,
+                debtBreakdown: unsuspendRes.debtBreakdown,
+              },
+            ],
+          };
+        }
+        if (
+          unsuspendRes.success &&
+          unsuspendRes.debtBreakdown &&
+          unsuspendRes.debtBreakdown.paidContinuedAbsenceLessons.length > 0
+        ) {
+          suspensionAlerts.push({
+            studentId: enr.studentId,
+            studentName: unsuspendRes.studentName || enr.studentId,
+            className: unsuspendRes.className || "",
+            blocked: false,
+            debtBreakdown: unsuspendRes.debtBreakdown,
+          });
+        }
+      }
+    }
 
     await prisma.$transaction(async (tx) => {
       await tx.attendance.upsert({
@@ -3910,6 +4020,12 @@ export const markSingleAttendanceAction = async (input: {
           markSourceClassIds,
           adminId
         );
+        await syncCreditResetOffsetOnAttendanceChangeTx(
+          tx,
+          input.studentId,
+          markSourceClassIds,
+          adminId
+        );
       }
     });
 
@@ -3942,29 +4058,7 @@ export const markSingleAttendanceAction = async (input: {
           ...(lessonInfo.classId ? [lessonInfo.classId] : []),
           ...(lessonInfo.lessonGroups?.map((lg: any) => lg.classId) || []),
         ];
-        if (input.status === "PRESENT") {
-          // Restore ACTIVE status if student was SUSPENDED
-          const suspendedEnrollments = await prisma.enrollment.findMany({
-            where: {
-              studentId: input.studentId,
-              classId: { in: targetClassIds },
-              status: "SUSPENDED",
-            },
-            select: { id: true, studentId: true, classId: true },
-          });
-          for (const enr of suspendedEnrollments) {
-            await unsuspendEnrollmentWithDebtClearance(prisma, {
-              studentId: enr.studentId,
-              classId: enr.classId,
-              enrollmentId: enr.id,
-              trigger: "ATTENDANCE",
-              actorId: session.userId || "admin",
-              actorName: session.userId || "Admin",
-              excludeLessonIds: [input.lessonId],
-              referenceDate: new Date(),
-            });
-          }
-        } else if (input.status === "NOT_DEFINED") {
+        if (input.status === "NOT_DEFINED") {
           // If student was SUSPENDED and the absence was justified, restore ACTIVE if consecutive unexcused absences are now < 4
           const [classLessons, studentAtts, studentCatchUps] = await Promise.all([
             prisma.lesson.findMany({
@@ -4005,7 +4099,7 @@ export const markSingleAttendanceAction = async (input: {
               select: { id: true, studentId: true, classId: true },
             });
             for (const enr of suspendedEnrollments) {
-              await unsuspendEnrollmentWithDebtClearance(prisma, {
+              const unsuspendRes = await unsuspendEnrollmentWithDebtClearance(prisma, {
                 studentId: enr.studentId,
                 classId: enr.classId,
                 enrollmentId: enr.id,
@@ -4015,6 +4109,27 @@ export const markSingleAttendanceAction = async (input: {
                 excludeLessonIds: [input.lessonId],
                 referenceDate: new Date(),
               });
+              if (unsuspendRes.blockedByDebt && unsuspendRes.debtBreakdown) {
+                suspensionAlerts.push({
+                  studentId: enr.studentId,
+                  studentName: unsuspendRes.studentName || enr.studentId,
+                  className: unsuspendRes.className || "",
+                  blocked: true,
+                  debtBreakdown: unsuspendRes.debtBreakdown,
+                });
+              } else if (
+                unsuspendRes.success &&
+                unsuspendRes.debtBreakdown &&
+                unsuspendRes.debtBreakdown.paidContinuedAbsenceLessons.length > 0
+              ) {
+                suspensionAlerts.push({
+                  studentId: enr.studentId,
+                  studentName: unsuspendRes.studentName || enr.studentId,
+                  className: unsuspendRes.className || "",
+                  blocked: false,
+                  debtBreakdown: unsuspendRes.debtBreakdown,
+                });
+              }
             }
           }
         } else if (input.status === "ABSENT") {
@@ -4148,6 +4263,7 @@ export const markSingleAttendanceAction = async (input: {
           : input.status === "ABSENT"
           ? "Absence marquée / تم تسجيل الغياب"
           : "Statut mis à jour / تم تحديث الحالة",
+      ...(suspensionAlerts.length > 0 ? { suspensionAlerts } : {}),
     };
   } catch (err: any) {
     console.error("markSingleAttendanceAction error:", err);
@@ -4368,6 +4484,194 @@ async function syncOutgoingSameTeacherHeldTagsTx(
   return Array.from(affectedDestClassIds);
 }
 
+/**
+ * Clamps enrollment.creditResetOffset down whenever an attendance record changes
+ * away from ABSENT (e.g. justified as NOT_DEFINED, changed to PRESENT, or deleted),
+ * preventing forgiven suspension absences from turning into phantom free credits.
+ */
+async function syncCreditResetOffsetOnAttendanceChangeTx(
+  tx: Prisma.TransactionClient,
+  studentId: string,
+  sourceClassIds: number[],
+  adminId: string
+): Promise<void> {
+  if (!studentId || sourceClassIds.length === 0) return;
+
+  const enrollmentsWithOffset = await tx.enrollment.findMany({
+    where: {
+      studentId,
+      classId: { in: sourceClassIds },
+      creditResetOffset: { gt: 0 },
+    },
+    include: {
+      payerHistory: { orderBy: { effectiveFrom: "asc" } },
+      transfersTo: {
+        include: {
+          fromEnrollment: {
+            include: { class: { select: { id: true, pricePerCycle: true } } },
+          },
+        },
+      },
+      transfersFrom: {
+        include: {
+          toEnrollment: { select: { id: true, classId: true } },
+        },
+      },
+      student: {
+        select: {
+          id: true,
+          enrollments: { select: { classId: true, status: true } },
+        },
+      },
+    },
+  });
+
+  if (enrollmentsWithOffset.length === 0) return;
+
+  for (const enr of enrollmentsWithOffset) {
+    const [attendances, catchUps, resetAuditLogs] = await Promise.all([
+      tx.attendance.findMany({
+        where: {
+          studentId,
+          lesson: {
+            isFree: false,
+            OR: [
+              { classId: enr.classId },
+              { lessonGroups: { some: { classId: enr.classId } } },
+            ],
+          },
+        },
+        include: {
+          lesson: {
+            select: {
+              id: true,
+              classId: true,
+              startsAt: true,
+              isFree: true,
+              isTeacherAbsent: true,
+              lessonGroups: { select: { classId: true } },
+            },
+          },
+        },
+      }),
+      tx.catchUpAttendance.findMany({
+        where: {
+          studentId,
+          missedLesson: {
+            OR: [
+              { classId: enr.classId },
+              { lessonGroups: { some: { classId: enr.classId } } },
+            ],
+          },
+        },
+        include: {
+          missedLesson: {
+            select: {
+              id: true,
+              classId: true,
+              startsAt: true,
+              isFree: true,
+              isTeacherAbsent: true,
+              lessonGroups: { select: { classId: true } },
+            },
+          },
+          catchUpLesson: {
+            select: {
+              id: true,
+              classId: true,
+              startsAt: true,
+              isFree: true,
+              isTeacherAbsent: true,
+              lessonGroups: { select: { classId: true } },
+            },
+          },
+        },
+      }),
+      tx.auditLog.findMany({
+        where: {
+          entityType: "ENROLLMENT",
+          action: "REINSTATE_ENROLLMENT",
+          entityId: String(enr.id),
+        },
+        select: { id: true, action: true, oldValue: true, newValue: true, timestamp: true },
+        orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+      }),
+    ]);
+
+    const applicableAtts = attendances.filter((att) => {
+      if (att.isRevisionVisitor) return true;
+      return isLessonApplicableToEnrollment(
+        {
+          ...att.lesson,
+          hasExplicitAttendance: att.status === "PRESENT",
+          status: att.status,
+        },
+        enr.classId,
+        { ...enr, student: enr.student } as any
+      );
+    });
+    const applicableCatchUps = catchUps.filter((cu) =>
+      isLessonApplicableToEnrollment(cu.missedLesson, enr.classId, {
+        ...enr,
+        student: enr.student,
+      } as any)
+    );
+    const nonRevAtts = applicableAtts.filter((att) => !att.isRevisionVisitor);
+    const lessonMap = new Map<number, { id: number; startsAt: Date; isFree: boolean; isTeacherAbsent: boolean }>();
+    for (const att of nonRevAtts) {
+      if (att.lesson) {
+        lessonMap.set(att.lesson.id, {
+          id: att.lesson.id,
+          startsAt: att.lesson.startsAt,
+          isFree: att.lesson.isFree,
+          isTeacherAbsent: att.lesson.isTeacherAbsent,
+        });
+      }
+    }
+    const revisionStarts = applicableAtts
+      .filter((att) => att.isRevisionVisitor && att.lesson?.startsAt)
+      .map((att) => att.lesson.startsAt);
+
+    const resetEvents = parseCreditResetEventsFromAuditLogs(resetAuditLogs);
+    const transferInStart = resolveCurrentTransferInStartMs(enr.transfersTo, enr.transfersFrom);
+    const history = classifyStudentAttendanceHistory({
+      lessons: Array.from(lessonMap.values()),
+      attendances: nonRevAtts.map((a) => ({ lessonId: a.lessonId, status: a.status })),
+      catchUps: applicableCatchUps,
+      creditResetOffset: enr.creditResetOffset,
+      creditResetEvents: resetEvents,
+      postTransferStartAfter: transferInStart ? new Date(transferInStart) : null,
+      payerHistory: (enr as any).payerHistory,
+      enrolledAt: enr.enrolledAt,
+      revisionLessonStartsAt: revisionStarts,
+    });
+
+    const actualSuspendedAbsences = history.filter(
+      (h) => h.classification === "SUSPENDED_ABSENCE"
+    ).length;
+
+    if (actualSuspendedAbsences < enr.creditResetOffset) {
+      await tx.enrollment.update({
+        where: { id: enr.id },
+        data: { creditResetOffset: actualSuspendedAbsences },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "SYNC_CREDIT_RESET_OFFSET",
+          entityType: "ENROLLMENT",
+          entityId: String(enr.id),
+          userId: adminId,
+          userName: adminId,
+          oldValue: `creditResetOffset:${enr.creditResetOffset}`,
+          newValue: `creditResetOffset:${actualSuspendedAbsences}`,
+          details: `Auto-clamped creditResetOffset (${enr.creditResetOffset} -> ${actualSuspendedAbsences}) after attendance update on class #${enr.classId}`,
+        },
+      });
+    }
+  }
+}
+
 export const deleteSingleAttendanceAction = async (input: {
   lessonId: number;
   studentId: string;
@@ -4441,6 +4745,12 @@ export const deleteSingleAttendanceAction = async (input: {
 
       if (deleteSourceClassIds.length > 0) {
         syncDestClassIds = await syncOutgoingSameTeacherHeldTagsTx(
+          tx,
+          input.studentId,
+          deleteSourceClassIds,
+          adminId
+        );
+        await syncCreditResetOffsetOnAttendanceChangeTx(
           tx,
           input.studentId,
           deleteSourceClassIds,
@@ -7739,6 +8049,9 @@ export async function enrollStudentInClassAction({
   success: boolean;
   error: boolean;
   message: string;
+  blockedByDebt?: boolean;
+  debtBreakdown?: SuspensionDebtBreakdown;
+  className?: string;
   student?: {
     id: string;
     globalNumber: number;
@@ -7809,7 +8122,7 @@ export async function enrollStudentInClassAction({
       }
 
       if (existingEnrollment.status === "SUSPENDED") {
-        await unsuspendEnrollmentWithDebtClearance(prisma, {
+        const unsuspendRes = await unsuspendEnrollmentWithDebtClearance(prisma, {
           studentId,
           classId,
           enrollmentId: existingEnrollment.id,
@@ -7818,6 +8131,20 @@ export async function enrollStudentInClassAction({
           actorName: session.userId || "Admin",
           referenceDate: new Date(),
         });
+
+        if (unsuspendRes.blockedByDebt) {
+          return {
+            success: false,
+            error: true,
+            blockedByDebt: true,
+            debtBreakdown: unsuspendRes.debtBreakdown,
+            className: unsuspendRes.className,
+            message:
+              unsuspendRes.message ||
+              "Réactivation bloquée : dettes antérieures à régler d'abord / لا يمكن إلغاء التعليق لوجود ديون قديمة يجب تسويتها أولاً.",
+            student,
+          };
+        }
 
         try {
           safeRevalidatePath("/list/attendance");
@@ -7829,6 +8156,8 @@ export async function enrollStudentInClassAction({
         return {
           success: true,
           error: false,
+          debtBreakdown: unsuspendRes.debtBreakdown,
+          className: unsuspendRes.className,
           message: "L'élève a été réactivé dans ce groupe avec succès / تم تفعيل التلميذ في هذا الفوج بنجاح.",
           student,
         };
@@ -8077,6 +8406,8 @@ export async function checkStudentInscriptionExemptionAction({
   payerStatus?: string;
   discountType?: string | null;
   discountValue?: number | null;
+  enrollmentStatus?: string;
+  suspensionDebtBreakdown?: SuspensionDebtBreakdown | null;
 }> {
   try {
     const targetClass = await prisma.class.findUnique({
@@ -8106,6 +8437,8 @@ export async function checkStudentInscriptionExemptionAction({
     const enrollment = await prisma.enrollment.findFirst({
       where: { studentId, classId },
       select: {
+        id: true,
+        status: true,
         inscriptionFeeCharged: true,
         feeOverriddenByOwner: true,
         payerStatus: true,
@@ -8175,6 +8508,20 @@ export async function checkStudentInscriptionExemptionAction({
       }
     }
 
+    let suspensionDebtBreakdown: SuspensionDebtBreakdown | null = null;
+    if (enrollment?.status === "SUSPENDED") {
+      try {
+        const analysis = await analyzeEnrollmentSuspensionDebt(prisma, {
+          studentId,
+          classId,
+          enrollmentId: enrollment.id,
+        });
+        suspensionDebtBreakdown = analysis?.debtBreakdown ?? null;
+      } catch (suspErr) {
+        console.warn("Could not compute suspension debt breakdown:", suspErr);
+      }
+    }
+
     return {
       success: true,
       isAlreadyPaidInThisClass,
@@ -8190,6 +8537,8 @@ export async function checkStudentInscriptionExemptionAction({
         (enrollment as any)?.discountValue != null
           ? Number((enrollment as any).discountValue)
           : null,
+      enrollmentStatus: enrollment?.status || "ACTIVE",
+      suspensionDebtBreakdown,
     };
   } catch (err) {
     console.error("checkStudentInscriptionExemptionAction error:", err);
@@ -8461,6 +8810,14 @@ export async function issueMultiItemVoucherAction(payload: MultiItemVoucherPaylo
     let totalAmount = 0;
     let tuitionCreatedIsPartial = false;
     let tuitionCreatedRemaining: number | undefined = undefined;
+    const createdVoucherIds: number[] = [];
+    let suspensionAlert: {
+      reinstated: boolean;
+      blocked: boolean;
+      className: string;
+      studentName: string;
+      debtBreakdown: SuspensionDebtBreakdown;
+    } | null = null;
 
     await prisma.$transaction(async (tx) => {
       const updatedSeries = await tx.voucherSeries.update({
@@ -8532,7 +8889,7 @@ export async function issueMultiItemVoucherAction(payload: MultiItemVoucherPaylo
         tuitionCreatedRemaining =
           remainingBalanceVal !== null ? remainingBalanceVal : undefined;
 
-        await tx.voucher.create({
+        const createdTuitionVoucher = await tx.voucher.create({
           data: {
             seriesId: series!.id,
             number: voucherNumber,
@@ -8560,6 +8917,7 @@ export async function issueMultiItemVoucherAction(payload: MultiItemVoucherPaylo
             teacherPayWeight: new Prisma.Decimal(tuitionSnapshot.teacherPayWeight),
           },
         });
+        createdVoucherIds.push(createdTuitionVoucher.id);
 
         if (amt > 0) {
           const ledgerType = resolveLedgerType(paymentType, targetClass.isFormation);
@@ -8718,15 +9076,25 @@ export async function issueMultiItemVoucherAction(payload: MultiItemVoucherPaylo
           },
         });
       } else if (enr.status === "SUSPENDED") {
-        await unsuspendEnrollmentWithDebtClearance(tx, {
+        const unsuspendRes = await unsuspendEnrollmentWithDebtClearance(tx, {
           studentId: payload.studentId,
           classId: payload.classId,
           enrollmentId: enr.id,
           trigger: "PAYMENT",
           actorId: session.userId || "admin",
           actorName: session.userId || "Admin",
+          excludeVoucherIds: createdVoucherIds,
           referenceDate: new Date(),
         });
+        if (unsuspendRes.debtBreakdown) {
+          suspensionAlert = {
+            reinstated: unsuspendRes.reinstated,
+            blocked: unsuspendRes.blockedByDebt,
+            className: unsuspendRes.className || targetClass.name,
+            studentName: unsuspendRes.studentName || student.name,
+            debtBreakdown: unsuspendRes.debtBreakdown,
+          };
+        }
       }
 
       await syncStudentInscriptionWaiverForThreeGroups(tx, payload.studentId);
@@ -9046,6 +9414,7 @@ export async function issueMultiItemVoucherAction(payload: MultiItemVoucherPaylo
       error: false,
       message: `Reçu #${voucherNumber} émis avec succès (${totalAmount.toLocaleString()} DZD) / تم إصدار الوصل #${voucherNumber} بنجاح.`,
       bundle,
+      ...(suspensionAlert ? { suspensionAlert } : {}),
     };
   } catch (err: any) {
     console.error("issueMultiItemVoucherAction error:", err);
@@ -9526,6 +9895,13 @@ export const issueVoucher = async (
 
     // 5. Atomic transaction: increment continuous series, create voucher, update ledger & enrollment
     let createdVoucher: any = null;
+    let suspensionAlert: {
+      reinstated: boolean;
+      blocked: boolean;
+      className: string;
+      studentName: string;
+      debtBreakdown: SuspensionDebtBreakdown;
+    } | null = null;
 
     await prisma.$transaction(async (tx) => {
       const updatedSeries = await tx.voucherSeries.update({
@@ -9682,7 +10058,7 @@ export const issueVoucher = async (
           (existingEnrollment.status === "REFUNDED" || existingEnrollment.status === "SUSPENDED")
         ) {
           if (existingEnrollment.status === "SUSPENDED") {
-            await unsuspendEnrollmentWithDebtClearance(tx, {
+            const unsuspendRes = await unsuspendEnrollmentWithDebtClearance(tx, {
               studentId: data.studentId,
               classId: data.classId,
               enrollmentId: existingEnrollment.id,
@@ -9692,6 +10068,15 @@ export const issueVoucher = async (
               excludeVoucherIds: createdVoucher ? [createdVoucher.id] : [],
               referenceDate: new Date(),
             });
+            if (unsuspendRes.debtBreakdown) {
+              suspensionAlert = {
+                reinstated: unsuspendRes.reinstated,
+                blocked: unsuspendRes.blockedByDebt,
+                className: unsuspendRes.className || targetClass.name,
+                studentName: unsuspendRes.studentName || student.name,
+                debtBreakdown: unsuspendRes.debtBreakdown,
+              };
+            }
           } else {
             updateData.status = "ACTIVE";
           }
@@ -9721,6 +10106,7 @@ export const issueVoucher = async (
       error: false,
       message: `تم إصدار الوصل رقم ${createdVoucher?.number} بنجاح (${isCrossBranch ? "وصل عابر للفروع" : "وصل محلي"}).`,
       voucher: createdVoucher,
+      ...(suspensionAlert ? { suspensionAlert } : {}),
     };
   } catch (err: any) {
     console.error("issueVoucher error:", err);
@@ -11096,6 +11482,20 @@ export const createRefund = async (
       ]);
 
       const offsetDest = Number(transfer.toEnrollment.creditResetOffset || 0);
+      const resetEventsDest =
+        offsetDest > 0
+          ? parseCreditResetEventsFromAuditLogs(
+              await prisma.auditLog.findMany({
+                where: {
+                  entityType: "ENROLLMENT",
+                  action: "REINSTATE_ENROLLMENT",
+                  entityId: String(transfer.toEnrollment.id),
+                },
+                select: { id: true, action: true, oldValue: true, newValue: true, timestamp: true },
+                orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+              })
+            )
+          : null;
       const transferInStartDest = resolveCurrentTransferInStartMs(
         transfer.toEnrollment.transfersTo,
         transfer.toEnrollment.transfersFrom
@@ -11107,6 +11507,7 @@ export const createRefund = async (
         catchUps: studentCatchUps,
         referenceDate: new Date(),
         creditResetOffset: offsetDest,
+        creditResetEvents: resetEventsDest,
         postTransferStartAfter: transferInStartDest ? new Date(transferInStartDest) : null,
         enrolledAt: transfer.toEnrollment.enrolledAt,
       });
@@ -11575,6 +11976,20 @@ export const createRefund = async (
       }
 
       const offset = Number(enrollment?.creditResetOffset || 0);
+      const resetEvents =
+        offset > 0 && enrollment?.id != null
+          ? parseCreditResetEventsFromAuditLogs(
+              await prisma.auditLog.findMany({
+                where: {
+                  entityType: "ENROLLMENT",
+                  action: "REINSTATE_ENROLLMENT",
+                  entityId: String(enrollment.id),
+                },
+                select: { id: true, action: true, oldValue: true, newValue: true, timestamp: true },
+                orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+              })
+            )
+          : null;
       const transferInStart = resolveCurrentTransferInStartMs(
         enrollment?.transfersTo,
         enrollment?.transfersFrom
@@ -11586,6 +12001,7 @@ export const createRefund = async (
         catchUps: studentCatchUps,
         referenceDate: new Date(),
         creditResetOffset: offset,
+        creditResetEvents: resetEvents,
         postTransferStartAfter: transferInStart ? new Date(transferInStart) : null,
         payerHistory: (enrollment as any)?.payerHistory,
         enrolledAt: enrollment?.enrolledAt,
@@ -11617,6 +12033,7 @@ export const createRefund = async (
         transfersIn: enrollment?.transfersTo || [],
         transfersOut: enrollment?.transfersFrom || [],
         creditResetOffset: offset,
+        creditResetEvents: resetEvents,
         attendances: studentAttendances,
         lessons: classLessons,
         catchUps: studentCatchUps,
@@ -17931,18 +18348,425 @@ export async function updateEnrollmentPayerStatusAction(
 }
 
 /**
- * Automatically unsuspend an enrollment and clear debts accumulated prior to return.
- * Triggered when a suspended student either:
- * 1. Makes a payment in the suspended group (trigger: "PAYMENT")
- * 2. Is marked PRESENT in attendance (trigger: "ATTENDANCE")
- * 3. Is manually reinstated to normal (trigger: "MANUAL")
+ * Loads full enrollment billing/attendance context and computes its SuspensionDebtBreakdown
+ * plus applicable creditResetEvents and post-payment helpers.
+ */
+async function analyzeEnrollmentSuspensionDebt(
+  client: any,
+  params: {
+    studentId: string;
+    classId: number;
+    enrollmentId?: number;
+    excludeVoucherIds?: number[];
+    excludeLessonIds?: number[];
+    referenceDate?: Date;
+  }
+): Promise<{
+  enrollment: any;
+  classData: any;
+  student: any;
+  isFormation: boolean;
+  effectiveFormationPrice: number;
+  allClassVouchers: any[];
+  preActionVouchers: any[];
+  applicableLessons: any[];
+  applicableAtts: any[];
+  applicableCatchUps: any[];
+  resetEvents: ReturnType<typeof parseCreditResetEventsFromAuditLogs>;
+  siblingDiscountPct: number;
+  isSiblingWaived100: boolean;
+  isPayerActiveAndPaid: boolean;
+  payerRemainingCredit: number | undefined;
+  teacherPercentage: number | null;
+  debtBreakdown: SuspensionDebtBreakdown;
+} | null> {
+  const enrollment = await client.enrollment.findFirst({
+    where: params.enrollmentId
+      ? { id: params.enrollmentId }
+      : { studentId: params.studentId, classId: params.classId },
+    include: {
+      class: {
+        include: {
+          branch: true,
+          FormationLevel: true,
+          teacherClassRates: true,
+          teacher: {
+            include: {
+              TeacherPayRate: { orderBy: { effectiveFrom: "desc" }, take: 1 },
+            },
+          },
+          lessons: {
+            where: {
+              isFree: false,
+              OR: [
+                { classId: params.classId },
+                { lessonGroups: { some: { classId: params.classId } } },
+              ],
+            },
+            select: {
+              id: true,
+              classId: true,
+              startsAt: true,
+              isFree: true,
+              isTeacherAbsent: true,
+              lessonGroups: { select: { classId: true } },
+            },
+          },
+        },
+      },
+      student: {
+        select: {
+          id: true,
+          name: true,
+          payerStatus: true,
+          enrollments: { select: { classId: true, status: true } },
+          family: {
+            include: {
+              payerStudent: {
+                include: {
+                  enrollments: {
+                    include: {
+                      transfersFrom: true,
+                      transfersTo: {
+                        include: { fromEnrollment: { include: { class: true } } },
+                      },
+                      payerHistory: { orderBy: { effectiveFrom: "asc" } },
+                      class: {
+                        include: {
+                          FormationLevel: true,
+                          teacherClassRates: true,
+                          teacher: {
+                            include: {
+                              TeacherPayRate: { orderBy: { effectiveFrom: "desc" }, take: 1 },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                  vouchers: {
+                    where: { isVoided: false, isRefund: false },
+                    include: { refunds: true },
+                  },
+                  attendances: {
+                    where: { lesson: { isFree: false } },
+                    include: {
+                      lesson: {
+                        select: {
+                          id: true,
+                          startsAt: true,
+                          isFree: true,
+                          isTeacherAbsent: true,
+                          classId: true,
+                          lessonGroups: { select: { classId: true } },
+                        },
+                      },
+                    },
+                  },
+                  catchUpAttendances: {
+                    include: {
+                      missedLesson: {
+                        select: {
+                          id: true,
+                          startsAt: true,
+                          isFree: true,
+                          isTeacherAbsent: true,
+                          classId: true,
+                          lessonGroups: { select: { classId: true } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+          vouchers: {
+            where: {
+              isVoided: false,
+              OR: [{ classId: params.classId }, { classId: null }],
+            },
+            include: { refunds: true },
+            orderBy: { issuedAt: "asc" },
+          },
+          attendances: {
+            where: {
+              lesson: {
+                isFree: false,
+                OR: [
+                  { classId: params.classId },
+                  { lessonGroups: { some: { classId: params.classId } } },
+                ],
+              },
+            },
+            include: {
+              lesson: {
+                select: {
+                  id: true,
+                  classId: true,
+                  startsAt: true,
+                  isFree: true,
+                  isTeacherAbsent: true,
+                  lessonGroups: { select: { classId: true } },
+                },
+              },
+            },
+          },
+          catchUpAttendances: {
+            where: {
+              missedLesson: {
+                OR: [
+                  { classId: params.classId },
+                  { lessonGroups: { some: { classId: params.classId } } },
+                ],
+              },
+            },
+            include: {
+              missedLesson: {
+                select: {
+                  id: true,
+                  classId: true,
+                  startsAt: true,
+                  isFree: true,
+                  isTeacherAbsent: true,
+                  lessonGroups: { select: { classId: true } },
+                },
+              },
+              catchUpLesson: {
+                select: {
+                  id: true,
+                  classId: true,
+                  startsAt: true,
+                  isFree: true,
+                  isTeacherAbsent: true,
+                  lessonGroups: { select: { classId: true } },
+                },
+              },
+            },
+          },
+        },
+      },
+      transfersFrom: {
+        include: { toEnrollment: { select: { id: true, classId: true } } },
+      },
+      transfersTo: {
+        include: {
+          fromEnrollment: {
+            include: { class: { select: { id: true, pricePerCycle: true } } },
+          },
+        },
+      },
+      payerHistory: { orderBy: { effectiveFrom: "asc" } },
+    },
+  });
+
+  if (!enrollment) return null;
+
+  const c = enrollment.class;
+  const student = enrollment.student;
+  const isFormation = Boolean(
+    c.isFormation || (c as any).FormationLevel || (c as any).formationLevelId
+  );
+
+  // Also fetch merged lessonGroups lessons separately in case enrollment.class.lessons missed any cross-class lesson
+  const [groupLessons, resetAuditLogs] = await Promise.all([
+    client.lesson.findMany({
+      where: {
+        isFree: false,
+        OR: [
+          { classId: c.id },
+          { lessonGroups: { some: { classId: c.id } } },
+        ],
+      },
+      select: {
+        id: true,
+        classId: true,
+        startsAt: true,
+        isFree: true,
+        isTeacherAbsent: true,
+        lessonGroups: { select: { classId: true } },
+      },
+    }),
+    client.auditLog.findMany({
+      where: {
+        entityType: "ENROLLMENT",
+        action: "REINSTATE_ENROLLMENT",
+        entityId: String(enrollment.id),
+      },
+      select: { id: true, action: true, oldValue: true, newValue: true, timestamp: true },
+      orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+    }),
+  ]);
+
+  const resetEvents = parseCreditResetEventsFromAuditLogs(resetAuditLogs);
+
+  const allClassVouchers = (student.vouchers || []).filter(
+    (v: any) =>
+      !v.isVoided &&
+      !v.isRefund &&
+      v.status !== "REFUNDED" &&
+      (v.classId === c.id || !v.classId) &&
+      (isFormation
+        ? v.paymentType === "FORMATION" || v.paymentType === "TUITION_4SESSION"
+        : v.paymentType === "TUITION_4SESSION")
+  );
+  const excludeVids = new Set(params.excludeVoucherIds || []);
+  const preActionVouchers = allClassVouchers.filter((v: any) => !excludeVids.has(v.id));
+
+  const excludeLids = new Set(params.excludeLessonIds || []);
+  const applicableLessons = (groupLessons || []).filter((l: any) => !excludeLids.has(l.id));
+  const applicableAtts = (student.attendances || []).filter((att: any) => {
+    if (!att.lesson || att.lesson.isFree) return false;
+    if (excludeLids.has(att.lesson.id)) return false;
+    if (att.isRevisionVisitor) return true;
+    return isLessonApplicableToEnrollment(
+      {
+        ...att.lesson,
+        hasExplicitAttendance: att.status === "PRESENT",
+        status: att.status,
+      },
+      c.id,
+      { ...enrollment, student } as any
+    );
+  });
+  const applicableCatchUps = (student.catchUpAttendances || []).filter((cu: any) => {
+    if (!cu.missedLesson) return false;
+    if (excludeLids.has(cu.missedLessonId)) return false;
+    return isLessonApplicableToEnrollment(cu.missedLesson, c.id, {
+      ...enrollment,
+      student,
+    } as any);
+  });
+
+  const family = student.family;
+  const payerId = family?.payerStudentId;
+  const payerStudent = family?.payerStudent;
+  let isPayerInClass = false;
+  let isPayerActiveAndPaid = false;
+  let payerRemainingCredit: number | undefined = undefined;
+  if (payerId && payerId !== student.id && payerStudent) {
+    isPayerInClass = (payerStudent.enrollments || []).some(
+      (pe: any) => pe.classId === c.id && (pe.status === "ACTIVE" || !pe.status)
+    );
+    if (isPayerInClass) {
+      const payerRes = resolvePayerCredit({
+        payerStudent,
+        classId: c.id,
+        classPricePerCycle: isFormation
+          ? Number((c as any).FormationLevel?.lumpSumPrice ?? c.pricePerCycle ?? 0)
+          : Number(c.pricePerCycle || 0),
+        isFormation,
+      });
+      isPayerActiveAndPaid = payerRes.isPayerActiveAndPaid;
+      payerRemainingCredit = payerRes.netSessions;
+    }
+  }
+
+  const effectivePayerStatus =
+    enrollment.payerStatus === "SUSPENDED" ? "NORMAL" : enrollment.payerStatus || "NORMAL";
+  const isDiscounted = effectivePayerStatus === "DISCOUNTED";
+  const isSiblingDiscount = !isDiscounted && isPayerInClass;
+  const siblingDiscountPct = isSiblingDiscount
+    ? Number((family as any)?.discountPercentage ?? 50)
+    : 0;
+  const isSiblingWaived100 = isSiblingDiscount && siblingDiscountPct >= 100;
+
+  const baseCyclePrice = isFormation
+    ? Number((c as any).FormationLevel?.lumpSumPrice ?? c.pricePerCycle ?? 0)
+    : Number(c.pricePerCycle || 0);
+  const tClassOverride = (c.teacherClassRates as any[])?.find(
+    (tcr: any) => tcr.teacherId === c.teacherId
+  )?.percentage;
+  const teacherPercentage =
+    tClassOverride != null
+      ? Number(tClassOverride)
+      : (c.teacher as any)?.TeacherPayRate?.[0]?.percentageOfSessionFee != null
+      ? Number((c.teacher as any).TeacherPayRate[0].percentageOfSessionFee)
+      : null;
+
+  const feeCalc = computeStudentSessionFee({
+    payerStatus: effectivePayerStatus,
+    discountType: (enrollment as any).discountType,
+    discountValue: (enrollment as any).discountValue,
+    pricePerCycle: baseCyclePrice,
+    teacherPercentage,
+    isSiblingWaived: isSiblingWaived100,
+    siblingDiscountPercentage: siblingDiscountPct,
+    isFormation,
+    isPayerActiveAndPaid,
+  });
+  const effectiveFormationPrice = isFormation ? feeCalc.studentCycleFee : 0;
+
+  const calcTotalPaidFormation = (vouchers: any[]) =>
+    vouchers.reduce((sum: number, v: any) => {
+      const vAmt = Number(v.amount || 0);
+      const vRef = (v.refunds || []).reduce(
+        (s: number, r: any) => s + Number(r.amount || 0),
+        0
+      );
+      return sum + Math.max(0, vAmt - vRef);
+    }, 0);
+
+  const debtBreakdown = computeSuspensionDebtBreakdown({
+    pricePerCycle: baseCyclePrice,
+    isFormation,
+    payerStatus: effectivePayerStatus,
+    discountType: (enrollment as any).discountType,
+    discountValue: (enrollment as any).discountValue,
+    payerHistory: (enrollment as any).payerHistory,
+    siblingDiscountPercentage: siblingDiscountPct,
+    isSiblingWaived: isSiblingWaived100,
+    isPayerActiveAndPaid,
+    payerRemainingCredit,
+    teacherPercentage,
+    tuitionVouchers: preActionVouchers,
+    transfersIn: enrollment.transfersTo || [],
+    transfersOut: enrollment.transfersFrom || [],
+    creditResetOffset: enrollment.creditResetOffset || 0,
+    creditResetEvents: resetEvents,
+    attendances: applicableAtts,
+    lessons: applicableLessons,
+    catchUps: applicableCatchUps,
+    enrolledAt: enrollment.enrolledAt,
+    enrollmentStatus: enrollment.status,
+    ...(isFormation
+      ? {
+          totalPaidFormation: calcTotalPaidFormation(preActionVouchers),
+          effectiveFormationLevelPrice: effectiveFormationPrice,
+        }
+      : {}),
+  });
+
+  return {
+    enrollment,
+    classData: c,
+    student,
+    isFormation,
+    effectiveFormationPrice,
+    allClassVouchers,
+    preActionVouchers,
+    applicableLessons,
+    applicableAtts,
+    applicableCatchUps,
+    resetEvents,
+    siblingDiscountPct,
+    isSiblingWaived100,
+    isPayerActiveAndPaid,
+    payerRemainingCredit,
+    teacherPercentage,
+    debtBreakdown,
+  };
+}
+
+/**
+ * Evaluate and (when debt is settled) unsuspend an enrollment, forgiving ONLY unpaid
+ * trailing suspension absences (never real unpaid PRESENT or continued absences).
  *
- * In all cases:
- * - Past debts accumulated up to the return date (or excluding the new payment/presence)
- *   are cleared by setting creditResetOffset, resetting past drop-out balance to 0.
- * - The new payment and/or today's attendance remain active and unaffected.
- * - Status is restored from "SUSPENDED" to "ACTIVE".
- * - Payer status is set to "NORMAL".
+ * - trigger "MANUAL" | "ATTENDANCE": If old debt remains (`hasUnsettledDebt === true`),
+ *   blocks reactivation, leaves status = "SUSPENDED", and returns `debtBreakdown`.
+ * - trigger "PAYMENT": Evaluates post-payment state including newly created vouchers;
+ *   reactivates to ACTIVE if settled, otherwise leaves status = "SUSPENDED" and
+ *   creditResetOffset untouched while returning the remaining `debtBreakdown`.
  */
 export async function unsuspendEnrollmentWithDebtClearance(
   client: any,
@@ -17957,227 +18781,227 @@ export async function unsuspendEnrollmentWithDebtClearance(
     excludeLessonIds?: number[];
     referenceDate?: Date;
   }
-): Promise<{ success: boolean; creditResetOffset: number; rawCredit: number; enrollmentId?: number }> {
+): Promise<{
+  success: boolean;
+  reinstated: boolean;
+  blockedByDebt: boolean;
+  creditResetOffset: number;
+  rawCredit: number;
+  enrollmentId?: number;
+  className?: string;
+  studentName?: string;
+  debtBreakdown?: SuspensionDebtBreakdown;
+  message?: string;
+}> {
   try {
-    const enrollment = await client.enrollment.findFirst({
-      where: params.enrollmentId
-        ? { id: params.enrollmentId }
-        : { studentId: params.studentId, classId: params.classId },
-      include: {
-        class: {
-          include: {
-            branch: true,
-            teacherClassRates: true,
-            teacher: {
-              include: {
-                TeacherPayRate: { orderBy: { effectiveFrom: "desc" }, take: 1 },
-              },
-            },
-            lessons: {
-              where: { isFree: false },
-              select: { id: true, startsAt: true, isFree: true, isTeacherAbsent: true, classId: true },
-            },
-            vouchers: {
-              where: { studentId: params.studentId, isVoided: false },
-              include: { refunds: true },
-            },
-          },
-        },
-        student: {
-          select: {
-            id: true,
-            name: true,
-            payerStatus: true,
-            family: {
-          include: {
-            payerStudent: {
-              include: {
-                enrollments: { select: { classId: true, status: true } },
-              },
-            },
-          },
-        },
-            attendances: {
-              where: {
-                lesson: {
-                  classId: params.classId,
-                  isFree: false,
-                },
-              },
-              include: {
-                lesson: {
-                  select: { id: true, startsAt: true, isFree: true, isTeacherAbsent: true, classId: true },
-                },
-              },
-            },
-            catchUpAttendances: {
-              where: {
-                missedLesson: { classId: params.classId },
-              },
-              include: {
-                missedLesson: { select: { id: true, startsAt: true, classId: true } },
-                catchUpLesson: { select: { id: true, startsAt: true, classId: true } },
-              },
-            },
-          },
-        },
-        transfersFrom: true,
-        transfersTo: true,
-        payerHistory: { orderBy: { effectiveFrom: "asc" } },
-      },
+    const analysis = await analyzeEnrollmentSuspensionDebt(client, {
+      studentId: params.studentId,
+      classId: params.classId,
+      enrollmentId: params.enrollmentId,
+      excludeVoucherIds: params.excludeVoucherIds,
+      excludeLessonIds: params.excludeLessonIds,
+      referenceDate: params.referenceDate,
     });
 
-    if (!enrollment || enrollment.status !== "SUSPENDED") {
-      return { success: false, creditResetOffset: enrollment?.creditResetOffset || 0, rawCredit: 0, enrollmentId: enrollment?.id };
+    if (!analysis || analysis.enrollment.status !== "SUSPENDED") {
+      return {
+        success: false,
+        reinstated: false,
+        blockedByDebt: false,
+        creditResetOffset: analysis?.enrollment?.creditResetOffset || 0,
+        rawCredit: 0,
+        enrollmentId: analysis?.enrollment?.id,
+      };
     }
+
+    const {
+      enrollment,
+      classData: c,
+      student,
+      isFormation,
+      effectiveFormationPrice,
+      allClassVouchers,
+      applicableLessons,
+      applicableAtts,
+      applicableCatchUps,
+      resetEvents,
+      siblingDiscountPct,
+      isSiblingWaived100,
+      isPayerActiveAndPaid,
+      payerRemainingCredit,
+      teacherPercentage,
+      debtBreakdown,
+    } = analysis;
 
     const refDate = params.referenceDate || new Date();
-    const refDayStr = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Africa/Algiers",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(refDate);
+    const preservedPayerStatus =
+      enrollment.payerStatus === "SUSPENDED" ? "NORMAL" : enrollment.payerStatus;
+    const targetOffset =
+      debtBreakdown.alreadyClearedSuspendedCount +
+      debtBreakdown.forgivableTrailingAbsenceCount;
 
-    const c = enrollment.class;
-    const student = enrollment.student;
+    if (params.trigger !== "PAYMENT") {
+      if (debtBreakdown.hasUnsettledDebt) {
+        const frMsg = formatSuspensionDebtToastMessage(debtBreakdown, {
+          locale: "fr",
+          className: c.name,
+          studentName: student.name,
+          blocked: true,
+        });
+        const arMsg = formatSuspensionDebtToastMessage(debtBreakdown, {
+          locale: "ar",
+          className: c.name,
+          studentName: student.name,
+          blocked: true,
+        });
+        return {
+          success: false,
+          reinstated: false,
+          blockedByDebt: true,
+          creditResetOffset: enrollment.creditResetOffset || 0,
+          rawCredit: debtBreakdown.netSessionsAfterClearance,
+          enrollmentId: enrollment.id,
+          className: c.name,
+          studentName: student.name,
+          debtBreakdown,
+          message: `${frMsg}\n\n${arMsg}`,
+        };
+      }
 
-    const classVouchers = (c.vouchers || []).filter(
-      (v: any) =>
-        (v.classId === c.id || !v.classId) &&
-        !(params.excludeVoucherIds || []).includes(v.id)
-    );
-
-    // Vouchers strictly prior to return date
-    const priorTuitionVouchers = classVouchers.filter((v: any) => {
-      if (v.paymentType !== "TUITION_4SESSION") return false;
-      const vDayStr = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Africa/Algiers",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(new Date(v.issuedAt));
-      return vDayStr < refDayStr;
-    });
-
-    const family = student.family;
-    const payerId = family?.payerStudentId;
-    let isPayerInClass = false;
-    if (payerId && payerId !== student.id) {
-      const payerEnrollmentInClass = await prisma.enrollment.findFirst({
-        where: {
-          studentId: payerId,
-          classId: c.id,
+      await client.enrollment.update({
+        where: { id: enrollment.id },
+        data: {
           status: "ACTIVE",
+          payerStatus: preservedPayerStatus,
+          creditResetOffset: targetOffset,
         },
       });
-      isPayerInClass = Boolean(payerEnrollmentInClass);
+
+      try {
+        await client.auditLog.create({
+          data: {
+            entityType: "ENROLLMENT",
+            entityId: String(enrollment.id),
+            action: "REINSTATE_ENROLLMENT",
+            branchId: c.branchId,
+            userId: params.actorId || "system",
+            userName: params.actorName || "Système",
+            oldValue: `status:SUSPENDED,priorCredit:${-debtBreakdown.forgivableTrailingAbsenceCount}`,
+            newValue: `status:ACTIVE,payerStatus:${preservedPayerStatus},creditResetOffset:${targetOffset}`,
+            details: `Rétablissement (${params.trigger === "ATTENDANCE" ? "Présence" : "Manuel"}) dans "${c.name}". ${
+              debtBreakdown.forgivableTrailingAbsenceCount > 0
+                ? `Absences de suspension (${debtBreakdown.forgivableTrailingAbsenceCount} séances) effacées.`
+                : `Aucune absence de suspension à effacer.`
+            }`,
+          },
+        });
+      } catch (auditErr) {
+        console.warn("Audit log creation skipped:", auditErr);
+      }
+
+      safeRevalidatePath(`/list/students/${params.studentId}`);
+      safeRevalidatePath("/list/students");
+      safeRevalidatePath("/list/payments");
+      safeRevalidatePath(`/list/payments/class/${c.id}`);
+      safeRevalidatePath(`/list/classes/${c.id}`);
+      safeRevalidatePath(`/list/attendance/class/${c.id}`);
+      safeRevalidatePath(`/list/attendance/take/${c.id}`);
+      safeRevalidatePath("/list/attendance");
+      safeRevalidatePath("/admin");
+
+      return {
+        success: true,
+        reinstated: true,
+        blockedByDebt: false,
+        creditResetOffset: targetOffset,
+        rawCredit: debtBreakdown.netSessionsAfterClearance,
+        enrollmentId: enrollment.id,
+        className: c.name,
+        studentName: student.name,
+        debtBreakdown,
+      };
     }
-    const isDiscounted = enrollment.payerStatus === "DISCOUNTED";
-    const isSiblingDiscount = !isDiscounted && isPayerInClass;
-    const siblingDiscountPct = isSiblingDiscount
-      ? Number((family as any)?.discountPercentage ?? 50)
-      : 0;
-    const isSiblingWaived100 = isSiblingDiscount && siblingDiscountPct >= 100;
 
-    const cyclePrice = Number(c.pricePerCycle || 0);
-    const tClassOverride = (c.teacherClassRates as any[])?.find(
-      (tcr: any) => tcr.teacherId === c.teacherId
-    )?.percentage;
-    const teacherPercentage =
-      tClassOverride != null
-        ? Number(tClassOverride)
-        : (c.teacher as any)?.TeacherPayRate?.[0]?.percentageOfSessionFee != null
-        ? Number((c.teacher as any).TeacherPayRate[0].percentageOfSessionFee)
-        : null;
+    // trigger === "PAYMENT": evaluate post-payment balance including newly created vouchers
+    // Anchor newly forgiven trailing absences with a synthetic reset event so the new payment
+    // is never consumed by forgivable trailing suspension absences.
+    const syntheticResetEvents =
+      debtBreakdown.forgivableTrailingAbsenceCount > 0
+        ? [
+            ...resetEvents,
+            {
+              resetAt: new Date(refDate.getTime() + 86400000),
+              clearedCount: debtBreakdown.forgivableTrailingAbsenceCount,
+            },
+          ]
+        : resetEvents;
 
-    const effectiveLessonPrice = computeStudentSessionFee({
-      payerStatus: enrollment.payerStatus === "SUSPENDED" ? "NORMAL" : enrollment.payerStatus,
+    const totalPaidFormationAll = isFormation
+      ? allClassVouchers.reduce((sum: number, v: any) => {
+          const vAmt = Number(v.amount || 0);
+          const vRef = (v.refunds || []).reduce(
+            (s: number, r: any) => s + Number(r.amount || 0),
+            0
+          );
+          return sum + Math.max(0, vAmt - vRef);
+        }, 0)
+      : undefined;
+
+    const postPayBreakdown = computeSuspensionDebtBreakdown({
+      pricePerCycle: isFormation
+        ? Number((c as any).FormationLevel?.lumpSumPrice ?? c.pricePerCycle ?? 0)
+        : Number(c.pricePerCycle || 0),
+      isFormation,
+      payerStatus: preservedPayerStatus,
       discountType: (enrollment as any).discountType,
       discountValue: (enrollment as any).discountValue,
-      pricePerCycle: cyclePrice,
-      teacherPercentage,
-      isSiblingWaived: isSiblingWaived100,
-      siblingDiscountPercentage: siblingDiscountPct,
-    }).studentSessionFee;
-
-    let priorPurchasedSessions = 0;
-    if (isSiblingWaived100) {
-      priorPurchasedSessions = 16;
-    } else if (priorTuitionVouchers.length > 0 || effectiveLessonPrice > 0) {
-      for (const v of priorTuitionVouchers) {
-        if (v.isVoided || v.isRefund || v.status === "REFUNDED") continue;
-        const vAmount = Number(v.amount || 0);
-        const vRefunded = v.refunds?.reduce((sum: number, r: any) => sum + Number(r.amount || 0), 0) || 0;
-        const vNet = Math.max(0, vAmount - vRefunded);
-        const vUnitPrice =
-          v.effectiveSessionPrice !== undefined && v.effectiveSessionPrice !== null
-            ? Number(v.effectiveSessionPrice)
-            : effectiveLessonPrice;
-        if (vUnitPrice > 0) {
-          priorPurchasedSessions += Math.floor((vNet + 1e-6) / vUnitPrice);
-        } else if (vAmount > 0 && cyclePrice <= 0) {
-          const refundedSessions = Math.floor(vRefunded / (vAmount / 4));
-          priorPurchasedSessions += Math.max(0, 4 - refundedSessions);
-        }
-      }
-    }
-
-    const transferredOut = enrollment.transfersFrom.reduce((sum: number, t: any) => sum + t.transferredSessions, 0);
-    const transferredIn = enrollment.transfersTo.reduce((sum: number, t: any) => sum + t.transferredSessions, 0);
-
-    // Attendances strictly prior to return date and not excluded (excluding one-time revision visits)
-    const priorAtts = (student.attendances || []).filter((att: any) => {
-      if (!att.lesson || att.lesson.classId !== c.id || att.lesson.isFree || att.isRevisionVisitor) return false;
-      if ((params.excludeLessonIds || []).includes(att.lesson.id)) return false;
-      const lDayStr = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Africa/Algiers",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(new Date(att.lesson.startsAt));
-      return lDayStr < refDayStr;
-    });
-
-    const priorLessons = priorAtts.map((att: any) => att.lesson);
-    const priorCatchUps = (student.catchUpAttendances || []).filter((cu: any) => {
-      if (!cu.missedLesson || cu.missedLesson.classId !== c.id) return false;
-      const cuDayStr = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Africa/Algiers",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(new Date(cu.missedLesson.startsAt));
-      return cuDayStr < refDayStr;
-    });
-
-    const priorAttendedSessions = computeStudentConsumedSessions({
-      lessons: priorLessons,
-      attendances: priorAtts.map((att: any) => ({ lessonId: att.lesson.id, status: att.status })),
-      catchUps: priorCatchUps.map((cu: any) => ({
-        missedLessonId: cu.missedLessonId,
-        catchUpLessonId: cu.catchUpLessonId,
-      })),
       payerHistory: (enrollment as any).payerHistory,
+      siblingDiscountPercentage: siblingDiscountPct,
+      isSiblingWaived: isSiblingWaived100,
+      isPayerActiveAndPaid,
+      payerRemainingCredit,
+      teacherPercentage,
+      tuitionVouchers: allClassVouchers,
+      transfersIn: enrollment.transfersTo || [],
+      transfersOut: enrollment.transfersFrom || [],
+      creditResetOffset: targetOffset,
+      creditResetEvents: syntheticResetEvents,
+      attendances: applicableAtts,
+      lessons: applicableLessons,
+      catchUps: applicableCatchUps,
       enrolledAt: enrollment.enrolledAt,
+      enrollmentStatus: enrollment.status,
+      ...(isFormation
+        ? {
+            totalPaidFormation: totalPaidFormationAll,
+            effectiveFormationLevelPrice: effectiveFormationPrice,
+          }
+        : {}),
     });
 
-    const currentOffset = enrollment.creditResetOffset || 0;
-    const priorRawCredit = (priorPurchasedSessions + transferredIn - transferredOut) - priorAttendedSessions + currentOffset;
-
-    const newCreditResetOffset = priorRawCredit < 0 ? currentOffset - priorRawCredit : currentOffset;
-    const preservedPayerStatus = enrollment.payerStatus === "SUSPENDED" ? "NORMAL" : enrollment.payerStatus;
+    if (postPayBreakdown.hasUnsettledDebt) {
+      return {
+        success: false,
+        reinstated: false,
+        blockedByDebt: true,
+        creditResetOffset: enrollment.creditResetOffset || 0,
+        rawCredit: postPayBreakdown.netSessionsAfterClearance,
+        enrollmentId: enrollment.id,
+        className: c.name,
+        studentName: student.name,
+        debtBreakdown: postPayBreakdown,
+      };
+    }
 
     await client.enrollment.update({
       where: { id: enrollment.id },
       data: {
         status: "ACTIVE",
         payerStatus: preservedPayerStatus,
-        creditResetOffset: newCreditResetOffset,
+        creditResetOffset: targetOffset,
       },
     });
 
-    // Audit log
     try {
       await client.auditLog.create({
         data: {
@@ -18187,12 +19011,12 @@ export async function unsuspendEnrollmentWithDebtClearance(
           branchId: c.branchId,
           userId: params.actorId || "system",
           userName: params.actorName || "Système",
-          oldValue: `status:SUSPENDED,priorCredit:${priorRawCredit}`,
-          newValue: `status:ACTIVE,payerStatus:${preservedPayerStatus},creditResetOffset:${newCreditResetOffset}`,
-          details: `Rétablissement automatique (${params.trigger === "PAYMENT" ? "Paiement" : params.trigger === "ATTENDANCE" ? "Présence" : "Manuel"}) dans "${c.name}". ${
-            priorRawCredit < 0
-              ? `Dettes antérieures (${Math.abs(priorRawCredit)} séances) effacées.`
-              : `Crédit antérieur conservé (${priorRawCredit} séances).`
+          oldValue: `status:SUSPENDED,priorCredit:${-debtBreakdown.forgivableTrailingAbsenceCount}`,
+          newValue: `status:ACTIVE,payerStatus:${preservedPayerStatus},creditResetOffset:${targetOffset}`,
+          details: `Rétablissement automatique (Paiement) dans "${c.name}". ${
+            debtBreakdown.forgivableTrailingAbsenceCount > 0
+              ? `Absences de suspension (${debtBreakdown.forgivableTrailingAbsenceCount} séances) effacées.`
+              : `Dette antérieure réglée par paiement.`
           }`,
         },
       });
@@ -18212,13 +19036,24 @@ export async function unsuspendEnrollmentWithDebtClearance(
 
     return {
       success: true,
-      creditResetOffset: newCreditResetOffset,
-      rawCredit: priorRawCredit,
+      reinstated: true,
+      blockedByDebt: false,
+      creditResetOffset: targetOffset,
+      rawCredit: postPayBreakdown.netSessionsAfterClearance,
       enrollmentId: enrollment.id,
+      className: c.name,
+      studentName: student.name,
+      debtBreakdown,
     };
   } catch (err) {
     console.error("unsuspendEnrollmentWithDebtClearance error:", err);
-    return { success: false, creditResetOffset: 0, rawCredit: 0 };
+    return {
+      success: false,
+      reinstated: false,
+      blockedByDebt: false,
+      creditResetOffset: 0,
+      rawCredit: 0,
+    };
   }
 }
 
@@ -18240,6 +19075,9 @@ export async function toggleEnrollmentSuspensionAction(
   status?: string;
   payerStatus?: string;
   enrollmentId?: number;
+  className?: string;
+  blockedByDebt?: boolean;
+  debtBreakdown?: SuspensionDebtBreakdown;
 }> {
   try {
     const session = await getAuthSession();
@@ -18390,13 +19228,49 @@ export async function toggleEnrollmentSuspensionAction(
         referenceDate: new Date(),
       });
 
+      if (res.blockedByDebt) {
+        return {
+          success: false,
+          error: true,
+          blockedByDebt: true,
+          debtBreakdown: res.debtBreakdown,
+          className: enrollment.class.name,
+          status: "SUSPENDED",
+          payerStatus: oldPayerStatus,
+          enrollmentId,
+          message:
+            res.message ||
+            `Groupe "${enrollment.class.name}" : réactivation bloquée, dettes antérieures à régler d'abord / لا يمكن إلغاء التعليق لوجود ديون قديمة يجب تسويتها أولاً`,
+        };
+      }
+
+      if (!res.success) {
+        return {
+          success: false,
+          error: true,
+          status: oldStatus,
+          payerStatus: oldPayerStatus,
+          enrollmentId,
+          className: enrollment.class.name,
+          message:
+            res.message ||
+            "Erreur lors de la réactivation / حدث خطأ أثناء إعادة تفعيل التلميذ",
+        };
+      }
+
       return {
         success: true,
         error: false,
-        message: `Groupe "${enrollment.class.name}" : réinscrit avec succès. Dettes antérieures effacées et crédit réinitialisé / تم إعادة التلميذ وتصفير الديون بنجاح`,
+        message: `Groupe "${enrollment.class.name}" : réinscrit avec succès${
+          res.debtBreakdown?.forgivableTrailingAbsenceCount
+            ? ` (${res.debtBreakdown.forgivableTrailingAbsenceCount} absence(s) de suspension effacée(s))`
+            : ""
+        } / تم إعادة التلميذ للحالة العادية بنجاح`,
         status: "ACTIVE",
         payerStatus: oldPayerStatus === "SUSPENDED" ? "NORMAL" : oldPayerStatus,
         enrollmentId,
+        className: enrollment.class.name,
+        debtBreakdown: res.debtBreakdown,
       };
     }
   } catch (err: any) {

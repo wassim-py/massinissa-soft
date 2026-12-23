@@ -20,7 +20,12 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { formatVoucherDisplay } from "@/lib/voucherUtils";
 import { formatDZD } from "@/lib/algiersDate";
-import { computeStudentSessionFee, formatDiscountBadgeLabel } from "@/lib/studentBilling";
+import {
+  computeStudentSessionFee,
+  formatDiscountBadgeLabel,
+  formatSuspensionDebtToastMessage,
+  type SuspensionDebtBreakdown,
+} from "@/lib/studentBilling";
 import { CheckCircle2, AlertCircle, Info, Printer, Tag } from "lucide-react";
 
 interface ExtendedStudent extends Student {
@@ -183,6 +188,14 @@ const PaymentForm = ({
     paidGroupsCount: 0,
   });
 
+  const [suspensionInfo, setSuspensionInfo] = useState<{
+    enrollmentStatus: string;
+    debtBreakdown: SuspensionDebtBreakdown | null;
+  }>({
+    enrollmentStatus: "ACTIVE",
+    debtBreakdown: null,
+  });
+
   // Check inscription fee exemption (3-group rule) automatically
   useEffect(() => {
     if (type !== "create" || !student?.id || !classData?.id) return;
@@ -211,6 +224,12 @@ const PaymentForm = ({
             } else {
               setSiblingDiscountPct(0);
             }
+          }
+          if ((res as any).enrollmentStatus !== undefined) {
+            setSuspensionInfo({
+              enrollmentStatus: (res as any).enrollmentStatus || "ACTIVE",
+              debtBreakdown: (res as any).suspensionDebtBreakdown ?? null,
+            });
           }
           const fee = res.configuredInscriptionFee || 0;
           setConfiguredFee(fee);
@@ -328,6 +347,36 @@ const PaymentForm = ({
 
       if (res.success && res.bundle) {
         toast.success(res.message);
+        const alert = (res as any).suspensionAlert as
+          | {
+              reinstated: boolean;
+              blocked: boolean;
+              className: string;
+              studentName: string;
+              debtBreakdown: SuspensionDebtBreakdown;
+            }
+          | undefined;
+        if (alert?.debtBreakdown) {
+          const lang = (locale === "ar" ? "ar" : "fr") as "ar" | "fr";
+          if (alert.blocked) {
+            toast.warning(
+              formatSuspensionDebtToastMessage(alert.debtBreakdown, {
+                locale: lang,
+                className: classData.name,
+                blocked: true,
+                remainingAfterPartialPayment: true,
+              }),
+              { autoClose: 10000, style: { whiteSpace: "pre-line" } }
+            );
+          } else if (alert.reinstated && alert.debtBreakdown.hasUnsettledDebt) {
+            toast.info(
+              locale === "ar"
+                ? `تمت تسوية الدين القديم وتفعيل التلميذ (${classData.name}) في الحالة العادية تلقائياً.`
+                : `Dette antérieure réglée : l'élève (${classData.name}) est maintenant réactivé en statut Normal.`,
+              { autoClose: 8000 }
+            );
+          }
+        }
         setIssuedBundle(res.bundle);
         onSuccess?.(res.bundle);
         startTransition(() => {
@@ -559,6 +608,148 @@ const PaymentForm = ({
           </p>
         </div>
       </div>
+
+      {/* Suspended Student Old Debt Settlement Banner */}
+      {suspensionInfo.enrollmentStatus === "SUSPENDED" &&
+        suspensionInfo.debtBreakdown &&
+        (suspensionInfo.debtBreakdown.hasUnsettledDebt ||
+          suspensionInfo.debtBreakdown.paidContinuedAbsenceLessons.length > 0) && (
+          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-950 space-y-2">
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                {locale === "ar"
+                  ? "تلميذ معلّق — تفاصيل الدين القديم قبل التفعيل:"
+                  : "Élève suspendu — détail de la dette avant réactivation :"}
+              </span>
+            </p>
+            <div className="space-y-1 text-[11px] leading-relaxed">
+              {suspensionInfo.debtBreakdown.isFormation &&
+                suspensionInfo.debtBreakdown.formationRemainingDzd > 0 && (
+                  <p>
+                    •{" "}
+                    {locale === "ar"
+                      ? `باقي مستحقات التكوين: ${formatDZD(suspensionInfo.debtBreakdown.formationRemainingDzd, "ar")}`
+                      : `Solde formation restant : ${formatDZD(suspensionInfo.debtBreakdown.formationRemainingDzd, "fr")}`}
+                  </p>
+                )}
+              {!suspensionInfo.debtBreakdown.isFormation &&
+                suspensionInfo.debtBreakdown.debtSessions > 0 && (
+                  <p className="font-semibold">
+                    •{" "}
+                    {locale === "ar"
+                      ? `إجمالي الدين: ${suspensionInfo.debtBreakdown.debtSessions} حصة (${formatDZD(suspensionInfo.debtBreakdown.debtAmountDzd, "ar")})`
+                      : `Dette totale : ${suspensionInfo.debtBreakdown.debtSessions} séance(s) (${formatDZD(suspensionInfo.debtBreakdown.debtAmountDzd, "fr")})`}
+                  </p>
+                )}
+              {suspensionInfo.debtBreakdown.unpaidPresentLessons.length +
+                suspensionInfo.debtBreakdown.unpaidExtraCatchUpCount >
+                0 && (
+                <p>
+                  •{" "}
+                  {locale === "ar"
+                    ? `حضور غير مدفوع: ${suspensionInfo.debtBreakdown.unpaidPresentLessons.length + suspensionInfo.debtBreakdown.unpaidExtraCatchUpCount}`
+                    : `Séances présentes impayées : ${suspensionInfo.debtBreakdown.unpaidPresentLessons.length + suspensionInfo.debtBreakdown.unpaidExtraCatchUpCount}`}
+                  {suspensionInfo.debtBreakdown.unpaidPresentLessons.length > 0 &&
+                    ` (${suspensionInfo.debtBreakdown.unpaidPresentLessons
+                      .slice(0, 6)
+                      .map((l) => l.dateFormatted)
+                      .join(", ")})`}
+                </p>
+              )}
+              {suspensionInfo.debtBreakdown.unpaidContinuedAbsenceLessons.length > 0 && (
+                <p>
+                  •{" "}
+                  {locale === "ar"
+                    ? `غيابات متتالية غير مدفوعة: ${suspensionInfo.debtBreakdown.unpaidContinuedAbsenceLessons.length}`
+                    : `Absences continues impayées : ${suspensionInfo.debtBreakdown.unpaidContinuedAbsenceLessons.length}`}
+                </p>
+              )}
+              {suspensionInfo.debtBreakdown.paidContinuedAbsenceLessons.length > 0 && (
+                <p className="text-amber-900">
+                  •{" "}
+                  {locale === "ar"
+                    ? `غيابات متتالية مدفوعة (من رصيد سابق): ${suspensionInfo.debtBreakdown.paidContinuedAbsenceLessons.length}`
+                    : `Absences continues payées (cycle précédent) : ${suspensionInfo.debtBreakdown.paidContinuedAbsenceLessons.length}`}
+                </p>
+              )}
+            </div>
+            {suspensionInfo.debtBreakdown.hasUnsettledDebt && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const amt = suspensionInfo.debtBreakdown!.isFormation
+                      ? suspensionInfo.debtBreakdown!.formationRemainingDzd
+                      : suspensionInfo.debtBreakdown!.debtAmountDzd;
+                    setIsTuitionChecked(true);
+                    setTuitionAmount(amt);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold text-[11px] hover:bg-rose-700 transition-colors cursor-pointer"
+                >
+                  {locale === "ar"
+                    ? `تسوية الدين فقط (${formatDZD(
+                        suspensionInfo.debtBreakdown.isFormation
+                          ? suspensionInfo.debtBreakdown.formationRemainingDzd
+                          : suspensionInfo.debtBreakdown.debtAmountDzd,
+                        "ar"
+                      )})`
+                    : `Régler la dette seule (${formatDZD(
+                        suspensionInfo.debtBreakdown.isFormation
+                          ? suspensionInfo.debtBreakdown.formationRemainingDzd
+                          : suspensionInfo.debtBreakdown.debtAmountDzd,
+                        "fr"
+                      )})`}
+                </button>
+                {!isFormation && feeCalc.studentCycleFee > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsTuitionChecked(true);
+                        setTuitionAmount(
+                          Math.round(
+                            suspensionInfo.debtBreakdown!.debtAmountDzd +
+                              feeCalc.studentCycleFee
+                          )
+                        );
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-900 font-bold text-[11px] hover:bg-rose-100 transition-colors cursor-pointer"
+                    >
+                      {locale === "ar"
+                        ? `الدين + دورة (${formatDZD(
+                            Math.round(
+                              suspensionInfo.debtBreakdown.debtAmountDzd +
+                                feeCalc.studentCycleFee
+                            ),
+                            "ar"
+                          )})`
+                        : `Dette + 1 cycle (${formatDZD(
+                            Math.round(
+                              suspensionInfo.debtBreakdown.debtAmountDzd +
+                                feeCalc.studentCycleFee
+                            ),
+                            "fr"
+                          )})`}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsTuitionChecked(true);
+                        setTuitionAmount(feeCalc.studentCycleFee);
+                      }}
+                      className="px-2.5 py-1 rounded-lg bg-white border border-border text-gray-800 font-semibold text-[11px] hover:bg-gray-100 transition-colors cursor-pointer"
+                    >
+                      {locale === "ar"
+                        ? `دورة واحدة (${formatDZD(feeCalc.studentCycleFee, "ar")})`
+                        : `1 cycle (${formatDZD(feeCalc.studentCycleFee, "fr")})`}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Partial Payment Remainder Banner */}
       {amountOwedByStudent !== undefined && amountOwedByStudent > 0 && (

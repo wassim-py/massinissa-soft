@@ -21,6 +21,7 @@ import {
   computeStudentSessionFee,
   computeStudentConsumedSessions,
   computeStudentCreditAndSessions,
+  computeSuspensionDebtBreakdown,
   computePostRevisionEnrollmentGapInfo,
   resolvePayerCredit,
   computeEnrollmentInscriptionStatus,
@@ -712,6 +713,14 @@ export default function StudentPaymentDetails({
       enrolledAt: enr.enrolledAt,
     });
 
+    const applicableAttsForClass = allStudentAttsInClass.filter((att: any) => {
+      if (att.isRevisionVisitor) return true;
+      if (!isLessonApplicableToEnrollment({ ...att.lesson, hasExplicitAttendance: att.status === "PRESENT", status: att.status }, c.id, { ...enr, student } as any)) {
+        return false;
+      }
+      return true;
+    });
+
     const creditMetrics = computeStudentCreditAndSessions({
       pricePerCycle: isFormation ? formationLevelPrice : Number(c?.pricePerCycle || 0),
       isFormation,
@@ -728,18 +737,44 @@ export default function StudentPaymentDetails({
       transfersIn: enr.transfersTo,
       transfersOut: enr.transfersFrom,
       creditResetOffset: (enr as any).creditResetOffset,
-      attendances: allStudentAttsInClass.filter((att: any) => {
-        if (att.isRevisionVisitor) return true;
-        if (!isLessonApplicableToEnrollment({ ...att.lesson, hasExplicitAttendance: att.status === "PRESENT", status: att.status }, c.id, { ...enr, student } as any)) {
-          return false;
-        }
-        return true;
-      }),
+      attendances: applicableAttsForClass,
       catchUps: classCatchUps,
       lessons: (c as any).lessons,
       enrolledAt: enr.enrolledAt,
       enrollmentStatus: enr.status,
     });
+
+    const suspensionDebtBreakdown =
+      enr.status === "SUSPENDED"
+        ? computeSuspensionDebtBreakdown({
+            pricePerCycle: isFormation ? formationLevelPrice : Number(c?.pricePerCycle || 0),
+            isFormation,
+            payerStatus: enrPayerStatus,
+            discountType: enrDiscountType,
+            discountValue: enrDiscountValue,
+            payerHistory: (enr as any).payerHistory,
+            siblingDiscountPercentage: enrSiblingDiscountPct,
+            isSiblingWaived: enrIsSiblingWaived100,
+            isPayerActiveAndPaid: enrPayerActiveAndPaid,
+            payerRemainingCredit: enrIsSiblingWaived100 ? enrPayerRemainingCredit : undefined,
+            teacherPercentage,
+            tuitionVouchers,
+            transfersIn: enr.transfersTo,
+            transfersOut: enr.transfersFrom,
+            creditResetOffset: (enr as any).creditResetOffset,
+            attendances: applicableAttsForClass,
+            catchUps: classCatchUps,
+            lessons: (c as any).lessons,
+            enrolledAt: enr.enrolledAt,
+            enrollmentStatus: enr.status,
+            ...(isFormation
+              ? {
+                  totalPaidFormation,
+                  effectiveFormationLevelPrice: effectiveFormationLevelPrice,
+                }
+              : {}),
+          })
+        : null;
 
     const purchasedSessions = creditMetrics.purchasedSessions;
     const transferredOut = creditMetrics.transferredOut;
@@ -876,6 +911,7 @@ export default function StudentPaymentDetails({
       attendedSessions,
       sameTeacherHeldSessions: creditMetrics.sameTeacherHeldSessions,
       revisionGapInfo,
+      suspensionDebtBreakdown,
       netSessions,
       unconsumedInCycle,
       netRefundableSessions,
@@ -1662,6 +1698,8 @@ export default function StudentPaymentDetails({
                               ? (locale === "ar" ? "معفى" : "Exonéré")
                               : cm.isSiblingWaived
                               ? (locale === "ar" ? "معفى (أخ دافع)" : "Exonéré (Fratrie)")
+                              : isSuspended && cm.suspensionDebtBreakdown
+                              ? cm.suspensionDebtBreakdown.netSessionsAfterClearance
                               : cm.netSessions}
                           </span>
                           {((cm.enrollment as any).payerStatus === "SCHOOL_FEES_ONLY" || cm.isSchoolFeesOnly) && (
@@ -1805,7 +1843,43 @@ export default function StudentPaymentDetails({
                           )}
                         </div>
 
-                        {cm.netSessions < 0 && (cm.enrollment as any).payerStatus !== "NON_PAYER" && !cm.isSiblingWaived && (
+                        {isSuspended && cm.suspensionDebtBreakdown?.hasUnsettledDebt ? (
+                          <div className="w-full pt-1.5 mt-1 border-t border-rose-200 flex flex-col gap-0.5 text-rose-800 font-bold text-[11px]">
+                            <div className="flex items-center justify-between">
+                              <span>
+                                {locale === "ar"
+                                  ? `دين قديم مستحق قبل التفعيل (${cm.suspensionDebtBreakdown.debtSessions} حصة):`
+                                  : `Dette ancienne à régler (${cm.suspensionDebtBreakdown.debtSessions} séa.) :`}
+                              </span>
+                              <span className="font-mono">
+                                {cm.suspensionDebtBreakdown.debtAmountDzd.toLocaleString()} DZD
+                              </span>
+                            </div>
+                            <div className="text-[10px] font-medium text-rose-700 flex flex-wrap gap-x-2">
+                              {cm.suspensionDebtBreakdown.unpaidPresentLessons.length + cm.suspensionDebtBreakdown.unpaidExtraCatchUpCount > 0 && (
+                                <span>
+                                  {locale === "ar"
+                                    ? `• حضور غير مدفوع: ${cm.suspensionDebtBreakdown.unpaidPresentLessons.length + cm.suspensionDebtBreakdown.unpaidExtraCatchUpCount}`
+                                    : `• Présentes impayées : ${cm.suspensionDebtBreakdown.unpaidPresentLessons.length + cm.suspensionDebtBreakdown.unpaidExtraCatchUpCount}`}
+                                </span>
+                              )}
+                              {cm.suspensionDebtBreakdown.unpaidContinuedAbsenceLessons.length > 0 && (
+                                <span>
+                                  {locale === "ar"
+                                    ? `• غيابات متتالية غير مدفوعة: ${cm.suspensionDebtBreakdown.unpaidContinuedAbsenceLessons.length}`
+                                    : `• Abs. continues impayées : ${cm.suspensionDebtBreakdown.unpaidContinuedAbsenceLessons.length}`}
+                                </span>
+                              )}
+                              {cm.suspensionDebtBreakdown.paidContinuedAbsenceLessons.length > 0 && (
+                                <span className="text-amber-800">
+                                  {locale === "ar"
+                                    ? `• غيابات متتالية مدفوعة: ${cm.suspensionDebtBreakdown.paidContinuedAbsenceLessons.length}`
+                                    : `• Abs. continues payées : ${cm.suspensionDebtBreakdown.paidContinuedAbsenceLessons.length}`}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : !isSuspended && cm.netSessions < 0 && (cm.enrollment as any).payerStatus !== "NON_PAYER" && !cm.isSiblingWaived && (
                           <div className="w-full pt-1.5 mt-1 border-t border-border/60 flex items-center justify-between text-danger font-bold text-[11px]">
                             <span>
                               {locale === "ar"

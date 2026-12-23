@@ -11,11 +11,13 @@ import {
 import {
   computeStudentSessionFee,
   formatDiscountBadgeLabel,
+  formatSuspensionDebtToastMessage,
   DiscountType,
 } from "@/lib/studentBilling";
 import { executeWithRetry } from "@/lib/retryUtils";
 import { toast } from "react-toastify";
 import { useTranslations, useLocale } from "next-intl";
+import { useRouter } from "@/i18n/navigation";
 import {
   Check,
   Loader2,
@@ -67,6 +69,7 @@ export default function StudentPayerStatusControl({
 }: StudentPayerStatusControlProps) {
   const t = useTranslations("studentProfile");
   const locale = (useLocale() === "ar" ? "ar" : "fr") as "fr" | "ar";
+  const router = useRouter();
   const [isPending, startTransition] = useTransition();
 
   // Selected group state (default to first enrolled group)
@@ -406,7 +409,37 @@ export default function StudentPayerStatusControl({
             if (res.payerStatus) {
               setPayerStatusMap((prev) => ({ ...prev, [enrollmentId]: res.payerStatus! }));
             }
+            if (
+              res.debtBreakdown &&
+              res.debtBreakdown.paidContinuedAbsenceLessons?.length > 0
+            ) {
+              toast.info(
+                formatSuspensionDebtToastMessage(res.debtBreakdown, {
+                  locale,
+                  className: res.className || modalState.className,
+                  blocked: false,
+                }),
+                {
+                  autoClose: 9000,
+                  style: { whiteSpace: "pre-line" },
+                }
+              );
+            }
           }
+          router.refresh();
+        } else if (res.blockedByDebt && res.debtBreakdown) {
+          setEnrollmentStatusMap((prev) => ({ ...prev, [enrollmentId]: "SUSPENDED" }));
+          toast.warning(
+            formatSuspensionDebtToastMessage(res.debtBreakdown, {
+              locale,
+              className: res.className || modalState.className,
+              blocked: true,
+            }),
+            {
+              autoClose: 10000,
+              style: { whiteSpace: "pre-line" },
+            }
+          );
         } else {
           toast.error(res.message);
         }
@@ -1069,7 +1102,7 @@ export default function StudentPayerStatusControl({
               >
                 {modalState.target === "SUSPENDED"
                   ? locale === "ar" ? "تأكيد التعليق" : "Confirmer la suspension"
-                  : locale === "ar" ? "تأكيد الإعادة (تصفير الديون)" : "Confirmer la réinscription"}
+                  : locale === "ar" ? "التحقق وتأكيد الإعادة" : "Vérifier et réactiver"}
               </Button>
             </div>
           </div>

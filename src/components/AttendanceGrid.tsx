@@ -10,6 +10,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { Search, X, Check, FileText, RotateCcw, Loader2, Users, UserCheck, UserPlus, Clock } from "lucide-react";
 import { markSingleAttendanceAction, deleteSingleAttendanceAction, enrollStudentInClassAction } from "@/lib/actions";
+import { formatSuspensionDebtToastMessage } from "@/lib/studentBilling";
 import { notifyAttendanceChanged } from "@/lib/attendanceEvents";
 import { toast } from "react-toastify";
 import { Badge } from "@/components/ui/Badge";
@@ -327,6 +328,25 @@ const AttendanceGrid = ({
         setShowJustificationField(currentStatus === "NOT_DEFINED");
     };
 
+    const showSuspensionAlerts = (alerts?: Array<{ studentName: string; className: string; blocked: boolean; debtBreakdown: any }>) => {
+        if (!alerts || alerts.length === 0) return;
+        const lang = (locale === "ar" ? "ar" : "fr") as "ar" | "fr";
+        for (const alert of alerts) {
+            if (!alert?.debtBreakdown) continue;
+            const msg = formatSuspensionDebtToastMessage(alert.debtBreakdown, {
+                locale: lang,
+                className: alert.className || className,
+                studentName: alert.studentName,
+                blocked: alert.blocked,
+            });
+            if (alert.blocked) {
+                toast.warning(msg, { autoClose: 10000, style: { whiteSpace: "pre-line" } });
+            } else {
+                toast.info(msg, { autoClose: 9000, style: { whiteSpace: "pre-line" } });
+            }
+        }
+    };
+
     const handleSelectStatus = async (status: "PRESENT" | "ABSENT" | "RESET") => {
         if (!activePopup) return;
         const { studentId, lessonKey, lessonId } = activePopup;
@@ -350,9 +370,14 @@ const AttendanceGrid = ({
                 });
                 if (!res.success) {
                     setLocalAttendanceMap(prevMap);
-                    toast.error(res.message);
+                    if ((res as any).blockedByDebt && (res as any).suspensionAlerts?.length) {
+                        showSuspensionAlerts((res as any).suspensionAlerts);
+                    } else {
+                        toast.error(res.message);
+                    }
                 } else {
                     toast.success(res.message);
+                    showSuspensionAlerts((res as any).suspensionAlerts);
                     notifyAttendanceChanged({ lessonId, source: "attendance-grid" });
                     router.refresh();
                 }
@@ -379,9 +404,14 @@ const AttendanceGrid = ({
                 });
                 if (!res.success) {
                     setLocalAttendanceMap(prevMap);
-                    toast.error(res.message);
+                    if ((res as any).blockedByDebt && (res as any).suspensionAlerts?.length) {
+                        showSuspensionAlerts((res as any).suspensionAlerts);
+                    } else {
+                        toast.error(res.message);
+                    }
                 } else {
                     toast.success(res.message);
+                    showSuspensionAlerts((res as any).suspensionAlerts);
                     notifyAttendanceChanged({ lessonId, source: "attendance-grid" });
                     router.refresh();
                 }
@@ -436,6 +466,7 @@ const AttendanceGrid = ({
                     toast.error(res.message);
                 } else {
                     toast.success(res.message);
+                    showSuspensionAlerts((res as any).suspensionAlerts);
                     notifyAttendanceChanged({ lessonId: activePopup.lessonId, source: "attendance-grid" });
                     router.refresh();
                 }
@@ -478,6 +509,7 @@ const AttendanceGrid = ({
                 toast.error(res.message);
             } else {
                 toast.success(res.message);
+                showSuspensionAlerts((res as any).suspensionAlerts);
                 notifyAttendanceChanged({ lessonId: activePopup.lessonId, source: "attendance-grid" });
                 router.refresh();
                 setActivePopup(null);
@@ -555,9 +587,33 @@ const AttendanceGrid = ({
             });
             if (res.success) {
                 toast.success(res.message);
+                if (
+                    res.debtBreakdown &&
+                    res.debtBreakdown.paidContinuedAbsenceLessons?.length > 0
+                ) {
+                    toast.info(
+                        formatSuspensionDebtToastMessage(res.debtBreakdown, {
+                            locale: locale === "ar" ? "ar" : "fr",
+                            className: res.className || className,
+                            studentName: enrollVisitorModal.studentName,
+                            blocked: false,
+                        }),
+                        { autoClose: 9000, style: { whiteSpace: "pre-line" } }
+                    );
+                }
                 setEnrollVisitorModal(null);
                 setActiveTab("group");
                 router.refresh();
+            } else if (res.blockedByDebt && res.debtBreakdown) {
+                toast.warning(
+                    formatSuspensionDebtToastMessage(res.debtBreakdown, {
+                        locale: locale === "ar" ? "ar" : "fr",
+                        className: res.className || className,
+                        studentName: enrollVisitorModal.studentName,
+                        blocked: true,
+                    }),
+                    { autoClose: 10000, style: { whiteSpace: "pre-line" } }
+                );
             } else {
                 toast.error(res.message);
             }

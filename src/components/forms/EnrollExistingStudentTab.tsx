@@ -5,6 +5,7 @@ import Image from "next/image";
 import { toast } from "react-toastify";
 import { useTranslations, useLocale } from "next-intl";
 import { searchStudentsForEnrollmentAction, enrollStudentInClassAction, transferEnrollmentCredit } from "@/lib/actions";
+import { formatSuspensionDebtToastMessage } from "@/lib/studentBilling";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { Search, X, UserCheck, CreditCard, ArrowRightLeft, Loader2 } from "lucide-react";
@@ -110,11 +111,41 @@ export default function EnrollExistingStudentTab({
 
         if (res.success) {
           toast.success(res.message);
+          if (
+            res.debtBreakdown &&
+            res.debtBreakdown.paidContinuedAbsenceLessons?.length > 0
+          ) {
+            toast.info(
+              formatSuspensionDebtToastMessage(res.debtBreakdown, {
+                locale: locale === "ar" ? "ar" : "fr",
+                className: res.className || className,
+                studentName: student.name,
+                blocked: false,
+              }),
+              {
+                autoClose: 9000,
+                style: { whiteSpace: "pre-line" },
+              }
+            );
+          }
           if (andPay && onEnrollAndPay) {
             onEnrollAndPay(res.student || student);
           } else if (onSuccess) {
             onSuccess(res.student || student);
           }
+        } else if (res.blockedByDebt && res.debtBreakdown) {
+          toast.warning(
+            formatSuspensionDebtToastMessage(res.debtBreakdown, {
+              locale: locale === "ar" ? "ar" : "fr",
+              className: res.className || className,
+              studentName: student.name,
+              blocked: true,
+            }),
+            {
+              autoClose: 10000,
+              style: { whiteSpace: "pre-line" },
+            }
+          );
         } else {
           toast.error(res.message);
         }

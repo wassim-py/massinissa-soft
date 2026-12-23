@@ -12,6 +12,7 @@ import {
   buildPaidSessionSlotSchedule,
   computeStudentSessionFee,
   resolvePayerPeriodAtDate,
+  parseCreditResetEventsFromAuditLogs,
   PaidSessionSlotSchedule,
 } from "./studentBilling";
 
@@ -808,28 +809,77 @@ export async function calculateTeachersPayrollBatch(
   ]);
 
   const allFormationClassIds = allFormationClasses.map((fc) => fc.id);
-  const [allFormationLessons, allFormationVouchers] =
+  const resetEnrollmentIds = classHistoryTuple
+    ? Array.from(
+        new Set(
+          classHistoryTuple[3].flatMap((c) =>
+            (c.enrollments || [])
+              .filter((e: any) => Number(e.creditResetOffset || 0) > 0 && e.id != null)
+              .map((e: any) => String(e.id))
+          )
+        )
+      )
+    : [];
+
+  const [allFormationLessons, allFormationVouchers, allReinstateAuditLogs] = await Promise.all([
     allFormationClassIds.length > 0
-      ? await Promise.all([
-          prisma.lesson.findMany({
-            where: { classId: { in: allFormationClassIds } },
-            select: { id: true, classId: true, startsAt: true, isTeacherAbsent: true, isFree: true },
-            orderBy: { startsAt: "asc" },
-          }),
-          prisma.voucher.findMany({
-            where: {
-              classId: { in: allFormationClassIds },
-              paymentType: "FORMATION",
-              isVoided: false,
-              isRefund: false,
-              status: { not: "REFUNDED" },
-              issuedAt: { lte: maxEndDate },
-            },
-            include: { refunds: true },
-            orderBy: { issuedAt: "asc" },
-          }),
-        ])
-      : [[], []];
+      ? prisma.lesson.findMany({
+          where: { classId: { in: allFormationClassIds } },
+          select: { id: true, classId: true, startsAt: true, isTeacherAbsent: true, isFree: true },
+          orderBy: { startsAt: "asc" },
+        })
+      : Promise.resolve([]),
+    allFormationClassIds.length > 0
+      ? prisma.voucher.findMany({
+          where: {
+            classId: { in: allFormationClassIds },
+            paymentType: "FORMATION",
+            isVoided: false,
+            isRefund: false,
+            status: { not: "REFUNDED" },
+            issuedAt: { lte: maxEndDate },
+          },
+          include: { refunds: true },
+          orderBy: { issuedAt: "asc" },
+        })
+      : Promise.resolve([]),
+    resetEnrollmentIds.length > 0
+      ? prisma.auditLog.findMany({
+          where: {
+            entityType: "ENROLLMENT",
+            action: "REINSTATE_ENROLLMENT",
+            entityId: { in: resetEnrollmentIds },
+          },
+          select: {
+            id: true,
+            entityId: true,
+            action: true,
+            oldValue: true,
+            newValue: true,
+            timestamp: true,
+          },
+          orderBy: [{ timestamp: "asc" }, { id: "asc" }],
+        })
+      : Promise.resolve([]),
+  ]);
+
+  type ReinstateAuditLogRow = {
+    id: number;
+    entityId: string;
+    action: string;
+    oldValue: string | null;
+    newValue: string | null;
+    timestamp: Date;
+  };
+  const reinstateLogsByEnrollmentId = new Map<string, ReinstateAuditLogRow[]>();
+  for (const log of allReinstateAuditLogs) {
+    let list = reinstateLogsByEnrollmentId.get(log.entityId);
+    if (!list) {
+      list = [];
+      reinstateLogsByEnrollmentId.set(log.entityId, list);
+    }
+    list.push(log);
+  }
 
   // Index global class history & formation records by classId once for fast per-item slicing
   const globalLessonByIdMap = new Map<number, any>();
@@ -870,6 +920,16 @@ export async function calculateTeachersPayrollBatch(
     }
 
     for (const c of allClasses) {
+      if (reinstateLogsByEnrollmentId.size > 0 && Array.isArray(c.enrollments)) {
+        for (const enr of c.enrollments as any[]) {
+          if (Number(enr.creditResetOffset || 0) > 0 && enr.id != null) {
+            const logs = reinstateLogsByEnrollmentId.get(String(enr.id));
+            if (logs && logs.length > 0) {
+              enr.creditResetEvents = parseCreditResetEventsFromAuditLogs(logs);
+            }
+          }
+        }
+      }
       globalClassByIdMap.set(c.id, c);
     }
 
@@ -1172,6 +1232,7 @@ export async function computeTeacherPayrollFromData(params: {
     for (const sid of studentIds) {
       const enrollment = enrolledStudents.find((e: any) => e.studentId === sid);
       const creditResetOffset = Number(enrollment?.creditResetOffset || 0);
+      const creditResetEvents = enrollment?.creditResetEvents || null;
       const payerHistory = enrollment?.payerHistory || null;
 
       const resolveSlotWeight = (
@@ -1244,6 +1305,7 @@ export async function computeTeacherPayrollFromData(params: {
         catchUps: studentCatchUps,
         referenceDate: endDate,
         creditResetOffset,
+        creditResetEvents,
         postTransferStartAfter: transferInStartAtEnd ? new Date(transferInStartAtEnd) : null,
         payerHistory,
         enrolledAt: enrollment?.enrolledAt,
@@ -1336,6 +1398,7 @@ export async function computeTeacherPayrollFromData(params: {
           ),
           referenceDate: startDate,
           creditResetOffset,
+          creditResetEvents,
           postTransferStartAfter: transferInStartAtStart ? new Date(transferInStartAtStart) : null,
           payerHistory,
           enrolledAt: enrollment?.enrolledAt,

@@ -737,6 +737,92 @@ export function computePostRevisionEnrollmentGapInfo({
   };
 }
 
+export interface CreditResetEvent {
+  /** Timestamp when the reinstatement/debt clearance occurred (lessons strictly before its Africa/Algiers calendar day were cleared). */
+  resetAt: Date | string;
+  /** Number of unpaid past sessions cleared by this reinstatement event. */
+  clearedCount: number;
+}
+
+/**
+ * Pure O(1) Africa/Algiers calendar date formatter ("YYYY-MM-DD").
+ * Algeria is strictly UTC+1 year-round with no DST.
+ */
+function toAlgiersDateString(dateInput: Date | string): string | null {
+  const d = new Date(dateInput);
+  if (isNaN(d.getTime())) return null;
+  const shifted = new Date(d.getTime() + 3600000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+/**
+ * Parses `REINSTATE_ENROLLMENT` AuditLog entries into chronological `CreditResetEvent` records.
+ * Extracts the exact cleared-debt count from `oldValue` (`priorCredit:-N`) or falls back to
+ * the positive delta of `creditResetOffset` in `newValue`.
+ */
+export function parseCreditResetEventsFromAuditLogs(
+  logs?: Array<{
+    id?: number;
+    action?: string | null;
+    oldValue?: string | null;
+    newValue?: string | null;
+    timestamp?: Date | string | null;
+  }> | null
+): CreditResetEvent[] {
+  if (!Array.isArray(logs) || logs.length === 0) return [];
+
+  const sorted = [...logs]
+    .filter((l) => l && (!l.action || l.action === "REINSTATE_ENROLLMENT") && l.timestamp)
+    .sort((a, b) => {
+      const ta = new Date(a.timestamp!).getTime();
+      const tb = new Date(b.timestamp!).getTime();
+      if (ta !== tb) return ta - tb;
+      return Number(a.id || 0) - Number(b.id || 0);
+    });
+
+  const events: CreditResetEvent[] = [];
+  let prevOffset = 0;
+
+  for (const log of sorted) {
+    const oldVal = String(log.oldValue || "");
+    const newVal = String(log.newValue || "");
+    const priorMatch = oldVal.match(/priorCredit:(-?\d+)/);
+    const offsetMatch = newVal.match(/creditResetOffset:(-?\d+)/);
+
+    let clearedCount = 0;
+    if (priorMatch) {
+      const priorCredit = parseInt(priorMatch[1], 10);
+      if (Number.isFinite(priorCredit) && priorCredit < 0) {
+        clearedCount = Math.abs(priorCredit);
+      }
+    } else if (offsetMatch) {
+      const nextOffset = parseInt(offsetMatch[1], 10);
+      if (Number.isFinite(nextOffset) && nextOffset > prevOffset) {
+        clearedCount = nextOffset - prevOffset;
+      }
+    }
+
+    if (offsetMatch) {
+      const parsedNext = parseInt(offsetMatch[1], 10);
+      if (Number.isFinite(parsedNext)) {
+        prevOffset = parsedNext;
+      }
+    }
+
+    if (clearedCount > 0 && log.timestamp) {
+      events.push({
+        resetAt: log.timestamp,
+        clearedCount,
+      });
+    }
+  }
+
+  return events;
+}
+
 export interface StudentAttendanceHistoryItem {
   lessonId: number;
   startsAt: Date;
@@ -769,6 +855,7 @@ export function classifyStudentAttendanceHistory({
   catchUps = [],
   referenceDate = new Date(),
   creditResetOffset = 0,
+  creditResetEvents = null,
   postTransferStartAfter = null,
   payerHistory = null,
   enrolledAt = null,
@@ -785,6 +872,7 @@ export function classifyStudentAttendanceHistory({
   }>;
   referenceDate?: Date;
   creditResetOffset?: number;
+  creditResetEvents?: CreditResetEvent[] | null;
   postTransferStartAfter?: Date | string | null;
   payerHistory?: EnrollmentPayerHistoryEntry[] | null;
   enrolledAt?: Date | string | null;
@@ -908,37 +996,133 @@ export function classifyStudentAttendanceHistory({
 
   // Identify non-paid suspension absences cleared by debt clearance / creditResetOffset:
   // When an admin reinstates a student with debt clearance, creditResetOffset represents the count of
-  // past unexcused absences during the suspension period whose debt was effaced.
-  // Working backwards from the student's return presence (or the latest lesson if not yet returned),
-  // up to `creditResetOffset` unexcused absences that occurred after the student's first presence
-  // are identified as SUSPENDED_ABSENCE so that the teacher is not payable for them.
+  // past unexcused absences during the suspension period whose debt was effaced strictly prior to
+  // the reinstatement date (`lDayStr < refDayStr` in Africa/Algiers).
+  // Anchoring each clearance on its reinstatement event prevents later regular post-reinstatement
+  // absences from being misclassified as SUSPENDED_ABSENCE.
   const suspendedLessonIdSet = new Set<number>();
   if (creditResetOffset && creditResetOffset > 0) {
-    let scanStartIndex = sortedLessons.length - 1;
-    // If student returned after an absence gap, start scan immediately before the return presence
-    for (let i = sortedLessons.length - 1; i > Math.max(0, firstPresenceIndex); i--) {
-      if (presenceArray[i] && !presenceArray[i - 1]) {
-        scanStartIndex = i - 1;
-        break;
+    const totalBudget = Math.max(0, Math.floor(creditResetOffset));
+    let remainingBudget = totalBudget;
+
+    const validResetEvents = (creditResetEvents || [])
+      .map((ev) => ({
+        resetAtMs: new Date(ev.resetAt).getTime(),
+        cutoffDayStr: toAlgiersDateString(ev.resetAt),
+        clearedCount: Math.max(0, Math.floor(Number(ev.clearedCount || 0))),
+      }))
+      .filter((ev) => Number.isFinite(ev.resetAtMs) && ev.cutoffDayStr !== null && ev.clearedCount > 0)
+      .sort((a, b) => a.resetAtMs - b.resetAtMs);
+
+    let totalRecordedCleared = 0;
+
+    if (validResetEvents.length > 0) {
+      for (const ev of validResetEvents) {
+        totalRecordedCleared += ev.clearedCount;
+        let eventRemaining = Math.min(remainingBudget, ev.clearedCount);
+        if (eventRemaining <= 0) continue;
+
+        let scanStartIndex = -1;
+        for (let i = sortedLessons.length - 1; i >= 0; i--) {
+          const lDayStr = toAlgiersDateString(sortedLessons[i].startsAt);
+          if (lDayStr !== null && lDayStr < ev.cutoffDayStr!) {
+            scanStartIndex = i;
+            break;
+          }
+        }
+
+        for (let i = scanStartIndex; i >= 0 && eventRemaining > 0; i--) {
+          const l = sortedLessons[i];
+          if (l.isTeacherAbsent) continue;
+          if (suspendedLessonIdSet.has(l.id)) continue;
+          const rawStatus = attendanceMap.get(l.id);
+          const hasCatchUp = catchUpSet.has(l.id);
+          const isPresent = rawStatus === "PRESENT" || hasCatchUp;
+          const isPostTransfer =
+            transferStartThresholdMs !== null &&
+            new Date(l.startsAt).getTime() >= transferStartThresholdMs;
+
+          if ((firstPresenceIndex !== -1 && i > firstPresenceIndex) || isPostTransfer) {
+            if (!isPresent && rawStatus === "ABSENT") {
+              suspendedLessonIdSet.add(l.id);
+              eventRemaining--;
+              remainingBudget--;
+            }
+          }
+        }
       }
     }
 
-    let remaining = creditResetOffset;
-    for (let i = scanStartIndex; i >= 0 && remaining > 0; i--) {
-      const l = sortedLessons[i];
-      if (l.isTeacherAbsent) continue;
-      const rawStatus = attendanceMap.get(l.id);
-      const hasCatchUp = catchUpSet.has(l.id);
-      const isPresent = rawStatus === "PRESENT" || hasCatchUp;
-      const isPostTransfer =
-        transferStartThresholdMs !== null &&
-        new Date(l.startsAt).getTime() >= transferStartThresholdMs;
+    // Fallback heuristic only when creditResetEvents is absent or does not cover the full offset.
+    // When audit events already account for the full creditResetOffset, never leak remaining budget
+    // (e.g. an unpaid PRESENT debt cleared prior to reinstatement) onto future post-reinstatement absences.
+    const unrecordedOffset = Math.min(
+      remainingBudget,
+      Math.max(0, totalBudget - totalRecordedCleared)
+    );
 
-      // Only evaluate lessons on or after first presence (or post-transfer start)
-      if ((firstPresenceIndex !== -1 && i > firstPresenceIndex) || isPostTransfer) {
-        if (!isPresent && rawStatus === "ABSENT") {
-          suspendedLessonIdSet.add(l.id);
-          remaining--;
+    if (unrecordedOffset > 0) {
+      let scanStartIndex = sortedLessons.length - 1;
+
+      const gapCandidates: Array<{ scanStart: number; gapLength: number }> = [];
+      const loopStart =
+        transferStartThresholdMs !== null ? 1 : Math.max(0, firstPresenceIndex) + 1;
+      for (let i = loopStart; i < sortedLessons.length; i++) {
+        if (!presenceArray[i]) continue;
+        let explicitAbsences = 0;
+        for (let j = i - 1; j >= 0 && !presenceArray[j]; j--) {
+          const lj = sortedLessons[j];
+          const isPostTransfer =
+            transferStartThresholdMs !== null &&
+            new Date(lj.startsAt).getTime() >= transferStartThresholdMs;
+          if (!((firstPresenceIndex !== -1 && j > firstPresenceIndex) || isPostTransfer)) {
+            break;
+          }
+          if (lj.isTeacherAbsent) continue;
+          if (suspendedLessonIdSet.has(lj.id)) continue;
+          if (attendanceMap.get(lj.id) === "ABSENT") {
+            explicitAbsences++;
+          }
+        }
+        if (explicitAbsences > 0) {
+          gapCandidates.push({ scanStart: i - 1, gapLength: explicitAbsences });
+        }
+      }
+
+      if (gapCandidates.length > 0) {
+        const suspensionThreshold = Math.min(4, unrecordedOffset);
+        const qualifyingGaps = gapCandidates.filter((g) => g.gapLength >= suspensionThreshold);
+        if (qualifyingGaps.length > 0) {
+          scanStartIndex = qualifyingGaps[qualifyingGaps.length - 1].scanStart;
+        } else {
+          let best = gapCandidates[0];
+          for (const g of gapCandidates) {
+            if (g.gapLength >= best.gapLength) {
+              best = g;
+            }
+          }
+          scanStartIndex = best.scanStart;
+        }
+      }
+
+      let remaining = unrecordedOffset;
+      for (let i = scanStartIndex; i >= 0 && remaining > 0; i--) {
+        const l = sortedLessons[i];
+        if (l.isTeacherAbsent) continue;
+        if (suspendedLessonIdSet.has(l.id)) continue;
+        const rawStatus = attendanceMap.get(l.id);
+        const hasCatchUp = catchUpSet.has(l.id);
+        const isPresent = rawStatus === "PRESENT" || hasCatchUp;
+        const isPostTransfer =
+          transferStartThresholdMs !== null &&
+          new Date(l.startsAt).getTime() >= transferStartThresholdMs;
+
+        // Only evaluate lessons on or after first presence (or post-transfer start)
+        if ((firstPresenceIndex !== -1 && i > firstPresenceIndex) || isPostTransfer) {
+          if (!isPresent && rawStatus === "ABSENT") {
+            suspendedLessonIdSet.add(l.id);
+            remaining--;
+          }
         }
       }
     }
@@ -1514,6 +1698,7 @@ export interface ComputeStudentCreditParams {
     fromEnrollment?: any;
   }> | number;
   creditResetOffset?: number | null;
+  creditResetEvents?: CreditResetEvent[] | null;
   attendances?: Array<{
     lessonId: number;
     status: string;
@@ -2691,6 +2876,7 @@ export function computeStudentCreditAndSessions({
   transfersIn = 0,
   transfersOut = 0,
   creditResetOffset = 0,
+  creditResetEvents = null,
   attendances = [],
   lessons,
   catchUps = [],
@@ -3013,6 +3199,7 @@ export function computeStudentCreditAndSessions({
           attendances: relevantAttendances,
           catchUps,
           creditResetOffset: offset,
+          creditResetEvents,
           postTransferStartAfter:
             !hasAllowedPreTransferPresence && currentTransferInStartMs
               ? new Date(currentTransferInStartMs)
@@ -3245,5 +3432,702 @@ export function computeStudentCreditAndSessions({
     slotSchedule,
     status,
   };
+}
+
+export interface SuspensionLessonItem {
+  lessonId: number;
+  startsAt: string;
+  dateFormatted: string; // "DD/MM/YYYY" in Africa/Algiers
+}
+
+export interface SuspensionDebtBreakdown {
+  hasUnsettledDebt: boolean;
+  debtSessions: number;
+  debtAmountDzd: number;
+  effectiveLessonPrice: number;
+  effectiveCycleFee: number;
+  isFormation: boolean;
+  formationRemainingDzd: number;
+  alreadyClearedSuspendedCount: number;
+  unpaidPresentLessons: SuspensionLessonItem[];
+  unpaidExtraCatchUpCount: number;
+  unpaidContinuedAbsenceLessons: SuspensionLessonItem[];
+  paidContinuedAbsenceLessons: SuspensionLessonItem[];
+  sameTeacherHeldCount: number;
+  forgivableTrailingAbsenceLessons: SuspensionLessonItem[];
+  forgivableTrailingAbsenceCount: number;
+  netSessionsAfterClearance: number;
+}
+
+function formatAlgiersDayMonthYear(dateInput: Date | string): string {
+  const ymd = toAlgiersDateString(dateInput);
+  if (!ymd) return "";
+  const [y, m, d] = ymd.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+/**
+ * Analyzes a suspended enrollment's attendance and payment history to separate:
+ * 1. Forgivable suspension absences (only unpaid trailing absences beyond paid credits).
+ * 2. Real old debts that must NOT be forgiven (unpaid PRESENT/caught-up sessions, unpaid
+ *    INTERLEAVED_ABSENCE continued absences, unpaid same-teacher carried-over held absences,
+ *    or unpaid formation balance once the student has attended at least 1 session).
+ * 3. Paid continued absences that consumed paid session credits from prior vouchers/transfers.
+ */
+export function computeSuspensionDebtBreakdown(
+  params: ComputeStudentCreditParams & {
+    totalPaidFormation?: number;
+    effectiveFormationLevelPrice?: number;
+  }
+): SuspensionDebtBreakdown {
+  const {
+    pricePerCycle,
+    isFormation = false,
+    payerStatus = "NORMAL",
+    discountType,
+    discountValue,
+    payerHistory = null,
+    siblingDiscountPercentage,
+    isSiblingWaived = false,
+    isPayerActiveAndPaid = true,
+    teacherPercentage,
+    tuitionVouchers = [],
+    transfersIn = 0,
+    transfersOut = 0,
+    creditResetOffset = 0,
+    creditResetEvents = null,
+    attendances = [],
+    lessons,
+    catchUps = [],
+    enrolledAt,
+    enrollmentStatus,
+    totalPaidFormation,
+    effectiveFormationLevelPrice,
+  } = params;
+
+  const isForm = Boolean(isFormation);
+  const normStatus = normalizePayerStatus(
+    payerStatus === "SUSPENDED" ? "NORMAL" : payerStatus
+  );
+  const isNonPayer =
+    normStatus === "NON_PAYER" ||
+    payerStatus === "FREE_ALL" ||
+    payerStatus === "FREE_TUITION";
+  const isSchoolFeesOnly = normStatus === "SCHOOL_FEES_ONLY";
+  const isDiscounted = normStatus === "DISCOUNTED";
+
+  const siblingDiscountPct = resolveEffectiveSiblingDiscountPct({
+    isFormation: isForm,
+    isDiscounted,
+    siblingDiscountPercentage,
+    isSiblingWaived,
+    waivedDefaultPct: 100,
+    isPayerActiveAndPaid,
+  });
+  const isSiblingWaived100 = siblingDiscountPct >= 100;
+
+  const cyclePrice = Math.max(0, Number(pricePerCycle || 0));
+  const feeCalc = computeStudentSessionFee({
+    payerStatus: normStatus,
+    discountType,
+    discountValue,
+    pricePerCycle: cyclePrice,
+    teacherPercentage,
+    isSiblingWaived: isSiblingWaived100,
+    siblingDiscountPercentage: siblingDiscountPct,
+    isFormation: isForm,
+    isPayerActiveAndPaid,
+  });
+
+  const NON_CYCLE_TYPES = new Set([
+    "REVISION_SESSION",
+    "INSCRIPTION",
+    "BOOK",
+    "WORKSHOP",
+    "EXTRA_SESSION",
+  ]);
+
+  const validVouchers = tuitionVouchers.filter(
+    (v) =>
+      !v.isVoided &&
+      !v.isRefund &&
+      v.status !== "REFUNDED" &&
+      !(v.paymentType && NON_CYCLE_TYPES.has(v.paymentType))
+  );
+
+  let effectiveLessonPrice = feeCalc.baseSessionFee;
+  if (isNonPayer || isSiblingWaived100) {
+    effectiveLessonPrice = 0;
+  } else if (isDiscounted) {
+    effectiveLessonPrice = feeCalc.studentSessionFee;
+  } else if (isSchoolFeesOnly) {
+    if (teacherPercentage !== undefined && teacherPercentage !== null) {
+      effectiveLessonPrice = feeCalc.studentSessionFee;
+    } else {
+      const firstPositiveVoucher = validVouchers.find((v) => Number(v.amount || 0) > 0);
+      if (firstPositiveVoucher && Number(firstPositiveVoucher.amount) < cyclePrice) {
+        effectiveLessonPrice = Number(firstPositiveVoucher.amount) / 4;
+      } else {
+        effectiveLessonPrice = feeCalc.baseSessionFee;
+      }
+    }
+  } else if (siblingDiscountPct > 0 && siblingDiscountPct < 100) {
+    effectiveLessonPrice = feeCalc.studentSessionFee;
+  }
+
+  const isZeroFeeDiscount = isDiscounted && feeCalc.studentCycleFee <= 0;
+  const effectiveCycleFee =
+    !isForm && !isNonPayer && !isSiblingWaived100 && !isZeroFeeDiscount && effectiveLessonPrice > 0
+      ? Math.round(effectiveLessonPrice * 4 * 100) / 100
+      : 0;
+
+  const slotSchedule = buildPaidSessionSlotSchedule({
+    pricePerCycle: cyclePrice,
+    isFormation: isForm,
+    payerStatus: normStatus,
+    discountType,
+    discountValue,
+    siblingDiscountPercentage,
+    isSiblingWaived,
+    isPayerActiveAndPaid,
+    teacherPercentage,
+    tuitionVouchers,
+    transfersIn,
+    transfersOut,
+  });
+
+  const currentTransferInStartMs = resolveCurrentTransferInStartMs(transfersIn, transfersOut);
+  const sameTeacherHeldFromTransfers = extractSameTeacherHeldFromTransfers(transfersIn);
+
+  const inTimes: number[] = [];
+  if (Array.isArray(transfersIn)) {
+    for (const t of transfersIn) {
+      if (t?.transferredAt) {
+        const ms = new Date(t.transferredAt).getTime();
+        if (!isNaN(ms)) inTimes.push(ms);
+      }
+    }
+  }
+  inTimes.sort((a, b) => a - b);
+
+  const outTimes: number[] = [];
+  if (Array.isArray(transfersOut)) {
+    for (const t of transfersOut) {
+      if (t?.transferredAt) {
+        const ms = new Date(t.transferredAt).getTime();
+        if (!isNaN(ms)) outTimes.push(ms);
+      }
+    }
+  }
+  outTimes.sort((a, b) => a - b);
+
+  const offset = Number(creditResetOffset || 0);
+
+  const relevantLessons: Array<{ id: number; startsAt: Date | string; isFree?: boolean; isTeacherAbsent?: boolean }> = [];
+  const relevantAttendances: Array<{ lessonId: number; status: string }> = [];
+
+  const lessonStartsLookup = new Map<number, Date | string>();
+  if (lessons) {
+    lessons.forEach((l) => lessonStartsLookup.set(l.id, l.startsAt));
+  }
+
+  const revisionLessonStartsAt: Array<Date | string> = [];
+  const regularAttendances = attendances.filter((a) => {
+    if (a.isRevisionVisitor) {
+      const revDate = a.lesson?.startsAt ?? lessonStartsLookup.get(a.lessonId);
+      if (revDate) revisionLessonStartsAt.push(revDate);
+      return false;
+    }
+    return true;
+  });
+
+  const attendanceMap = new Map<number, string>();
+  regularAttendances.forEach((a) => attendanceMap.set(a.lessonId, a.status));
+
+  const catchUpSet = new Set<number>();
+  const nonTransferCatchUpSet = new Set<number>();
+  (catchUps || []).forEach((c) => {
+    const isTransferCu = Boolean(c.isTransferCatchUp || c.recordedBy === "transfer");
+    if (c.missedLessonId) {
+      catchUpSet.add(c.missedLessonId);
+      if (!isTransferCu) nonTransferCatchUpSet.add(c.missedLessonId);
+    }
+    if (c.catchUpLessonId) {
+      catchUpSet.add(c.catchUpLessonId);
+      if (!isTransferCu) nonTransferCatchUpSet.add(c.catchUpLessonId);
+    }
+  });
+
+  const postTransferThresholdMs =
+    currentTransferInStartMs !== null ? currentTransferInStartMs - 2 * 60 * 60 * 1000 : null;
+
+  const enrolledAtMs = enrolledAt ? new Date(enrolledAt).getTime() : null;
+  const hasValidEnrolledAt = enrolledAtMs !== null && !isNaN(enrolledAtMs);
+
+  const isEntryViaTransfer =
+    inTimes.length > 0 && (outTimes.length === 0 || inTimes[0] < outTimes[0]);
+  const firstInThresholdMs = isEntryViaTransfer ? inTimes[0] - 2 * 60 * 60 * 1000 : null;
+  const hasPriorVouchersBeforeFirstIn =
+    firstInThresholdMs !== null &&
+    validVouchers.some((v) => v.issuedAt && new Date(v.issuedAt).getTime() < firstInThresholdMs);
+  const isAlreadyEnrolledBeforeFirstIn =
+    firstInThresholdMs === null ||
+    hasPriorVouchersBeforeFirstIn ||
+    (hasValidEnrolledAt && enrolledAtMs! < firstInThresholdMs);
+
+  const normEnrollmentStatus = (enrollmentStatus || "").toUpperCase();
+  const fromStatus = Array.isArray(transfersOut)
+    ? (transfersOut.find((t: any) => t?.fromEnrollment?.status)?.fromEnrollment?.status || "").toUpperCase()
+    : "";
+
+  const isPermanentlyTransferredOut =
+    normEnrollmentStatus === "TRANSFERRED" ||
+    normEnrollmentStatus === "UNENROLLED" ||
+    fromStatus === "TRANSFERRED" ||
+    fromStatus === "UNENROLLED" ||
+    (normEnrollmentStatus !== "ACTIVE" &&
+      fromStatus !== "ACTIVE" &&
+      inTimes.length > 0 &&
+      outTimes.length > 0 &&
+      inTimes.every((inMs) => inMs <= outTimes[outTimes.length - 1]));
+
+  const isLessonInTransferOutWindow = (ms: number): boolean => {
+    for (const outTime of outTimes) {
+      const returnInTime = inTimes.find((inMs) => inMs > outTime);
+      if (returnInTime !== undefined) {
+        if (ms > outTime && ms < returnInTime - 2 * 60 * 60 * 1000) {
+          return true;
+        }
+      } else {
+        if (isPermanentlyTransferredOut && ms > outTime) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const multiGroupLessonIds = new Set<number>();
+  if (lessons) {
+    lessons.forEach((l: any) => {
+      if (Array.isArray(l.lessonGroups) && l.lessonGroups.length > 1) {
+        multiGroupLessonIds.add(l.id);
+      }
+    });
+  }
+  attendances.forEach((a: any) => {
+    if (a.lesson && Array.isArray(a.lesson.lessonGroups) && a.lesson.lessonGroups.length > 1) {
+      multiGroupLessonIds.add(a.lessonId || a.lesson.id);
+    }
+  });
+
+  const isExcludedByTransferWindow = (dateVal?: Date | string | null, lessonId?: number, status?: string) => {
+    if (!dateVal) return false;
+    const ms = new Date(dateVal).getTime();
+    if (isNaN(ms)) return false;
+
+    if (isLessonInTransferOutWindow(ms)) {
+      return true;
+    }
+
+    if (postTransferThresholdMs !== null && ms < postTransferThresholdMs) {
+      const effectiveMembershipStartMs = isAlreadyEnrolledBeforeFirstIn
+        ? null
+        : firstInThresholdMs ?? postTransferThresholdMs;
+
+      if (effectiveMembershipStartMs !== null && ms < effectiveMembershipStartMs) {
+        const resolvedStatus = status ?? (lessonId !== undefined ? attendanceMap.get(lessonId) : undefined);
+        const hasRegularCu = lessonId !== undefined && nonTransferCatchUpSet.has(lessonId);
+        const isMultiGroup = lessonId !== undefined && multiGroupLessonIds.has(lessonId);
+        if (!isMultiGroup && (resolvedStatus === "PRESENT" || hasRegularCu)) {
+          return false;
+        }
+        return true;
+      }
+    }
+
+    return false;
+  };
+
+  if (lessons && lessons.length > 0) {
+    lessons.forEach((l) => {
+      if (l.isFree) return;
+      if (isExcludedByTransferWindow(l.startsAt, l.id)) {
+        return;
+      }
+      const st = attendanceMap.get(l.id);
+      const hasCatchUp = catchUpSet.has(l.id);
+      if (st || hasCatchUp) {
+        relevantLessons.push(l);
+        relevantAttendances.push({ lessonId: l.id, status: st || "ABSENT" });
+      }
+    });
+  } else {
+    const seenLessonIds = new Set<number>();
+    regularAttendances.forEach((a) => {
+      if (a.lesson && !a.lesson.isFree) {
+        if (isExcludedByTransferWindow(a.lesson.startsAt, a.lessonId || a.lesson.id, a.status)) {
+          return;
+        }
+        if (seenLessonIds.has(a.lesson.id)) return;
+        seenLessonIds.add(a.lesson.id);
+        relevantLessons.push({
+          id: a.lesson.id,
+          startsAt: a.lesson.startsAt || new Date(0),
+          isFree: a.lesson.isFree,
+          isTeacherAbsent: a.lesson.isTeacherAbsent,
+        });
+        relevantAttendances.push({ lessonId: a.lessonId, status: a.status });
+      }
+    });
+    (catchUps || []).forEach((c: any) => {
+      const ml = c.missedLesson;
+      const mlId = c.missedLessonId;
+      if (c.catchUpLessonId && seenLessonIds.has(c.catchUpLessonId) && !seenLessonIds.has(mlId)) {
+        return;
+      }
+      if (isExcludedByTransferWindow(ml?.startsAt, mlId)) {
+        return;
+      }
+      if (mlId && !seenLessonIds.has(mlId)) {
+        seenLessonIds.add(mlId);
+        relevantLessons.push({
+          id: mlId,
+          startsAt: ml?.startsAt || c.recordedAt || new Date(0),
+          isFree: ml?.isFree || false,
+          isTeacherAbsent: ml?.isTeacherAbsent || false,
+        });
+        relevantAttendances.push({ lessonId: mlId, status: "ABSENT" });
+      }
+    });
+  }
+
+  const hasAllowedPreTransferPresence =
+    postTransferThresholdMs !== null &&
+    relevantLessons.some((l) => {
+      const ms = new Date(l.startsAt).getTime();
+      if (isNaN(ms) || ms >= postTransferThresholdMs || l.isTeacherAbsent) return false;
+      return attendanceMap.get(l.id) === "PRESENT" || nonTransferCatchUpSet.has(l.id);
+    });
+
+  const history =
+    relevantLessons.length > 0 && relevantAttendances.length > 0
+      ? classifyStudentAttendanceHistory({
+          lessons: relevantLessons,
+          attendances: relevantAttendances,
+          catchUps,
+          creditResetOffset: offset,
+          creditResetEvents,
+          postTransferStartAfter:
+            !hasAllowedPreTransferPresence && currentTransferInStartMs
+              ? new Date(currentTransferInStartMs)
+              : null,
+          payerHistory,
+          enrolledAt,
+          revisionLessonStartsAt,
+        })
+      : [];
+
+  const accountedCatchUps = new Set(history.filter((h) => h.isCatchUp).map((h) => h.lessonId));
+  const relevantLessonIds = new Set(relevantLessons.map((l) => l.id));
+  let extraCatchUpConsumed = history.filter((h) => h.bothPresentAndCaughtUp).length;
+  (catchUps || []).forEach((c: any) => {
+    if (c.isTransferCatchUp || c.recordedBy === "transfer") {
+      return;
+    }
+    if (c.catchUpLessonId && relevantLessonIds.has(c.catchUpLessonId) && !relevantLessonIds.has(c.missedLessonId)) {
+      return;
+    }
+    if (isExcludedByTransferWindow(c.missedLesson?.startsAt, c.missedLessonId)) {
+      return;
+    }
+    if (payerHistory && payerHistory.length > 0 && c.missedLesson?.startsAt) {
+      const cuPeriod = resolvePayerPeriodAtDate(c.missedLesson.startsAt, payerHistory);
+      if (cuPeriod.payerStatus === "NON_PAYER") return;
+    }
+    const missedAccounted = accountedCatchUps.has(c.missedLessonId);
+    const catchUpAccounted = c.catchUpLessonId ? accountedCatchUps.has(c.catchUpLessonId) : false;
+    const catchUpInLessons = c.catchUpLessonId ? relevantLessonIds.has(c.catchUpLessonId) : false;
+    if (!missedAccounted && !catchUpAccounted && !catchUpInLessons) {
+      accountedCatchUps.add(c.missedLessonId);
+      extraCatchUpConsumed += 1;
+    }
+  });
+
+  const alreadyClearedSuspendedCount = history.filter(
+    (h) => h.classification === "SUSPENDED_ABSENCE"
+  ).length;
+
+  const emptyBreakdown: SuspensionDebtBreakdown = {
+    hasUnsettledDebt: false,
+    debtSessions: 0,
+    debtAmountDzd: 0,
+    effectiveLessonPrice,
+    effectiveCycleFee,
+    isFormation: isForm,
+    formationRemainingDzd: 0,
+    alreadyClearedSuspendedCount,
+    unpaidPresentLessons: [],
+    unpaidExtraCatchUpCount: 0,
+    unpaidContinuedAbsenceLessons: [],
+    paidContinuedAbsenceLessons: [],
+    sameTeacherHeldCount: sameTeacherHeldFromTransfers,
+    forgivableTrailingAbsenceLessons: [],
+    forgivableTrailingAbsenceCount: 0,
+    netSessionsAfterClearance: 0,
+  };
+
+  if (isNonPayer || isSiblingWaived100 || isZeroFeeDiscount) {
+    return emptyBreakdown;
+  }
+
+  if (isForm) {
+    const effectiveFormPrice =
+      effectiveFormationLevelPrice !== undefined
+        ? Math.max(0, Number(effectiveFormationLevelPrice || 0))
+        : feeCalc.studentCycleFee;
+    const paidForm =
+      totalPaidFormation !== undefined
+        ? Math.max(0, Number(totalPaidFormation || 0))
+        : slotSchedule.totalPaidTuition;
+    const hasAttended = history.some(
+      (h) =>
+        h.classification === "PRESENT" ||
+        (h.classification === "CAUGHT_UP_ABSENCE" && h.isConsumedCredit)
+    );
+    const formationRemainingDzd = Math.max(0, Math.round(effectiveFormPrice - paidForm));
+    const hasUnsettledDebt = hasAttended && formationRemainingDzd > 0.5;
+    return {
+      ...emptyBreakdown,
+      hasUnsettledDebt,
+      debtSessions: 0,
+      debtAmountDzd: hasUnsettledDebt ? formationRemainingDzd : 0,
+      formationRemainingDzd,
+      netSessionsAfterClearance: 0,
+    };
+  }
+
+  let remainingPaidPool = Math.max(
+    0,
+    slotSchedule.purchasedSessions + slotSchedule.transferredIn - slotSchedule.transferredOut
+  );
+
+  // Deduct carried-over same-teacher held absences first against paid pool
+  const paidSameTeacherHeld = Math.min(remainingPaidPool, sameTeacherHeldFromTransfers);
+  remainingPaidPool -= paidSameTeacherHeld;
+  const unpaidSameTeacherHeld = Math.max(0, sameTeacherHeldFromTransfers - paidSameTeacherHeld);
+
+  const unpaidPresentLessons: SuspensionLessonItem[] = [];
+  const unpaidContinuedAbsenceLessons: SuspensionLessonItem[] = [];
+  const paidContinuedAbsenceLessons: SuspensionLessonItem[] = [];
+  const forgivableTrailingAbsenceLessons: SuspensionLessonItem[] = [];
+  let unpaidExtraCatchUpCount = 0;
+
+  for (const h of history) {
+    if (!h.isConsumedCredit) continue;
+    if (h.classification === "SUSPENDED_ABSENCE") continue;
+
+    const item: SuspensionLessonItem = {
+      lessonId: h.lessonId,
+      startsAt: h.startsAt.toISOString(),
+      dateFormatted: formatAlgiersDayMonthYear(h.startsAt),
+    };
+
+    if (h.classification === "PRESENT" || h.classification === "CAUGHT_UP_ABSENCE") {
+      const units = h.bothPresentAndCaughtUp ? 2 : 1;
+      for (let u = 0; u < units; u++) {
+        if (remainingPaidPool > 0) {
+          remainingPaidPool--;
+        } else {
+          unpaidPresentLessons.push(item);
+        }
+      }
+    } else if (h.classification === "INTERLEAVED_ABSENCE") {
+      if (remainingPaidPool > 0) {
+        remainingPaidPool--;
+        paidContinuedAbsenceLessons.push(item);
+      } else {
+        unpaidContinuedAbsenceLessons.push(item);
+      }
+    } else if (
+      h.classification === "TRAILING_ABSENCE_HELD" ||
+      h.classification === "FORFEITED_DROPOUT"
+    ) {
+      if (remainingPaidPool > 0) {
+        remainingPaidPool--;
+        paidContinuedAbsenceLessons.push(item);
+      } else {
+        forgivableTrailingAbsenceLessons.push(item);
+      }
+    }
+  }
+
+  for (let k = 0; k < extraCatchUpConsumed; k++) {
+    if (remainingPaidPool > 0) {
+      remainingPaidPool--;
+    } else {
+      unpaidExtraCatchUpCount++;
+    }
+  }
+
+  const debtSessions =
+    unpaidPresentLessons.length +
+    unpaidExtraCatchUpCount +
+    unpaidContinuedAbsenceLessons.length +
+    unpaidSameTeacherHeld;
+
+  const debtAmountDzd =
+    effectiveLessonPrice > 0
+      ? Math.max(
+          0,
+          Math.round(debtSessions * effectiveLessonPrice - slotSchedule.unconvertedPartialCashDzd)
+        )
+      : 0;
+
+  const hasUnsettledDebt = debtSessions > 0 && debtAmountDzd > 0.5;
+  const forgivableTrailingAbsenceCount = forgivableTrailingAbsenceLessons.length;
+  const netSessionsAfterClearance = remainingPaidPool - debtSessions;
+
+  return {
+    hasUnsettledDebt,
+    debtSessions,
+    debtAmountDzd,
+    effectiveLessonPrice,
+    effectiveCycleFee,
+    isFormation: false,
+    formationRemainingDzd: 0,
+    alreadyClearedSuspendedCount,
+    unpaidPresentLessons,
+    unpaidExtraCatchUpCount,
+    unpaidContinuedAbsenceLessons,
+    paidContinuedAbsenceLessons,
+    sameTeacherHeldCount: sameTeacherHeldFromTransfers,
+    forgivableTrailingAbsenceLessons,
+    forgivableTrailingAbsenceCount,
+    netSessionsAfterClearance,
+  };
+}
+
+/**
+ * Formats a concise multi-line Arabic or French toast message describing old debts,
+ * unpaid present lessons, and paid/unpaid continued absences when attempting to
+ * unsuspend a student or after a partial payment.
+ */
+export function formatSuspensionDebtToastMessage(
+  breakdown: SuspensionDebtBreakdown,
+  options: {
+    locale: "ar" | "fr";
+    className?: string;
+    studentName?: string;
+    blocked: boolean;
+    remainingAfterPartialPayment?: boolean;
+  }
+): string {
+  const { locale, className, studentName, blocked, remainingAfterPartialPayment } = options;
+  const isAr = locale === "ar";
+  const formatDates = (items: SuspensionLessonItem[]): string => {
+    const dates = items.map((i) => i.dateFormatted).filter(Boolean);
+    if (dates.length === 0) return "";
+    if (dates.length <= 6) return dates.join(", ");
+    return `${dates.slice(0, 6).join(", ")} +${dates.length - 6}`;
+  };
+
+  const contextLabel = [studentName, className].filter(Boolean).join(" — ");
+  const lines: string[] = [];
+
+  if (blocked) {
+    if (remainingAfterPartialPayment) {
+      lines.push(
+        isAr
+          ? `⚠️ لا يزال التلميذ معلّقاً${contextLabel ? ` (${contextLabel})` : ""} — الدفعة لم تغطِّ كامل الدين القديم:`
+          : `⚠️ Élève toujours suspendu${contextLabel ? ` (${contextLabel})` : ""} — le paiement ne couvre pas toute la dette :`
+      );
+    } else {
+      lines.push(
+        isAr
+          ? `⚠️ لا يمكن إلغاء التعليق${contextLabel ? ` (${contextLabel})` : ""} — توجد ديون قديمة يجب تسويتها أولاً:`
+          : `⚠️ Réactivation bloquée${contextLabel ? ` (${contextLabel})` : ""} — dettes antérieures à régler d'abord :`
+      );
+    }
+  } else {
+    lines.push(
+      isAr
+        ? `ℹ️ تم تفعيل التلميذ${contextLabel ? ` (${contextLabel})` : ""} — ملاحظة حول الغيابات المدفوعة سابقاً:`
+        : `ℹ️ Élève réactivé${contextLabel ? ` (${contextLabel})` : ""} — détail des absences payées antérieures :`
+    );
+  }
+
+  if (breakdown.isFormation && breakdown.formationRemainingDzd > 0) {
+    const formatted = Math.round(breakdown.formationRemainingDzd).toLocaleString(
+      isAr ? "ar-DZ" : "fr-DZ"
+    );
+    lines.push(
+      isAr
+        ? `• باقي مستحقات التكوين: ${formatted} دج`
+        : `• Solde formation restant : ${formatted} DZD`
+    );
+  } else if (breakdown.debtSessions > 0) {
+    const formattedDzd = Math.round(breakdown.debtAmountDzd).toLocaleString(
+      isAr ? "ar-DZ" : "fr-DZ"
+    );
+    lines.push(
+      isAr
+        ? `• إجمالي الدين المستحق: ${breakdown.debtSessions} حصة (${formattedDzd} دج)`
+        : `• Dette totale à régler : ${breakdown.debtSessions} séance(s) (${formattedDzd} DZD)`
+    );
+  }
+
+  const totalUnpaidPresent =
+    breakdown.unpaidPresentLessons.length + breakdown.unpaidExtraCatchUpCount;
+  if (totalUnpaidPresent > 0) {
+    const dates = formatDates(breakdown.unpaidPresentLessons);
+    lines.push(
+      isAr
+        ? `• حصص حضور غير مدفوعة: ${totalUnpaidPresent}${dates ? ` (${dates})` : ""}`
+        : `• Séances présentes impayées : ${totalUnpaidPresent}${dates ? ` (${dates})` : ""}`
+    );
+  }
+
+  if (breakdown.unpaidContinuedAbsenceLessons.length > 0) {
+    const dates = formatDates(breakdown.unpaidContinuedAbsenceLessons);
+    lines.push(
+      isAr
+        ? `• غيابات متتالية غير مدفوعة (محتسبة): ${breakdown.unpaidContinuedAbsenceLessons.length}${dates ? ` (${dates})` : ""}`
+        : `• Absences continues impayées (facturées) : ${breakdown.unpaidContinuedAbsenceLessons.length}${dates ? ` (${dates})` : ""}`
+    );
+  }
+
+  if (breakdown.paidContinuedAbsenceLessons.length > 0) {
+    const dates = formatDates(breakdown.paidContinuedAbsenceLessons);
+    lines.push(
+      isAr
+        ? `• غيابات متتالية مدفوعة (مستهلكة من رصيد سابق): ${breakdown.paidContinuedAbsenceLessons.length}${dates ? ` (${dates})` : ""}`
+        : `• Absences continues payées (consommées du cycle précédent) : ${breakdown.paidContinuedAbsenceLessons.length}${dates ? ` (${dates})` : ""}`
+    );
+  }
+
+  if (breakdown.sameTeacherHeldCount > 0) {
+    lines.push(
+      isAr
+        ? `• غيابات مفتوحة محوّلة (نفس الأستاذ): ${breakdown.sameTeacherHeldCount}`
+        : `• Absences ouvertes transférées (même prof) : ${breakdown.sameTeacherHeldCount}`
+    );
+  }
+
+  if (blocked) {
+    lines.push(
+      isAr
+        ? `يرجى تسجيل وصل دفع لتسوية الدين أولاً ثم سيعود التلميذ للحالة العادية تلقائياً.`
+        : `Veuillez régler la dette par un reçu de paiement pour réactiver automatiquement l'élève.`
+    );
+  } else {
+    lines.push(
+      isAr
+        ? `الرصيد المتبقي الحالي: ${breakdown.netSessionsAfterClearance} حصة.`
+        : `Solde restant actuel : ${breakdown.netSessionsAfterClearance} séance(s).`
+    );
+  }
+
+  return lines.join("\n");
 }
 

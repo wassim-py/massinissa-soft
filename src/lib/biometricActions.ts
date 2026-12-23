@@ -984,7 +984,10 @@ export async function processBiometricScan(input: {
   const alreadyMarkedPresent = primaryRow?.status === "PRESENT";
 
   let hasAvailableCredit = false;
-  if (matchedLesson.isFree || matchedLesson.isTeacherAbsent || isNonPayerStudent || isZeroFeeDiscountStudent) {
+  // If student is suspended (blocked by old debt), force NO_CREDITS
+  if ((enrollment as any)?.status === "SUSPENDED") {
+    hasAvailableCredit = false;
+  } else if (matchedLesson.isFree || matchedLesson.isTeacherAbsent || isNonPayerStudent || isZeroFeeDiscountStudent) {
     hasAvailableCredit = true;
   } else if (isSiblingWaived100Student) {
     hasAvailableCredit = isPayerSiblingPaid;

@@ -21,7 +21,7 @@ import {
 import { notifyAttendanceChanged } from "@/lib/attendanceEvents";
 import { executeWithRetry } from "@/lib/retryUtils";
 import { toast } from "react-toastify";
-import { computeStudentConsumedSessions, computeStudentConsecutiveAbsences, computeStudentCreditAndSessions, computeStudentSessionFee, formatDiscountBadgeLabel } from "@/lib/studentBilling";
+import { computeStudentConsumedSessions, computeStudentConsecutiveAbsences, computeStudentCreditAndSessions, computeStudentSessionFee, formatDiscountBadgeLabel, formatSuspensionDebtToastMessage } from "@/lib/studentBilling";
 import { buildVoucherBundleForPrint, formatPaymentDate } from "@/lib/voucherUtils";
 import { type RevisionLessonOption } from "@/lib/revisionSchedule";
 import { useTranslations, useLocale } from "next-intl";
@@ -1141,10 +1141,45 @@ const AttendanceRoster = ({
         })
       )
         .then((res) => {
+          const lang = (locale === "ar" ? "ar" : "fr") as "ar" | "fr";
+          const alerts = (res as any).suspensionAlerts as
+            | Array<{ studentName: string; className: string; blocked: boolean; debtBreakdown: any }>
+            | undefined;
           if (!res.success) {
             setAttendance((prev) => ({ ...prev, [studentId]: previousStatus }));
-            toast.error(res.message);
+            if ((res as any).blockedByDebt && alerts?.length) {
+              for (const alert of alerts) {
+                if (!alert?.debtBreakdown) continue;
+                toast.warning(
+                  formatSuspensionDebtToastMessage(alert.debtBreakdown, {
+                    locale: lang,
+                    className: alert.className,
+                    studentName: alert.studentName,
+                    blocked: true,
+                  }),
+                  { autoClose: 10000, style: { whiteSpace: "pre-line" } }
+                );
+              }
+            } else {
+              toast.error(res.message);
+            }
           } else {
+            if (alerts?.length) {
+              for (const alert of alerts) {
+                if (!alert?.debtBreakdown) continue;
+                const msg = formatSuspensionDebtToastMessage(alert.debtBreakdown, {
+                  locale: lang,
+                  className: alert.className,
+                  studentName: alert.studentName,
+                  blocked: alert.blocked,
+                });
+                if (alert.blocked) {
+                  toast.warning(msg, { autoClose: 10000, style: { whiteSpace: "pre-line" } });
+                } else {
+                  toast.info(msg, { autoClose: 9000, style: { whiteSpace: "pre-line" } });
+                }
+              }
+            }
             notifyAttendanceChanged({ lessonId: currentLessonId, source: "single-attendance" });
           }
         })
@@ -1202,17 +1237,42 @@ const AttendanceRoster = ({
     success: false,
     error: false,
     message: "",
+  } as {
+    success: boolean;
+    error: boolean;
+    message: string;
+    suspensionAlerts?: Array<{ studentName: string; className: string; blocked: boolean; debtBreakdown: any }>;
   });
 
   useEffect(() => {
     if (state?.success) {
       toast.success(state.message);
+      const alerts = (state as any).suspensionAlerts as
+        | Array<{ studentName: string; className: string; blocked: boolean; debtBreakdown: any }>
+        | undefined;
+      if (alerts?.length) {
+        const lang = (locale === "ar" ? "ar" : "fr") as "ar" | "fr";
+        for (const alert of alerts) {
+          if (!alert?.debtBreakdown) continue;
+          const msg = formatSuspensionDebtToastMessage(alert.debtBreakdown, {
+            locale: lang,
+            className: alert.className,
+            studentName: alert.studentName,
+            blocked: alert.blocked,
+          });
+          if (alert.blocked) {
+            toast.warning(msg, { autoClose: 10000, style: { whiteSpace: "pre-line" } });
+          } else {
+            toast.info(msg, { autoClose: 9000, style: { whiteSpace: "pre-line" } });
+          }
+        }
+      }
       notifyAttendanceChanged({ lessonId: currentLessonId, source: "save-attendance" });
     }
     if (state?.error) {
       toast.error(state.message);
     }
-  }, [state, currentLessonId]);
+  }, [state, currentLessonId, locale]);
 
   const buildLiveStudentAttendances = useCallback(
     (student: FullStudent, status?: AttendanceStatus) => {
