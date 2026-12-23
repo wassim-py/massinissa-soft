@@ -1,11 +1,11 @@
 "use client";
 
 import { Workshop, WorkshopParticipant, WorkshopSession, WorkshopAttendance } from "@prisma/client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo, useCallback, startTransition } from "react";
 import Image from "next/image";
 import WorkshopAttendanceForm from "./forms/WorkshopAttendanceForm";
 import { useTranslations, useLocale } from "next-intl";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { Link } from "@/i18n/navigation";
 import { CalendarCheck } from "lucide-react";
 import { formatAlgiersTime } from "@/lib/algiersDate";
@@ -27,15 +27,18 @@ const WorkshopSchedule = ({
 }) => {
     const t = useTranslations("workshops");
     const locale = useLocale();
+    const router = useRouter();
     const searchParams = useSearchParams();
     const sessionIdParam = searchParams.get("session");
-    const [isModalOpen, setIsModalOpen] = useState(false);
-    const [selectedSession, setSelectedSession] = useState<FullSession | null>(null);
+    const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
+    const [optimisticOverrides, setOptimisticOverrides] = useState<
+        Record<number, Record<string, "PRESENT" | "ABSENT" | null>>
+    >({});
+    const hasAutoSavedChangesRef = useRef(false);
     const handledSessionParamRef = useRef<string | null>(null);
 
     const openAttendanceModal = (session: FullSession) => {
-        setSelectedSession(session);
-        setIsModalOpen(true);
+        setSelectedSessionId(session.id);
     };
 
     useEffect(() => {
@@ -48,6 +51,98 @@ const WorkshopSchedule = ({
             }
         }
     }, [sessionIdParam, sessions, canTakeAttendance]);
+
+    // Prune only settled optimistic overrides whose server status now matches
+    useEffect(() => {
+        setOptimisticOverrides((prev) => {
+            let changed = false;
+            const next: Record<number, Record<string, "PRESENT" | "ABSENT" | null>> = {};
+            for (const [sIdStr, studentMap] of Object.entries(prev)) {
+                const sId = Number(sIdStr);
+                const serverSession = sessions.find((s) => s.id === sId);
+                const remaining: Record<string, "PRESENT" | "ABSENT" | null> = {};
+                for (const [studentId, overrideStatus] of Object.entries(studentMap)) {
+                    const serverStatus =
+                        serverSession?.attendances.find((a) => a.studentId === studentId)?.status ?? null;
+                    if (serverStatus !== overrideStatus) {
+                        remaining[studentId] = overrideStatus;
+                    } else {
+                        changed = true;
+                    }
+                }
+                if (Object.keys(remaining).length > 0) {
+                    next[sId] = remaining;
+                } else if (Object.keys(studentMap).length > 0) {
+                    changed = true;
+                }
+            }
+            return changed ? next : prev;
+        });
+    }, [sessions]);
+
+    const mergedSessions = useMemo(() => {
+        return sessions.map((session) => {
+            const overrides = optimisticOverrides[session.id];
+            if (!overrides || Object.keys(overrides).length === 0) return session;
+
+            const byStudent = new Map(session.attendances.map((a) => [a.studentId, a]));
+            const nextAttendances = [...session.attendances];
+            let syntheticCounter = 1;
+
+            for (const [studentId, overrideStatus] of Object.entries(overrides)) {
+                const existing = byStudent.get(studentId);
+                if (overrideStatus === null) {
+                    if (existing) {
+                        const idx = nextAttendances.findIndex((a) => a.studentId === studentId);
+                        if (idx !== -1) nextAttendances.splice(idx, 1);
+                        byStudent.delete(studentId);
+                    }
+                } else if (existing) {
+                    const idx = nextAttendances.findIndex((a) => a.studentId === studentId);
+                    if (idx !== -1) {
+                        nextAttendances[idx] = { ...existing, status: overrideStatus };
+                    }
+                } else {
+                    const synthetic: WorkshopAttendance = {
+                        id: -(syntheticCounter++),
+                        sessionId: session.id,
+                        studentId,
+                        status: overrideStatus,
+                    };
+                    nextAttendances.push(synthetic);
+                    byStudent.set(studentId, synthetic);
+                }
+            }
+
+            return { ...session, attendances: nextAttendances };
+        });
+    }, [sessions, optimisticOverrides]);
+
+    const selectedSession = useMemo(() => {
+        if (selectedSessionId === null) return null;
+        return mergedSessions.find((s) => s.id === selectedSessionId) ?? null;
+    }, [mergedSessions, selectedSessionId]);
+
+    const closeModal = useCallback(() => {
+        setSelectedSessionId(null);
+        if (hasAutoSavedChangesRef.current) {
+            hasAutoSavedChangesRef.current = false;
+            startTransition(() => {
+                router.refresh();
+            });
+        }
+    }, [router]);
+
+    useEffect(() => {
+        if (selectedSessionId === null) return;
+        const handleKeyDown = (e: KeyboardEvent) => {
+            if (e.key === "Escape") {
+                closeModal();
+            }
+        };
+        window.addEventListener("keydown", handleKeyDown);
+        return () => window.removeEventListener("keydown", handleKeyDown);
+    }, [selectedSessionId, closeModal]);
 
     const dateLocale = locale === "ar" ? "ar-DZ" : "fr-DZ";
 
@@ -68,9 +163,9 @@ const WorkshopSchedule = ({
                         )}
                     </div>
                 </div>
-                {sessions.length > 0 ? (
+                {mergedSessions.length > 0 ? (
                     <ul className="space-y-3">
-                        {sessions.map((session) => {
+                        {mergedSessions.map((session) => {
                             const startSource = (session as any).startTime ?? session.startsAt;
                             const endSource = (session as any).endTime ?? session.endsAt;
                             return (
@@ -108,10 +203,10 @@ const WorkshopSchedule = ({
             </div>
 
             {/* Attendance Modal */}
-            {canTakeAttendance && isModalOpen && selectedSession && (
+            {canTakeAttendance && selectedSession && (
                 <div
                     className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
-                    onClick={() => setIsModalOpen(false)}
+                    onClick={closeModal}
                 >
                     <div
                         className="bg-white rounded-2xl shadow-xl relative w-full max-w-xl max-h-[90vh] overflow-hidden border border-border"
@@ -119,7 +214,7 @@ const WorkshopSchedule = ({
                     >
                         <button
                             type="button"
-                            onClick={() => setIsModalOpen(false)}
+                            onClick={closeModal}
                             className="absolute top-4 end-4 text-gray-400 hover:text-gray-600 p-1.5 rounded-lg hover:bg-gray-100 z-10 transition-colors cursor-pointer"
                         >
                             <Image src="/close.png" alt="close" width={14} height={14} />
@@ -131,11 +226,29 @@ const WorkshopSchedule = ({
                                 startsAt: (selectedSession as any).startTime ?? selectedSession.startsAt,
                                 endsAt: (selectedSession as any).endTime ?? selectedSession.endsAt,
                                 sessionNumber:
-                                    sessions.findIndex((s) => s.id === selectedSession.id) + 1 || undefined,
+                                    mergedSessions.findIndex((s) => s.id === selectedSession.id) + 1 || undefined,
                             }}
                             participants={participants}
                             existingRecords={selectedSession.attendances}
-                            setOpen={setIsModalOpen}
+                            onOptimisticAttendanceChange={(studentId, status) => {
+                                hasAutoSavedChangesRef.current = true;
+                                setOptimisticOverrides((prev) => ({
+                                    ...prev,
+                                    [selectedSession.id]: {
+                                        ...(prev[selectedSession.id] || {}),
+                                        [studentId]: status,
+                                    },
+                                }));
+                            }}
+                            setOpen={(open) => {
+                                if (!open) {
+                                    hasAutoSavedChangesRef.current = false;
+                                    setSelectedSessionId(null);
+                                    startTransition(() => {
+                                        router.refresh();
+                                    });
+                                }
+                            }}
                         />
                     </div>
                 </div>

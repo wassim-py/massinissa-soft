@@ -13657,23 +13657,34 @@ export const saveWorkshopAttendance = async (
           where: { id: participantId },
         });
         if (!participant || participant.workshopId !== workshopSession.workshopId) continue;
-        if (["SUSPENDED", "REFUNDED", "INACTIVE"].includes(participant.status)) continue;
+        const isRefunded =
+          participant.status === "REFUNDED" ||
+          (Number(participant.totalRefunded || 0) >= Number(participant.totalPaid || 0) &&
+            Number(participant.totalRefunded || 0) > 0);
+        if (isRefunded || ["SUSPENDED", "REFUNDED", "INACTIVE"].includes(participant.status)) continue;
 
         const isPresent = (value as string) === "PRESENT";
-        const existing = await tx.workshopAttendance.findFirst({
+        const nextStatus = isPresent ? "PRESENT" : "ABSENT";
+        const existingRows = await tx.workshopAttendance.findMany({
           where: { sessionId, studentId: participant.studentId },
+          orderBy: { id: "asc" },
         });
-        if (existing) {
+        if (existingRows.length > 0) {
           await tx.workshopAttendance.update({
-            where: { id: existing.id },
-            data: { status: isPresent ? "PRESENT" : "ABSENT" },
+            where: { id: existingRows[0].id },
+            data: { status: nextStatus },
           });
+          if (existingRows.length > 1) {
+            await tx.workshopAttendance.deleteMany({
+              where: { id: { in: existingRows.slice(1).map((r) => r.id) } },
+            });
+          }
         } else {
           await tx.workshopAttendance.create({
             data: {
               sessionId,
               studentId: participant.studentId,
-              status: isPresent ? "PRESENT" : "ABSENT",
+              status: nextStatus,
             },
           });
         }
@@ -13688,6 +13699,168 @@ export const saveWorkshopAttendance = async (
   } catch (err: any) {
     console.log(err);
     return { success: false, error: true, message: "فشل في حفظ الحضور. / Échec de l'enregistrement des présences." };
+  }
+};
+
+/**
+ * Optimistic single workshop attendance toggling with immediate DB write.
+ */
+export const markSingleWorkshopAttendanceAction = async (input: {
+  sessionId: number;
+  participantId: number;
+  status: "PRESENT" | "ABSENT";
+}) => {
+  try {
+    if (
+      !Number.isInteger(input.sessionId) ||
+      input.sessionId <= 0 ||
+      !Number.isInteger(input.participantId) ||
+      input.participantId <= 0 ||
+      (input.status !== "PRESENT" && input.status !== "ABSENT")
+    ) {
+      return {
+        success: false,
+        error: true,
+        message: "Données invalides / بيانات غير صالحة.",
+      };
+    }
+
+    const workshopSession = await prisma.workshopSession.findUnique({
+      where: { id: input.sessionId },
+      include: { workshop: { select: { id: true, branchId: true } } },
+    });
+
+    if (!workshopSession) {
+      return {
+        success: false,
+        error: true,
+        message: "لم يتم العثور على حصص الدورة. / Séance introuvable.",
+      };
+    }
+
+    const session = await getAuthSession();
+    const authErr = assertWorkshopPermission(
+      session,
+      "update",
+      workshopSession.workshop.branchId
+    );
+    if (authErr) {
+      return {
+        success: false,
+        error: true,
+        message:
+          "Accès non autorisé pour ce siège / غير مصرح لك بتسجيل الحضور لهذه الورشة.",
+      };
+    }
+
+    const adminId = session.userId || session.rawRole || "admin";
+
+    const studentId = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "WorkshopParticipant" WHERE id = ${input.participantId} FOR UPDATE`;
+
+      const participant = await tx.workshopParticipant.findUnique({
+        where: { id: input.participantId },
+      });
+
+      if (!participant || participant.workshopId !== workshopSession.workshopId) {
+        throw new Error("PARTICIPANT_NOT_FOUND");
+      }
+
+      const isRefunded =
+        participant.status === "REFUNDED" ||
+        (Number(participant.totalRefunded || 0) >= Number(participant.totalPaid || 0) &&
+          Number(participant.totalRefunded || 0) > 0);
+      if (isRefunded || ["SUSPENDED", "REFUNDED", "INACTIVE"].includes(participant.status)) {
+        throw new Error("PARTICIPANT_INACTIVE");
+      }
+
+      const existingRows = await tx.workshopAttendance.findMany({
+        where: { sessionId: input.sessionId, studentId: participant.studentId },
+        orderBy: { id: "asc" },
+      });
+
+      if (existingRows.length > 0) {
+        await tx.workshopAttendance.update({
+          where: { id: existingRows[0].id },
+          data: { status: input.status },
+        });
+        if (existingRows.length > 1) {
+          await tx.workshopAttendance.deleteMany({
+            where: { id: { in: existingRows.slice(1).map((r) => r.id) } },
+          });
+        }
+      } else {
+        await tx.workshopAttendance.create({
+          data: {
+            sessionId: input.sessionId,
+            studentId: participant.studentId,
+            status: input.status,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          action: "WORKSHOP_ATTENDANCE_MARKED",
+          entityType: "WorkshopAttendance",
+          entityId: `${input.sessionId}_${participant.studentId}`,
+          branchId: workshopSession.workshop.branchId,
+          userId: adminId,
+          userName: adminId,
+          details: JSON.stringify({
+            workshopId: workshopSession.workshopId,
+            sessionId: input.sessionId,
+            participantId: participant.id,
+            studentId: participant.studentId,
+            status: input.status,
+            adminId,
+            timestamp: new Date().toISOString(),
+          }),
+        },
+      });
+
+      return participant.studentId;
+    });
+
+    safeRevalidatePath("/admin");
+    safeRevalidatePath("/list/attendance");
+    safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}`);
+    safeRevalidatePath(`/list/workshops/${workshopSession.workshopId}`);
+    safeRevalidatePath(`/list/students/${studentId}`);
+
+    return {
+      success: true,
+      error: false,
+      status: input.status,
+      studentId,
+      message:
+        input.status === "PRESENT"
+          ? "Présence marquée / تم تسجيل الحضور"
+          : "Absence marquée / تم تسجيل الغياب",
+    };
+  } catch (err: any) {
+    if (err?.message === "PARTICIPANT_NOT_FOUND") {
+      return {
+        success: false,
+        error: true,
+        message: "Participant introuvable dans cet atelier / المشارك غير موجود في هذه الدورة.",
+      };
+    }
+    if (err?.message === "PARTICIPANT_INACTIVE") {
+      return {
+        success: false,
+        error: true,
+        message:
+          "Participant inactif, suspendu ou remboursé / المشارك غير نشط أو معلق أو تم استرداد رسومه.",
+      };
+    }
+    console.error("markSingleWorkshopAttendanceAction error:", err);
+    return {
+      success: false,
+      error: true,
+      message:
+        err?.message || "Échec de l'enregistrement / فشل في حفظ الحضور",
+    };
   }
 };
 

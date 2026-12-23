@@ -1,10 +1,15 @@
 "use client";
 
 import { WorkshopParticipant, WorkshopAttendance } from "@prisma/client";
-import { useState, useEffect, useMemo, startTransition } from "react";
+import { useState, useEffect, useMemo, useRef, startTransition } from "react";
 import { useFormStatus } from "react-dom";
 import { useActionState } from "react";
-import { saveWorkshopAttendance } from "@/lib/actions";
+import {
+  saveWorkshopAttendance,
+  markSingleWorkshopAttendanceAction,
+} from "@/lib/actions";
+import { executeWithRetry } from "@/lib/retryUtils";
+import { notifyAttendanceChanged } from "@/lib/attendanceEvents";
 import { matchesWorkshopParticipantSearch } from "@/lib/workshopSearch";
 import { formatAlgiersTime } from "@/lib/algiersDate";
 import { toast } from "react-toastify";
@@ -12,7 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
 import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "@/i18n/navigation";
-import { Search, X } from "lucide-react";
+import { Search, X, Loader2 } from "lucide-react";
 
 const SubmitButton = ({ disabled }: { disabled?: boolean }) => {
   const { pending } = useFormStatus();
@@ -59,12 +64,17 @@ const WorkshopAttendanceForm = ({
   existingRecords,
   setOpen,
   sessionInfo,
+  onOptimisticAttendanceChange,
 }: {
   sessionId: number;
   participants: ParticipantWithStudent[];
   existingRecords: WorkshopAttendance[];
   setOpen: (isOpen: boolean) => void;
   sessionInfo?: WorkshopSessionInfo;
+  onOptimisticAttendanceChange?: (
+    studentId: string,
+    status: "PRESENT" | "ABSENT" | null
+  ) => void;
 }) => {
   const t = useTranslations("workshops");
   const tCommon = useTranslations("common");
@@ -130,8 +140,8 @@ const WorkshopAttendanceForm = ({
     );
   }, [activeParticipants, searchQuery]);
 
-  const [attendance, setAttendance] = useState<Record<string, AttendanceStatus>>(() => {
-    const initialState: Record<string, AttendanceStatus> = {};
+  const [attendance, setAttendance] = useState<Record<number, AttendanceStatus>>(() => {
+    const initialState: Record<number, AttendanceStatus> = {};
     activeParticipants.forEach((participant) => {
       const record = existingRecords.find((r) => r.studentId === participant.studentId);
       initialState[participant.id] = record?.status === "PRESENT" ? "PRESENT" : "ABSENT";
@@ -139,8 +149,130 @@ const WorkshopAttendanceForm = ({
     return initialState;
   });
 
-  const handleStatusChange = (participantId: number, status: AttendanceStatus) => {
+  const existingRecordsRef = useRef(existingRecords);
+  useEffect(() => {
+    existingRecordsRef.current = existingRecords;
+  }, [existingRecords]);
+
+  const persistedStatusRef = useRef<Record<number, AttendanceStatus | null>>(
+    Object.fromEntries(
+      activeParticipants.map((participant) => {
+        const record = existingRecords.find((r) => r.studentId === participant.studentId);
+        return [
+          participant.id,
+          record?.status === "PRESENT"
+            ? "PRESENT"
+            : record?.status === "ABSENT"
+            ? "ABSENT"
+            : null,
+        ];
+      })
+    )
+  );
+  const requestSeqRef = useRef<Record<number, number>>({});
+  const inFlightByParticipantRef = useRef<Record<number, number>>({});
+  const [savingCount, setSavingCount] = useState(0);
+
+  // Fill in only newly added participants without overwriting already-initialized choices
+  useEffect(() => {
+    const latestRecords = existingRecordsRef.current;
+    setAttendance((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      activeParticipants.forEach((participant) => {
+        if (next[participant.id] === undefined) {
+          const record = latestRecords.find((r) => r.studentId === participant.studentId);
+          next[participant.id] = record?.status === "PRESENT" ? "PRESENT" : "ABSENT";
+          changed = true;
+        }
+        if (persistedStatusRef.current[participant.id] === undefined) {
+          const record = latestRecords.find((r) => r.studentId === participant.studentId);
+          persistedStatusRef.current[participant.id] =
+            record?.status === "PRESENT"
+              ? "PRESENT"
+              : record?.status === "ABSENT"
+              ? "ABSENT"
+              : null;
+        }
+      });
+      return changed ? next : prev;
+    });
+  }, [activeParticipants]);
+
+  const handleStatusChange = (
+    participant: ParticipantWithStudent,
+    status: AttendanceStatus
+  ) => {
+    const participantId = participant.id;
+    const currentUiStatus = attendance[participantId] ?? "ABSENT";
+    const currentPersistedStatus = persistedStatusRef.current[participantId] ?? null;
+
+    if (
+      currentUiStatus === status &&
+      currentPersistedStatus === status &&
+      !(inFlightByParticipantRef.current[participantId] > 0)
+    ) {
+      return;
+    }
+
+    const previousUiStatus = currentUiStatus;
+    const previousPersistedStatus = currentPersistedStatus;
+    const seq = (requestSeqRef.current[participantId] || 0) + 1;
+    requestSeqRef.current[participantId] = seq;
+
     setAttendance((prev) => ({ ...prev, [participantId]: status }));
+    if (participant.studentId) {
+      onOptimisticAttendanceChange?.(participant.studentId, status);
+    }
+
+    inFlightByParticipantRef.current[participantId] =
+      (inFlightByParticipantRef.current[participantId] || 0) + 1;
+    setSavingCount((c) => c + 1);
+
+    executeWithRetry(() =>
+      markSingleWorkshopAttendanceAction({
+        sessionId,
+        participantId,
+        status,
+      })
+    )
+      .then((res) => {
+        if (!res.success) {
+          if (requestSeqRef.current[participantId] === seq) {
+            setAttendance((prev) => ({ ...prev, [participantId]: previousUiStatus }));
+            if (participant.studentId) {
+              onOptimisticAttendanceChange?.(participant.studentId, previousPersistedStatus);
+            }
+          }
+          toast.error(res.message);
+        } else {
+          if (requestSeqRef.current[participantId] === seq) {
+            persistedStatusRef.current[participantId] = status;
+          }
+          notifyAttendanceChanged({ source: "single-workshop-attendance" });
+        }
+      })
+      .catch((err: any) => {
+        if (requestSeqRef.current[participantId] === seq) {
+          setAttendance((prev) => ({ ...prev, [participantId]: previousUiStatus }));
+          if (participant.studentId) {
+            onOptimisticAttendanceChange?.(participant.studentId, previousPersistedStatus);
+          }
+        }
+        toast.error(
+          err?.message ||
+            (locale === "ar"
+              ? "فشل في حفظ الحضور"
+              : "Erreur de mise à jour de présence")
+        );
+      })
+      .finally(() => {
+        inFlightByParticipantRef.current[participantId] = Math.max(
+          0,
+          (inFlightByParticipantRef.current[participantId] || 1) - 1
+        );
+        setSavingCount((c) => Math.max(0, c - 1));
+      });
   };
 
   const { presentCount, absentCount } = useMemo(() => {
@@ -166,6 +298,7 @@ const WorkshopAttendanceForm = ({
   useEffect(() => {
     if (state?.success) {
       toast.success(state.message);
+      notifyAttendanceChanged({ source: "save-workshop-attendance" });
       setOpen(false);
       startTransition(() => {
         router.refresh();
@@ -222,6 +355,9 @@ const WorkshopAttendanceForm = ({
             <Badge variant="danger" size="sm">
               {t("absentCount", { count: absentCount })}
             </Badge>
+            {savingCount > 0 && (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+            )}
           </div>
         )}
       </div>
@@ -301,19 +437,35 @@ const WorkshopAttendanceForm = ({
                 return (
                   <div
                     key={participant.id}
-                    className="flex items-center justify-between gap-2 p-3 border rounded-lg bg-gray-50 hover:bg-gray-100/70 transition-colors"
+                    className={`flex items-center justify-between gap-2 p-3 border rounded-lg transition-colors ${
+                      currentStatus === "PRESENT"
+                        ? "border-emerald-300 bg-emerald-50/50 hover:bg-emerald-50/80"
+                        : "border-gray-200 bg-gray-50 hover:bg-gray-100/70"
+                    }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {participant.chairNumber && (
-                        <span
-                          className={`inline-flex items-center justify-center font-bold px-2 py-0.5 rounded-full text-xs shrink-0 ${
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleStatusChange(
+                              participant,
+                              currentStatus === "PRESENT" ? "ABSENT" : "PRESENT"
+                            )
+                          }
+                          title={
+                            locale === "ar"
+                              ? "انقر للتبديل بين حاضر وغائب"
+                              : "Cliquer pour basculer présent/absent"
+                          }
+                          className={`inline-flex items-center justify-center font-bold px-2 py-0.5 rounded-full text-xs shrink-0 cursor-pointer active:scale-95 transition-transform ${
                             isGirl
                               ? "bg-pink-100 text-pink-700 border border-pink-300"
                               : "bg-blue-100 text-blue-700 border border-blue-300"
                           }`}
                         >
                           #{participant.chairNumber}
-                        </span>
+                        </button>
                       )}
                       <div className="min-w-0">
                         <p className="font-semibold text-gray-800 text-sm truncate">{displayName}</p>
@@ -338,7 +490,7 @@ const WorkshopAttendanceForm = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() => handleStatusChange(participant.id, "PRESENT")}
+                        onClick={() => handleStatusChange(participant, "PRESENT")}
                         className={`px-3.5 py-1 text-xs sm:text-sm font-semibold rounded-full transition-colors cursor-pointer ${
                           currentStatus === "PRESENT"
                             ? "bg-green-600 text-white shadow-sm"
@@ -349,7 +501,7 @@ const WorkshopAttendanceForm = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleStatusChange(participant.id, "ABSENT")}
+                        onClick={() => handleStatusChange(participant, "ABSENT")}
                         className={`px-3.5 py-1 text-xs sm:text-sm font-semibold rounded-full transition-colors cursor-pointer ${
                           currentStatus === "ABSENT"
                             ? "bg-red-600 text-white shadow-sm"
