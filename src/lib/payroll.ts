@@ -486,6 +486,8 @@ export async function calculateTeachersPayrollBatch(
                   id: true,
                   classId: true,
                   startsAt: true,
+                  isFree: true,
+                  lessonGroups: { select: { classId: true } },
                 },
               },
               student: {
@@ -587,6 +589,7 @@ export async function calculateTeachersPayrollBatch(
           ...lessons.map((l) => l.classId),
           ...lessons.flatMap((l) => (l as any).lessonGroups?.map((lg: any) => lg.classId) || []),
           ...catchUpVisitors.map((cv) => cv.missedLesson?.classId),
+          ...catchUpVisitors.flatMap((cv) => (cv.missedLesson as any)?.lessonGroups?.map((lg: any) => lg.classId) || []),
           ...filteredTeacherClassIds,
         ].filter(Boolean)
       )
@@ -1695,9 +1698,23 @@ export async function computeTeacherPayrollFromData(params: {
       // Catch-up visitors hosted in this lesson are paid as PRESENT ONLY if covered by paid credits in their home group (Rule 8)
       visitorsInLesson.forEach((cv) => {
         if (countedPayingStudentIds.has(cv.studentId)) return;
+        if (cv.missedLesson?.isFree) return;
 
-        const missedClassId = cv.missedLesson?.classId || lesson.classId;
-        const isSameGroupCatchUp = missedClassId === lesson.classId;
+        const missedLessonClassIds = [
+          cv.missedLesson?.classId,
+          ...((cv.missedLesson as any)?.lessonGroups?.map((lg: any) => lg.classId) || []),
+        ].filter(Boolean);
+        const studentHomeEnrollment = (cv.student?.enrollments || []).find(
+          (e: any) => missedLessonClassIds.includes(e.classId) && e.status === "ACTIVE"
+        ) || (cv.student?.enrollments || []).find(
+          (e: any) => missedLessonClassIds.includes(e.classId)
+        );
+        const missedClassId = studentHomeEnrollment?.classId || cv.missedLesson?.classId || lesson.classId;
+        const lessonClassIds = [
+          lesson.classId,
+          ...(((lesson as any).lessonGroups || []).map((lg: any) => lg.classId)),
+        ];
+        const isSameGroupCatchUp = lessonClassIds.includes(missedClassId);
         const catchUpWeight = isSameGroupCatchUp
           ? (studentSessionWeightAtEnd.get(`${cv.studentId}_${lesson.classId}_${lesson.id}`) ??
              studentSessionWeightAtEnd.get(`${cv.studentId}_${lesson.id}`) ??

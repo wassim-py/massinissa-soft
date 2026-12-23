@@ -208,6 +208,18 @@ const TakeAttendancePage = async (
           include: {
             class: true,
             teacher: true,
+            lessonGroups: {
+              include: {
+                class: {
+                  select: {
+                    id: true,
+                    name: true,
+                    pricePerCycle: true,
+                    isFormation: true,
+                  },
+                },
+              },
+            },
           },
         },
       },
@@ -465,12 +477,32 @@ const TakeAttendancePage = async (
 
   const bookPaidStudentIds = new Set<string>(bookVouchers.map((v) => v.studentId));
 
+  const resolveVisitorHomeClass = (v: any) => {
+    const mlClassIds = [
+      v.missedLesson.classId,
+      ...((v.missedLesson as any).lessonGroups?.map((lg: any) => lg.classId) || []),
+    ];
+    const enrolledHome =
+      v.student?.enrollments?.find(
+        (e: any) => mlClassIds.includes(e.classId) && e.status === "ACTIVE"
+      ) ||
+      v.student?.enrollments?.find((e: any) => mlClassIds.includes(e.classId));
+    const homeClassId = enrolledHome?.classId ?? v.missedLesson.classId;
+    const homeClassObj =
+      homeClassId === v.missedLesson.classId
+        ? v.missedLesson.class
+        : (v.missedLesson as any).lessonGroups?.find(
+            (lg: any) => lg.classId === homeClassId
+          )?.class || v.missedLesson.class;
+    return { homeClassId, homeClassObj, enrollment: enrolledHome };
+  };
+
   const externalCatchUpVisitors = catchUpVisitors.filter(
-    (v) => !allClassIds.includes(v.missedLesson.classId)
+    (v) => !allClassIds.includes(resolveVisitorHomeClass(v).homeClassId)
   );
 
   const inGroupCatchUpAttendees = catchUpVisitors.filter(
-    (v) => allClassIds.includes(v.missedLesson.classId)
+    (v) => allClassIds.includes(resolveVisitorHomeClass(v).homeClassId)
   );
 
   const formattedInGroupCatchUps = inGroupCatchUpAttendees.map((v) => {
@@ -478,19 +510,20 @@ const TakeAttendancePage = async (
       locale === "ar" ? "ar-DZ" : "fr-DZ",
       { weekday: "short", day: "numeric", month: "numeric" }
     );
+    const { homeClassObj } = resolveVisitorHomeClass(v);
     return {
       studentId: v.studentId,
       missedLessonId: v.missedLessonId,
       missedStartsAt: v.missedLesson.startsAt,
-      missedClassName: v.missedLesson.class?.name || "",
+      missedClassName: homeClassObj?.name || v.missedLesson.class?.name || "",
       missedDateFormatted: missedDate,
     };
   });
 
   const formattedCatchUpVisitors = externalCatchUpVisitors.map((v) => {
     const s = v.student;
-    const missedClassId = v.missedLesson.classId;
-    const vEnr = s.enrollments?.find((e: any) => e.classId === missedClassId);
+    const { homeClassId: missedClassId, homeClassObj, enrollment: vEnr } =
+      resolveVisitorHomeClass(v);
     const payerId = s.family?.payerStudentId;
     const isPayerInMissedClass = Boolean(
       payerId &&
@@ -536,8 +569,8 @@ const TakeAttendancePage = async (
     });
 
     const vCredit = computeStudentCreditAndSessions({
-      pricePerCycle: Number(v.missedLesson.class.pricePerCycle || 0),
-      isFormation: Boolean(v.missedLesson.class.isFormation),
+      pricePerCycle: Number(homeClassObj?.pricePerCycle ?? v.missedLesson.class.pricePerCycle ?? 0),
+      isFormation: Boolean(homeClassObj?.isFormation ?? v.missedLesson.class.isFormation),
       payerStatus: vPayerStatus,
       discountType: (vEnr as any)?.discountType,
       discountValue: (vEnr as any)?.discountValue != null ? Number((vEnr as any).discountValue) : null,
@@ -565,7 +598,7 @@ const TakeAttendancePage = async (
       phone: s.phone || null,
       missedLessonId: v.missedLessonId,
       missedClassId,
-      missedClassName: v.missedLesson.class.name,
+      missedClassName: homeClassObj?.name || v.missedLesson.class.name,
       missedTeacherName: v.missedLesson.teacher.name,
       missedStartsAt: v.missedLesson.startsAt,
       recordedAt: v.recordedAt,

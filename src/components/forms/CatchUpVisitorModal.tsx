@@ -15,6 +15,9 @@ interface MissedLesson {
   teacherName: string;
   startsAt: string | Date;
   isUpcoming?: boolean;
+  isExtra?: boolean;
+  isCatchUp?: boolean;
+  isFree?: boolean;
   remainingCredits?: number | null;
 }
 
@@ -516,8 +519,25 @@ export default function CatchUpVisitorModal({
                           className="mt-0.5 text-amber-600 focus:ring-amber-500 cursor-pointer accent-amber-600"
                         />
                         <div className="flex-1 text-xs space-y-1">
-                          <div className="font-bold text-gray-900 flex items-center justify-between">
-                            <span>{t("groupClassLabel", { name: ml.className })}</span>
+                          <div className="font-bold text-gray-900 flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span>{t("groupClassLabel", { name: ml.className })}</span>
+                              {ml.isExtra && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 font-semibold">
+                                  {t("extraBadge")}
+                                </span>
+                              )}
+                              {ml.isCatchUp && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200 font-semibold">
+                                  {t("catchUpBadge")}
+                                </span>
+                              )}
+                              {ml.isFree && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-semibold">
+                                  {t("freeBadge")}
+                                </span>
+                              )}
+                            </div>
                             <span className="text-gray-500 font-normal">{lessonDate}</span>
                           </div>
                           <div className="text-gray-600 text-[11px] flex items-center justify-between gap-2 flex-wrap">
@@ -540,9 +560,13 @@ export default function CatchUpVisitorModal({
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 font-semibold border border-blue-200 shrink-0">
                                   {locale === "ar" ? "استدراك مسبق (حصة قادمة)" : "Rattrapage anticipé (à venir)"}
                                 </span>
-                              ) : (
+                              ) : ml.attendanceId ? (
                                 <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-50 text-red-700 font-semibold border border-red-200 shrink-0">
                                   {locale === "ar" ? "غياب مسجل" : "Absence enregistrée"}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-gray-100 text-gray-700 font-semibold border border-gray-200 shrink-0">
+                                  {locale === "ar" ? "حصة سابقة غير مسجلة" : "Séance passée non enregistrée"}
                                 </span>
                               )}
                             </div>

@@ -3051,11 +3051,34 @@ export const saveAttendance = async (
 
         const visitorRecords = await tx.catchUpAttendance.findMany({
           where: { catchUpLessonId: lessonId },
-          select: { studentId: true, missedLesson: { select: { classId: true } } },
+          select: {
+            studentId: true,
+            missedLesson: {
+              select: {
+                classId: true,
+                lessonGroups: { select: { classId: true } },
+              },
+            },
+            student: {
+              select: {
+                enrollments: {
+                  where: { status: { in: ["ACTIVE", "SUSPENDED"] } },
+                  select: { classId: true },
+                },
+              },
+            },
+          },
         });
+        const targetClassIdSet = new Set<number>(targetClassIds);
         const externalVisitorStudentIds = new Set(
           visitorRecords
-            .filter((v) => v.missedLesson.classId !== lessonInfo?.classId)
+            .filter((v) => {
+              const studentEnrolledClassIds = (v.student?.enrollments || []).map((e) => e.classId);
+              if (studentEnrolledClassIds.length > 0) {
+                return !studentEnrolledClassIds.some((cid) => targetClassIdSet.has(cid));
+              }
+              return !targetClassIdSet.has(v.missedLesson.classId);
+            })
             .map((v) => v.studentId)
         );
 
@@ -4859,6 +4882,9 @@ export async function searchCatchUpCandidatesAction(
         branchId: true,
         startsAt: true,
         teacherId: true,
+        lessonGroups: {
+          select: { classId: true },
+        },
         class: {
           select: {
             id: true,
@@ -4875,6 +4901,11 @@ export async function searchCatchUpCandidatesAction(
     if (!currentLesson) {
       return { success: false, error: true, message: "الحصة غير موجودة.", candidates: [] };
     }
+
+    const currentLessonClassIds = new Set<number>([
+      currentLesson.classId,
+      ...(currentLesson.lessonGroups || []).map((lg) => lg.classId),
+    ]);
 
     const targetTeacherId = currentLesson.teacherId || currentLesson.class?.teacherId;
     const targetLevelId = currentLesson.class?.levelId;
@@ -4993,10 +5024,17 @@ export async function searchCatchUpCandidatesAction(
               select: {
                 id: true,
                 startsAt: true,
+                isExtra: true,
+                isCatchUp: true,
                 isFree: true,
                 isTeacherAbsent: true,
                 classId: true,
-                lessonGroups: { select: { classId: true } },
+                lessonGroups: {
+                  select: {
+                    classId: true,
+                    class: { select: { id: true, name: true } },
+                  },
+                },
                 class: {
                   select: { id: true, name: true },
                 },
@@ -5093,11 +5131,11 @@ export async function searchCatchUpCandidatesAction(
                 lessons: {
                   where: {
                     id: { not: currentLessonId },
-                    isFree: false,
                     isTeacherAbsent: false,
                   },
                   select: {
                     id: true,
+                    classId: true,
                     startsAt: true,
                     endsAt: true,
                     isExtra: true,
@@ -5107,11 +5145,19 @@ export async function searchCatchUpCandidatesAction(
                     recurrenceStartAt: true,
                     recurrenceEndAt: true,
                     isSingleOccurrence: true,
+                    class: { select: { id: true, name: true } },
+                    teacher: { select: { id: true, name: true } },
+                    lessonGroups: {
+                      select: {
+                        classId: true,
+                        class: { select: { id: true, name: true } },
+                      },
+                    },
                   },
                   orderBy: {
                     startsAt: "desc",
                   },
-                  take: 30,
+                  take: 60,
                 },
               },
             },
@@ -5130,16 +5176,70 @@ export async function searchCatchUpCandidatesAction(
 
     const resolvedSlotKeys = new Set<string>();
     const classesToCheck = new Map<number, any>();
+    const classLessonsByClassId = new Map<number, any[]>();
     for (const s of students) {
       for (const enr of s.enrollments || []) {
         if (enr.class && !classesToCheck.has(enr.class.id)) {
           classesToCheck.set(enr.class.id, enr.class);
+          classLessonsByClassId.set(enr.class.id, [...(enr.class.lessons || [])]);
         }
       }
     }
 
-    for (const [classId, cls] of classesToCheck.entries()) {
-      const classLessons = cls.lessons || [];
+    // Also include multi-group lessons (e.g. special Extra / Catch-Up / Free lessons)
+    // linked to any enrolled class via LessonGroup, where the student's class is a secondary group.
+    const enrolledClassIds = Array.from(classesToCheck.keys());
+    if (enrolledClassIds.length > 0) {
+      const multiGroupLessons = await prisma.lesson.findMany({
+        where: {
+          id: { not: currentLessonId },
+          isTeacherAbsent: false,
+          lessonGroups: {
+            some: { classId: { in: enrolledClassIds } },
+          },
+        },
+        select: {
+          id: true,
+          classId: true,
+          startsAt: true,
+          endsAt: true,
+          isExtra: true,
+          isCatchUp: true,
+          isFree: true,
+          isTeacherAbsent: true,
+          recurrenceStartAt: true,
+          recurrenceEndAt: true,
+          isSingleOccurrence: true,
+          class: { select: { id: true, name: true } },
+          teacher: { select: { id: true, name: true } },
+          lessonGroups: {
+            select: {
+              classId: true,
+              class: { select: { id: true, name: true } },
+            },
+          },
+        },
+        orderBy: { startsAt: "desc" },
+        take: 100,
+      });
+
+      for (const ml of multiGroupLessons) {
+        const associatedIds = new Set<number>([
+          ml.classId,
+          ...(ml.lessonGroups || []).map((lg) => lg.classId),
+        ]);
+        for (const cid of associatedIds) {
+          const list = classLessonsByClassId.get(cid);
+          if (!list) continue;
+          if (!list.some((existing: any) => existing.id === ml.id)) {
+            list.push(ml);
+          }
+        }
+      }
+    }
+
+    for (const [classId] of classesToCheck.entries()) {
+      const classLessons = classLessonsByClassId.get(classId) || [];
       const recurringTemplates = classLessons.filter(
         (l: any) =>
           !l.isExtra &&
@@ -5186,6 +5286,7 @@ export async function searchCatchUpCandidatesAction(
                 where: { id: newLessonId },
                 select: {
                   id: true,
+                  classId: true,
                   startsAt: true,
                   endsAt: true,
                   isExtra: true,
@@ -5195,6 +5296,14 @@ export async function searchCatchUpCandidatesAction(
                   recurrenceStartAt: true,
                   recurrenceEndAt: true,
                   isSingleOccurrence: true,
+                  class: { select: { id: true, name: true } },
+                  teacher: { select: { id: true, name: true } },
+                  lessonGroups: {
+                    select: {
+                      classId: true,
+                      class: { select: { id: true, name: true } },
+                    },
+                  },
                 },
               });
               if (newlyCreated && !classLessons.some((l: any) => l.id === newlyCreated.id)) {
@@ -5289,35 +5398,57 @@ export async function searchCatchUpCandidatesAction(
         teacherName: string;
         startsAt: Date | string;
         isUpcoming: boolean;
+        isExtra: boolean;
+        isCatchUp: boolean;
+        isFree: boolean;
         remainingCredits: number | null;
       }> = [];
 
-      // 1. Existing marked absences
+      const formatLessonGroupName = (lessonObj: any, fallbackClassName: string) => {
+        const names = Array.from(
+          new Set(
+            [
+              lessonObj?.class?.name || fallbackClassName,
+              ...((lessonObj?.lessonGroups || [])
+                .map((lg: any) => lg.class?.name)
+                .filter(Boolean)),
+            ].filter(Boolean)
+          )
+        );
+        return names.length > 0 ? names.join(" + ") : fallbackClassName;
+      };
+
+      // 1. Existing marked absences (including special lessons: Extra, Catch-Up, Free, and multi-group)
       s.attendances.forEach((a) => {
         if (
           (a.status === "ABSENT" || a.status === "NOT_DEFINED") &&
-          !a.lesson.isFree &&
           !a.lesson.isTeacherAbsent &&
           !alreadyCaughtUpLessonIds.has(a.lessonId) &&
           a.lessonId !== currentLessonId &&
           !seenLessonIds.has(a.lessonId)
         ) {
           seenLessonIds.add(a.lessonId);
-          const clsId = a.lesson.class.id;
+          const matchedEnrolledClassId = classCreditsMap.has(a.lesson.class.id)
+            ? a.lesson.class.id
+            : ((a.lesson.lessonGroups || []).find((lg: any) => classCreditsMap.has(lg.classId))?.classId ??
+               a.lesson.class.id);
           eligiblePastLessons.push({
             attendanceId: a.id,
             lessonId: a.lesson.id,
-            classId: clsId,
-            className: a.lesson.class.name,
+            classId: matchedEnrolledClassId,
+            className: formatLessonGroupName(a.lesson, a.lesson.class.name),
             teacherName: a.lesson.teacher?.name || "",
             startsAt: a.lesson.startsAt,
             isUpcoming: false,
-            remainingCredits: classCreditsMap.get(clsId) ?? null,
+            isExtra: Boolean((a.lesson as any).isExtra),
+            isCatchUp: Boolean((a.lesson as any).isCatchUp),
+            isFree: Boolean(a.lesson.isFree),
+            remainingCredits: classCreditsMap.get(matchedEnrolledClassId) ?? null,
           });
         }
       });
 
-      // 2. Upcoming / unrecorded lessons from enrolled classes
+      // 2. Upcoming / unrecorded lessons from enrolled classes (including special & multi-group lessons)
       const eligibleUpcomingLessons: Array<{
         attendanceId: number | null;
         lessonId: number;
@@ -5326,6 +5457,9 @@ export async function searchCatchUpCandidatesAction(
         teacherName: string;
         startsAt: Date | string;
         isUpcoming: boolean;
+        isExtra: boolean;
+        isCatchUp: boolean;
+        isFree: boolean;
         remainingCredits: number | null;
       }> = [];
 
@@ -5336,8 +5470,9 @@ export async function searchCatchUpCandidatesAction(
         const enrThresholdMs = enr.enrolledAt
           ? new Date(enr.enrolledAt).getTime() - 2 * 60 * 60 * 1000
           : null;
-        (cls.lessons || []).forEach((l) => {
-          if (l.isFree || (l as any).isTeacherAbsent) {
+        const mergedClassLessons = classLessonsByClassId.get(cls.id) || cls.lessons || [];
+        mergedClassLessons.forEach((l: any) => {
+          if (l.isTeacherAbsent) {
             return;
           }
           const lessonStartMs = new Date(l.startsAt).getTime();
@@ -5347,9 +5482,9 @@ export async function searchCatchUpCandidatesAction(
           }
           if (
             !isLessonApplicableToEnrollment(
-              { ...l, classId: cls.id },
+              { ...l, classId: l.classId ?? cls.id, lessonGroups: l.lessonGroups },
               cls.id,
-              enr as any
+              { ...enr, student: s } as any
             )
           ) {
             return;
@@ -5369,10 +5504,13 @@ export async function searchCatchUpCandidatesAction(
               attendanceId: att?.id || null,
               lessonId: l.id,
               classId: cls.id,
-              className: cls.name,
-              teacherName: cls.teacher?.name || "",
+              className: formatLessonGroupName(l, cls.name),
+              teacherName: l.teacher?.name || cls.teacher?.name || "",
               startsAt: l.startsAt,
               isUpcoming: isActuallyUpcoming,
+              isExtra: Boolean(l.isExtra),
+              isCatchUp: Boolean(l.isCatchUp),
+              isFree: Boolean(l.isFree),
               remainingCredits: classCreditsMap.get(cls.id) ?? null,
             };
             if (isActuallyUpcoming) {
@@ -5403,7 +5541,9 @@ export async function searchCatchUpCandidatesAction(
         phone: s.phone,
         branchName: s.registeredBranch?.name || null,
         remainingCredits: classCreditsMap.size > 0 ? Array.from(classCreditsMap.values())[0] : null,
-        isEnrolledInCurrentClass: (s.enrollments || []).some((e: any) => e.class?.id === currentLesson.classId),
+        isEnrolledInCurrentClass: (s.enrollments || []).some((e: any) =>
+          currentLessonClassIds.has(e.class?.id)
+        ),
         missedLessons: combinedLessons,
       };
     });
@@ -5467,7 +5607,10 @@ export async function recordCatchUpAttendanceAction(data: {
     // Verify catch-up lesson exists
     const catchUpLesson = await prisma.lesson.findUnique({
       where: { id: catchUpLessonId },
-      include: { class: true },
+      include: {
+        class: true,
+        lessonGroups: { select: { classId: true } },
+      },
     });
 
     if (!catchUpLesson) {
@@ -5477,7 +5620,10 @@ export async function recordCatchUpAttendanceAction(data: {
     // Verify missed lesson exists
     const missedLesson = await prisma.lesson.findUnique({
       where: { id: missedLessonId },
-      include: { class: true },
+      include: {
+        class: true,
+        lessonGroups: { select: { classId: true } },
+      },
     });
 
     if (!missedLesson) {
@@ -5534,13 +5680,23 @@ export async function recordCatchUpAttendanceAction(data: {
       }
     }
 
-    // Verify student is enrolled in missedLesson's class
-    const enrollment = await prisma.enrollment.findFirst({
+    // Verify student is enrolled in missedLesson's primary or secondary (multi-group special lesson) class
+    const missedLessonClassIds = Array.from(
+      new Set([
+        missedLesson.classId,
+        ...(missedLesson.lessonGroups || []).map((lg) => lg.classId),
+      ])
+    );
+    const studentMissedEnrollments = await prisma.enrollment.findMany({
       where: {
         studentId,
-        classId: missedLesson.classId,
+        classId: { in: missedLessonClassIds },
       },
     });
+    const enrollment =
+      studentMissedEnrollments.find((e) => e.status === "ACTIVE") ||
+      studentMissedEnrollments[0] ||
+      null;
 
     if (!enrollment) {
       return {
@@ -5549,6 +5705,14 @@ export async function recordCatchUpAttendanceAction(data: {
         message: "التلميذ غير مسجل في فوج الحصة المطلوب استدراكها.",
       };
     }
+
+    const catchUpLessonClassIds = Array.from(
+      new Set([
+        catchUpLesson.classId,
+        ...(catchUpLesson.lessonGroups || []).map((lg) => lg.classId),
+      ])
+    );
+    const isSameGroup = catchUpLessonClassIds.includes(enrollment.classId);
 
     // Check if already caught up (§2.12: a student can only catch up a given missed lesson once)
     const existingCatchUp = await prisma.catchUpAttendance.findUnique({
@@ -5615,8 +5779,9 @@ export async function recordCatchUpAttendanceAction(data: {
         });
       }
 
-      // 2. If catching up in the same group, ensure attendance for catchUpLessonId is marked PRESENT
-      if (missedLesson.classId === catchUpLesson.classId) {
+      // 2. If catching up in the same group (or a multi-group lesson that includes the student's group),
+      // ensure attendance for catchUpLessonId is marked PRESENT
+      if (isSameGroup) {
         const catchUpAtt = await tx.attendance.findFirst({
           where: { lessonId: catchUpLessonId, studentId },
         });
@@ -5655,14 +5820,17 @@ export async function recordCatchUpAttendanceAction(data: {
     safeRevalidatePath(`/list/attendance/take/${missedLessonId}`);
     safeRevalidatePath(`/list/attendance/class/${missedLesson.classId}`);
     safeRevalidatePath(`/list/attendance/class/${catchUpLesson.classId}`);
+    safeRevalidatePath(`/list/attendance/class/${enrollment.classId}`);
     safeRevalidatePath(`/list/payments/class/${missedLesson.classId}`);
+    safeRevalidatePath(`/list/payments/class/${enrollment.classId}`);
     safeRevalidatePath(`/list/students/${studentId}`);
 
-    const isSameGroup = missedLesson.classId === catchUpLesson.classId;
     return {
       success: true,
       error: false,
-      message: isSameGroup
+      message: missedLesson.isFree
+        ? "تم تسجيل الاستدراك للحصة المجانية بنجاح (دون خصم أي حصة من الرصيد)."
+        : isSameGroup
         ? "تم تسجيل الاستدراك بنجاح وخصم حصة واحدة فقط."
         : isBeforeAbsence
         ? "تم تسجيل الاستدراك المسبق بنجاح وخصم حصة واحدة فقط."
@@ -5693,7 +5861,10 @@ export async function removeCatchUpAttendanceAction(
 
     const catchUpRecord = await prisma.catchUpAttendance.findUnique({
       where: { id: catchUpAttendanceId },
-      include: { missedLesson: true, catchUpLesson: true },
+      include: {
+        missedLesson: { include: { lessonGroups: { select: { classId: true } } } },
+        catchUpLesson: { include: { lessonGroups: { select: { classId: true } } } },
+      },
     });
 
     if (!catchUpRecord) {
@@ -5744,14 +5915,33 @@ export async function removeCatchUpAttendanceAction(
 
       // If this was an in-group catch-up where recordCatchUpAttendanceAction auto-created a PRESENT row on catchUpLessonId,
       // remove that linked PRESENT row so no ghost attendance remains
-      if (missedLesson && catchUpLesson && missedLesson.classId === catchUpLesson.classId) {
-        await tx.attendance.deleteMany({
-          where: {
-            lessonId: catchUpRecord.catchUpLessonId,
-            studentId,
-            status: "PRESENT",
-          },
+      if (missedLesson && catchUpLesson) {
+        const missedClassIds = new Set<number>([
+          missedLesson.classId,
+          ...((missedLesson as any).lessonGroups || []).map((lg: any) => lg.classId),
+        ]);
+        const catchUpClassIds = new Set<number>([
+          catchUpLesson.classId,
+          ...((catchUpLesson as any).lessonGroups || []).map((lg: any) => lg.classId),
+        ]);
+        const studentEnrs = await tx.enrollment.findMany({
+          where: { studentId, classId: { in: Array.from(missedClassIds) } },
+          select: { classId: true, status: true },
         });
+        const homeEnr = studentEnrs.find((e) => e.status === "ACTIVE") || studentEnrs[0];
+        const wasSameGroup = homeEnr
+          ? catchUpClassIds.has(homeEnr.classId)
+          : missedLesson.classId === catchUpLesson.classId;
+
+        if (wasSameGroup) {
+          await tx.attendance.deleteMany({
+            where: {
+              lessonId: catchUpRecord.catchUpLessonId,
+              studentId,
+              status: "PRESENT",
+            },
+          });
+        }
       }
     });
 

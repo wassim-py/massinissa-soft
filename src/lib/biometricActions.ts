@@ -1827,6 +1827,7 @@ export async function getBiometricCatchUpOptionsAction(studentId: string, branch
       where: {
         studentId,
         status: { in: ["ABSENT", "NOT_DEFINED"] },
+        lesson: { isTeacherAbsent: false },
       },
       include: {
         lesson: {
@@ -1841,12 +1842,17 @@ export async function getBiometricCatchUpOptionsAction(studentId: string, branch
                 isFormation: true,
               },
             },
+            lessonGroups: {
+              include: {
+                class: { select: { id: true, name: true } },
+              },
+            },
             teacher: { select: { id: true, name: true } },
           },
         },
       },
       orderBy: { lesson: { startsAt: "desc" } },
-      take: 20,
+      take: 25,
     });
 
     const existingCatchUps = await prisma.catchUpAttendance.findMany({
@@ -1859,14 +1865,25 @@ export async function getBiometricCatchUpOptionsAction(studentId: string, branch
       .filter((a) => !caughtUpSet.has(a.lessonId))
       .map((a) => {
         const cls = a.lesson.class;
+        const groupNames = Array.from(
+          new Set([
+            cls.name,
+            ...((a.lesson.lessonGroups || [])
+              .map((lg) => lg.class?.name)
+              .filter(Boolean)),
+          ])
+        ).join(" + ");
         return {
           lessonId: a.lessonId,
-          className: cls.name,
+          className: groupNames || cls.name,
           teacherId: a.lesson.teacherId || cls.teacherId,
           teacherName: a.lesson.teacher.name,
           levelId: cls.levelId,
           formationLevelId: cls.formationLevelId,
           isFormation: Boolean(cls.isFormation),
+          isExtra: Boolean(a.lesson.isExtra),
+          isCatchUp: Boolean(a.lesson.isCatchUp),
+          isFree: Boolean(a.lesson.isFree),
           startsAt: a.lesson.startsAt.toISOString(),
         };
       });
@@ -1875,6 +1892,7 @@ export async function getBiometricCatchUpOptionsAction(studentId: string, branch
     const allActiveBranchLessons = await prisma.lesson.findMany({
       where: {
         branchId: activeBranchId,
+        isTeacherAbsent: false,
         startsAt: { lte: windowEnd },
         endsAt: { gte: windowStart },
         class: ACTIVE_CLASS_WHERE,
@@ -1888,6 +1906,11 @@ export async function getBiometricCatchUpOptionsAction(studentId: string, branch
             levelId: true,
             formationLevelId: true,
             isFormation: true,
+          },
+        },
+        lessonGroups: {
+          include: {
+            class: { select: { id: true, name: true } },
           },
         },
         teacher: { select: { id: true, name: true } },
@@ -1914,19 +1937,35 @@ export async function getBiometricCatchUpOptionsAction(studentId: string, branch
 
     return {
       success: true,
-      activeBranchLessons: activeBranchLessons.map((l) => ({
-        id: l.id,
-        classId: l.classId,
-        className: l.class.name,
-        teacherName: l.teacher.name,
-        classroomName: l.classroom?.name || "",
-        startsAt: l.startsAt.toISOString(),
-        endsAt: l.endsAt.toISOString(),
-      })),
+      activeBranchLessons: activeBranchLessons.map((l) => {
+        const groupNames = Array.from(
+          new Set([
+            l.class.name,
+            ...((l.lessonGroups || [])
+              .map((lg) => lg.class?.name)
+              .filter(Boolean)),
+          ])
+        ).join(" + ");
+        return {
+          id: l.id,
+          classId: l.classId,
+          className: groupNames || l.class.name,
+          teacherName: l.teacher.name,
+          classroomName: l.classroom?.name || "",
+          isExtra: Boolean(l.isExtra),
+          isCatchUp: Boolean(l.isCatchUp),
+          isFree: Boolean(l.isFree),
+          startsAt: l.startsAt.toISOString(),
+          endsAt: l.endsAt.toISOString(),
+        };
+      }),
       uncaughtMissedLessons: uncaughtMissedLessons.map((m) => ({
         lessonId: m.lessonId,
         className: m.className,
         teacherName: m.teacherName,
+        isExtra: m.isExtra,
+        isCatchUp: m.isCatchUp,
+        isFree: m.isFree,
         startsAt: m.startsAt,
       })),
     };

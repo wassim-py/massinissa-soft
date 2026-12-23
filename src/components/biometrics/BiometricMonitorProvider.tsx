@@ -759,6 +759,9 @@ export default function BiometricMonitorProvider({
       className: string;
       teacherName: string;
       classroomName: string;
+      isExtra?: boolean;
+      isCatchUp?: boolean;
+      isFree?: boolean;
       startsAt: string;
       endsAt: string;
     }>;
@@ -766,6 +769,9 @@ export default function BiometricMonitorProvider({
       lessonId: number;
       className: string;
       teacherName: string;
+      isExtra?: boolean;
+      isCatchUp?: boolean;
+      isFree?: boolean;
       startsAt: string;
     }>;
   }>({
@@ -3364,12 +3370,21 @@ export default function BiometricMonitorProvider({
                       className="w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 bg-white outline-none focus:border-blue-600"
                       required
                     >
-                      {catchUpOptions.uncaughtMissedLessons.map((m) => (
-                        <option key={m.lessonId} value={m.lessonId}>
-                          {m.className} ({m.teacherName}) —{" "}
-                          {new Date(m.startsAt).toLocaleDateString("fr-DZ")}
-                        </option>
-                      ))}
+                      {catchUpOptions.uncaughtMissedLessons.map((m) => {
+                        const typeTag = m.isExtra
+                          ? (isAr ? " [إضافية]" : " [Supplémentaire]")
+                          : m.isCatchUp
+                          ? (isAr ? " [استدراكية]" : " [Rattrapage]")
+                          : m.isFree
+                          ? (isAr ? " [مجانية]" : " [Gratuite]")
+                          : "";
+                        return (
+                          <option key={m.lessonId} value={m.lessonId}>
+                            {m.className}{typeTag} ({m.teacherName}) —{" "}
+                            {new Date(m.startsAt).toLocaleDateString("fr-DZ")}
+                          </option>
+                        );
+                      })}
                     </select>
                   )}
                 </div>
@@ -3395,12 +3410,21 @@ export default function BiometricMonitorProvider({
                       className="w-full rounded-md border border-gray-300 px-3 py-2 text-gray-900 bg-white outline-none focus:border-blue-600"
                       required
                     >
-                      {catchUpOptions.activeBranchLessons.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.className} ({l.classroomName || l.teacherName}) —{" "}
-                          {formatShortTime(l.startsAt)}
-                        </option>
-                      ))}
+                      {catchUpOptions.activeBranchLessons.map((l) => {
+                        const typeTag = l.isExtra
+                          ? (isAr ? " [إضافية]" : " [Supplémentaire]")
+                          : l.isCatchUp
+                          ? (isAr ? " [استدراكية]" : " [Rattrapage]")
+                          : l.isFree
+                          ? (isAr ? " [مجانية]" : " [Gratuite]")
+                          : "";
+                        return (
+                          <option key={l.id} value={l.id}>
+                            {l.className}{typeTag} ({l.classroomName || l.teacherName}) —{" "}
+                            {formatShortTime(l.startsAt)}
+                          </option>
+                        );
+                      })}
                     </select>
                   )}
                 </div>

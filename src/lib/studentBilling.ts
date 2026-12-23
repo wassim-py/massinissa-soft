@@ -1453,9 +1453,17 @@ export function computeStudentConsumedSessions({
   enrolledAt?: Date | string | null;
 }): number {
   const nonRevisionAttendances = (attendances || []).filter((a) => !a.isRevisionVisitor);
+  const freeLessonIds = new Set(
+    (lessons || []).filter((l) => l.isFree).map((l) => l.id)
+  );
   if (!lessons || lessons.length === 0 || nonRevisionAttendances.length === 0) {
     const validCatchUps = (catchUps || []).filter(
-      (c: any) => !c.isTransferCatchUp && c.recordedBy !== "transfer"
+      (c: any) =>
+        !c.isTransferCatchUp &&
+        c.recordedBy !== "transfer" &&
+        !c.missedLesson?.isFree &&
+        !c.missedLesson?.isTeacherAbsent &&
+        !freeLessonIds.has(c.missedLessonId)
     );
     return validCatchUps.length;
   }
@@ -1470,7 +1478,13 @@ export function computeStudentConsumedSessions({
   const lessonIds = new Set(lessons.map((l) => l.id));
   let extraCatchUp = history.filter((h) => h.bothPresentAndCaughtUp).length;
   (catchUps || []).forEach((c: any) => {
-    if (c.isTransferCatchUp || c.recordedBy === "transfer") {
+    if (
+      c.isTransferCatchUp ||
+      c.recordedBy === "transfer" ||
+      c.missedLesson?.isFree ||
+      c.missedLesson?.isTeacherAbsent ||
+      freeLessonIds.has(c.missedLessonId)
+    ) {
       return;
     }
     // Visiting student attending catch-up in this host class from another group:
@@ -3165,6 +3179,9 @@ export function computeStudentCreditAndSessions({
     (catchUps || []).forEach((c: any) => {
       const ml = c.missedLesson;
       const mlId = c.missedLessonId;
+      if (ml?.isFree || ml?.isTeacherAbsent) {
+        return;
+      }
       if (c.catchUpLessonId && seenLessonIds.has(c.catchUpLessonId) && !seenLessonIds.has(mlId)) {
         return;
       }
@@ -3212,9 +3229,16 @@ export function computeStudentCreditAndSessions({
 
   const accountedCatchUps = new Set(history.filter((h) => h.isCatchUp).map((h) => h.lessonId));
   const relevantLessonIds = new Set(relevantLessons.map((l) => l.id));
+  const freeLessonIds = new Set((lessons || []).filter((l) => l.isFree).map((l) => l.id));
   let extraCatchUpConsumed = history.filter((h) => h.bothPresentAndCaughtUp).length;
   (catchUps || []).forEach((c: any) => {
-    if (c.isTransferCatchUp || c.recordedBy === "transfer") {
+    if (
+      c.isTransferCatchUp ||
+      c.recordedBy === "transfer" ||
+      c.missedLesson?.isFree ||
+      c.missedLesson?.isTeacherAbsent ||
+      freeLessonIds.has(c.missedLessonId)
+    ) {
       return;
     }
     if (c.catchUpLessonId && relevantLessonIds.has(c.catchUpLessonId) && !relevantLessonIds.has(c.missedLessonId)) {
@@ -3783,6 +3807,9 @@ export function computeSuspensionDebtBreakdown(
     (catchUps || []).forEach((c: any) => {
       const ml = c.missedLesson;
       const mlId = c.missedLessonId;
+      if (ml?.isFree || ml?.isTeacherAbsent) {
+        return;
+      }
       if (c.catchUpLessonId && seenLessonIds.has(c.catchUpLessonId) && !seenLessonIds.has(mlId)) {
         return;
       }
@@ -3830,9 +3857,16 @@ export function computeSuspensionDebtBreakdown(
 
   const accountedCatchUps = new Set(history.filter((h) => h.isCatchUp).map((h) => h.lessonId));
   const relevantLessonIds = new Set(relevantLessons.map((l) => l.id));
+  const freeLessonIds = new Set((lessons || []).filter((l) => l.isFree).map((l) => l.id));
   let extraCatchUpConsumed = history.filter((h) => h.bothPresentAndCaughtUp).length;
   (catchUps || []).forEach((c: any) => {
-    if (c.isTransferCatchUp || c.recordedBy === "transfer") {
+    if (
+      c.isTransferCatchUp ||
+      c.recordedBy === "transfer" ||
+      c.missedLesson?.isFree ||
+      c.missedLesson?.isTeacherAbsent ||
+      freeLessonIds.has(c.missedLessonId)
+    ) {
       return;
     }
     if (c.catchUpLessonId && relevantLessonIds.has(c.catchUpLessonId) && !relevantLessonIds.has(c.missedLessonId)) {
