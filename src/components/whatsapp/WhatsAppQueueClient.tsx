@@ -957,6 +957,23 @@ export default function WhatsAppQueueClient({
                       {/* Trigger + Time */}
                       <td className="p-3.5">
                         <div>{getTriggerBadge(item.triggerType, item.revisionNumber)}</div>
+                        {(item.triggerType === "CREDIT_ZERO_INSTANT" ||
+                          item.triggerType === "CREDIT_ZERO_PRE_LESSON_24H") &&
+                          typeof item.liveNetSessions === "number" && (
+                            <div className="mt-1">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold font-mono ${
+                                  item.liveNetSessions > 0
+                                    ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                    : "bg-rose-50 text-rose-700 border border-rose-200"
+                                }`}
+                              >
+                                {isAr
+                                  ? `الرصيد الحالي: ${item.liveNetSessions} حصة`
+                                  : `Solde actuel : ${item.liveNetSessions} séance(s)`}
+                              </span>
+                            </div>
+                          )}
                         <div className="text-[10px] text-gray-400 font-mono mt-1">
                           {formatAlgiersTime(item.createdAt, selectedDate === "ALL")}
                         </div>

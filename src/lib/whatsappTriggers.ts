@@ -7,10 +7,13 @@ import prisma from "@/lib/prisma";
 import {
   getOrCreateWhatsAppConfig,
   resolveStudentWhatsAppRecipient,
-  verifyCreditIsStillZeroJit,
+  evaluateStudentWhatsAppCredit,
+  evaluateStudentsWhatsAppCreditBatch,
+  whatsappCreditKey,
   isWithinQuietHours,
   isStudentActiveForWhatsApp,
   PhoneCandidate,
+  WhatsAppCreditEvaluation,
 } from "./whatsappUtils";
 import { getAlgiersDayBounds } from "@/lib/algiersDate";
 import { formatWhatsAppMessage, DEFAULT_TEMPLATES } from "./whatsappTemplates";
@@ -301,24 +304,28 @@ export async function handleCreditZeroInstantTrigger({
   classId,
   branchId,
   adminId,
+  preEvaluatedCredit,
 }: {
   studentId: string;
   classId: number;
   branchId: number;
   adminId: string;
+  preEvaluatedCredit?: WhatsAppCreditEvaluation;
 }) {
   try {
     const config = await getOrCreateWhatsAppConfig();
     if (config.mode === "OFF" || !config.enableCreditZeroTrigger) return;
 
-    const isActive = await isStudentActiveForWhatsApp(studentId, classId);
-    if (!isActive) return;
+    const creditEval =
+      preEvaluatedCredit ?? (await evaluateStudentWhatsAppCredit(studentId, classId));
+    if (creditEval.status !== "ZERO_OR_NEGATIVE") return;
 
     const recent = await prisma.whatsAppNotification.findFirst({
       where: {
         studentId,
         classId,
         triggerType: "CREDIT_ZERO_INSTANT",
+        status: { in: ["PENDING_MANUAL", "QUEUED", "SENDING", "SENT"] },
         createdAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) },
       },
     });
@@ -331,7 +338,16 @@ export async function handleCreditZeroInstantTrigger({
       prisma.branch.findUnique({ where: { id: branchId } }),
     ]);
 
-    if (!student || !classRecord) return;
+    if (
+      !student ||
+      !classRecord ||
+      classRecord.isFormation ||
+      classRecord.formationLevelId ||
+      classRecord.isCompleted ||
+      classRecord.isPaused
+    ) {
+      return;
+    }
 
     const recipient = await resolveStudentWhatsAppRecipient(studentId);
     const message = formatWhatsAppMessage(config.templateCreditZeroAr || DEFAULT_TEMPLATES.creditZeroAr, {
@@ -339,6 +355,7 @@ export async function handleCreditZeroInstantTrigger({
       global_number: student.globalNumber,
       class_name: classRecord.name,
       branch_name: branch?.name || "",
+      remaining_credits: creditEval.netSessions ?? 0,
     });
 
     const notifStatus = !recipient.recipientPhone
@@ -358,7 +375,10 @@ export async function handleCreditZeroInstantTrigger({
         recipientName: recipient.recipientName,
         messageContent: message,
         status: notifStatus,
-        contextData: { candidates: recipient.candidates } as any,
+        contextData: {
+          candidates: recipient.candidates,
+          remainingCredits: creditEval.netSessions,
+        } as any,
         checkedNumbers: recipient.checkedAudit as any,
         triggeredBy: adminId,
       },
@@ -399,14 +419,26 @@ export async function run24hPreLessonScan(): Promise<{ stagedCount: number; skip
       isFree: false,
       isTeacherAbsent: false,
       OR: [{ recurrenceEndAt: null }, { recurrenceEndAt: { gte: windowEnd } }],
-      class: { isFormation: false, isCompleted: false, isPaused: false },
+      class: { isFormation: false, formationLevelId: null, isCompleted: false, isPaused: false },
     },
     include: {
       class: {
         include: {
           enrollments: {
-            where: { status: "ACTIVE", payerStatus: "NORMAL" },
+            where: { status: "ACTIVE", payerStatus: { not: "NON_PAYER" } },
             include: { student: true },
+          },
+        },
+      },
+      lessonGroups: {
+        include: {
+          class: {
+            include: {
+              enrollments: {
+                where: { status: "ACTIVE", payerStatus: { not: "NON_PAYER" } },
+                include: { student: true },
+              },
+            },
           },
         },
       },
@@ -415,90 +447,145 @@ export async function run24hPreLessonScan(): Promise<{ stagedCount: number; skip
     },
   });
 
-  let stagedCount = 0;
+  // Collect all unique (studentId, classId) pairs across upcoming lessons & merged lessonGroups
+  const candidateEntries: Array<{
+    lesson: (typeof upcomingLessons)[number];
+    classRecord: { id: number; name: string };
+    student: { id: string; name: string; globalNumber: number };
+    key: string;
+  }> = [];
+  const seenKeys = new Set<string>();
 
   for (const lesson of upcomingLessons) {
-    const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
-      timeZone: "Africa/Algiers",
-      weekday: "long",
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-    const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
-      timeZone: "Africa/Algiers",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const classBuckets: Array<{
+      id: number;
+      name: string;
+      isFormation: boolean;
+      formationLevelId: number | null;
+      isCompleted: boolean;
+      isPaused: boolean;
+      enrollments: Array<{ studentId: string; student: { id: string; name: string; globalNumber: number } }>;
+    }> = [lesson.class];
 
-    for (const enrollment of lesson.class.enrollments) {
-      try {
-        const isZero = await verifyCreditIsStillZeroJit(enrollment.studentId, lesson.classId);
-        if (!isZero) continue;
-
-        const recentReminder = await prisma.whatsAppNotification.findFirst({
-          where: {
-            studentId: enrollment.studentId,
-            classId: lesson.classId,
-            triggerType: "CREDIT_ZERO_PRE_LESSON_24H",
-            createdAt: { gte: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
-          },
-        });
-
-        if (recentReminder) continue;
-
-        const recipient = await resolveStudentWhatsAppRecipient(enrollment.studentId);
-        const message = formatWhatsAppMessage(
-          config.templatePreLesson24hAr || DEFAULT_TEMPLATES.preLesson24hAr,
-          {
-            student_name: enrollment.student.name,
-            global_number: enrollment.student.globalNumber,
-            class_name: lesson.class.name,
-            teacher_name: lesson.teacher.name,
-            date: dateStr,
-            start_time: startTimeStr,
-            branch_name: lesson.branch.name,
-          }
-        );
-
-        const notifStatus = !recipient.recipientPhone
-          ? "FAILED_NO_WHATSAPP"
-          : config.mode === "AUTO"
-          ? "QUEUED"
-          : "PENDING_MANUAL";
-
-        const createdNotif = await prisma.whatsAppNotification.create({
-          data: {
-            branchId: lesson.branchId,
-            studentId: enrollment.studentId,
-            lessonId: lesson.id,
-            classId: lesson.classId,
-            triggerType: "CREDIT_ZERO_PRE_LESSON_24H",
-            recipientPhone: recipient.recipientPhone,
-            recipientType: recipient.recipientType,
-            recipientName: recipient.recipientName,
-            messageContent: message,
-            status: notifStatus,
-            contextData: { candidates: recipient.candidates } as any,
-            checkedNumbers: recipient.checkedAudit as any,
-            triggeredBy: "CRON_WORKER_24H",
-          },
-        });
-
-        stagedCount++;
-
-        if (config.mode === "AUTO" && recipient.recipientPhone) {
-          await tryAutoDispatchOrLeaveQueued(
-            createdNotif.id,
-            recipient.recipientPhone,
-            message,
-            recipient.candidates,
-            config
-          );
-        }
-      } catch (err) {
-        console.error(`[WA 24h Scan] Error evaluating student ${enrollment.studentId}:`, err);
+    for (const lg of lesson.lessonGroups || []) {
+      if (lg.class && lg.class.id !== lesson.class.id) {
+        classBuckets.push(lg.class);
       }
+    }
+
+    for (const cls of classBuckets) {
+      if (cls.isFormation || cls.formationLevelId || cls.isCompleted || cls.isPaused) continue;
+      for (const enrollment of cls.enrollments) {
+        const key = whatsappCreditKey(enrollment.studentId, cls.id);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        candidateEntries.push({
+          lesson,
+          classRecord: { id: cls.id, name: cls.name },
+          student: enrollment.student,
+          key,
+        });
+      }
+    }
+  }
+
+  if (candidateEntries.length === 0) {
+    return { stagedCount: 0 };
+  }
+
+  const creditMap = await evaluateStudentsWhatsAppCreditBatch(
+    candidateEntries.map((c) => ({ studentId: c.student.id, classId: c.classRecord.id }))
+  );
+
+  let stagedCount = 0;
+
+  for (const entry of candidateEntries) {
+    try {
+      const creditEval = creditMap.get(entry.key);
+      if (!creditEval || creditEval.status !== "ZERO_OR_NEGATIVE") continue;
+
+      const { lesson, classRecord, student } = entry;
+
+      const recentReminder = await prisma.whatsAppNotification.findFirst({
+        where: {
+          studentId: student.id,
+          classId: classRecord.id,
+          triggerType: "CREDIT_ZERO_PRE_LESSON_24H",
+          status: { in: ["PENDING_MANUAL", "QUEUED", "SENDING", "SENT"] },
+          createdAt: { gte: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
+        },
+      });
+
+      if (recentReminder) continue;
+
+      const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
+        timeZone: "Africa/Algiers",
+        weekday: "long",
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+      });
+      const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
+        timeZone: "Africa/Algiers",
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+
+      const recipient = await resolveStudentWhatsAppRecipient(student.id);
+      const message = formatWhatsAppMessage(
+        config.templatePreLesson24hAr || DEFAULT_TEMPLATES.preLesson24hAr,
+        {
+          student_name: student.name,
+          global_number: student.globalNumber,
+          class_name: classRecord.name,
+          teacher_name: lesson.teacher.name,
+          date: dateStr,
+          start_time: startTimeStr,
+          branch_name: lesson.branch.name,
+          remaining_credits: creditEval.netSessions ?? 0,
+        }
+      );
+
+      const notifStatus = !recipient.recipientPhone
+        ? "FAILED_NO_WHATSAPP"
+        : config.mode === "AUTO"
+        ? "QUEUED"
+        : "PENDING_MANUAL";
+
+      const createdNotif = await prisma.whatsAppNotification.create({
+        data: {
+          branchId: lesson.branchId,
+          studentId: student.id,
+          lessonId: lesson.id,
+          classId: classRecord.id,
+          triggerType: "CREDIT_ZERO_PRE_LESSON_24H",
+          recipientPhone: recipient.recipientPhone,
+          recipientType: recipient.recipientType,
+          recipientName: recipient.recipientName,
+          messageContent: message,
+          status: notifStatus,
+          contextData: {
+            candidates: recipient.candidates,
+            remainingCredits: creditEval.netSessions,
+          } as any,
+          checkedNumbers: recipient.checkedAudit as any,
+          triggeredBy: "CRON_WORKER_24H",
+        },
+      });
+
+      stagedCount++;
+
+      if (config.mode === "AUTO" && recipient.recipientPhone) {
+        await tryAutoDispatchOrLeaveQueued(
+          createdNotif.id,
+          recipient.recipientPhone,
+          message,
+          recipient.candidates,
+          config
+        );
+      }
+    } catch (err) {
+      console.error(`[WA 24h Scan] Error evaluating student ${entry.student.id}:`, err);
     }
   }
 

@@ -6,7 +6,12 @@ import {
   handleSpecialLessonWhatsAppTrigger,
   handleTeacherAbsentWhatsAppTrigger,
 } from "./whatsappTriggers";
-import { verifyCreditIsStillZeroJit } from "./whatsappUtils";
+import {
+  evaluateStudentWhatsAppCredit,
+  evaluateStudentsWhatsAppCreditBatch,
+  whatsappCreditKey,
+  revokeSettledCreditNotificationsForStudent,
+} from "./whatsappUtils";
 
 
 import { revalidatePath } from "next/cache";
@@ -47,7 +52,7 @@ import {
   enrollmentDiscountSchema,
   EnrollmentDiscountSchema,
 } from "./formValidationSchemas";
-import { parseToAlgiersDate, formatAlgiersDate } from "./algiersDate";
+import { parseToAlgiersDate, formatAlgiersDate, getAlgiersDayBounds } from "./algiersDate";
 import prisma from "./prisma";
 import { Prisma } from "@prisma/client";
 import { invalidateReferenceTag, REF_CACHE_TAGS } from "./cachedReferenceData";
@@ -2911,7 +2916,10 @@ export const saveAttendance = async (
         classroomId: true,
         teacherId: true,
         classId: true,
+        startsAt: true,
         endsAt: true,
+        isFree: true,
+        isTeacherAbsent: true,
         classroom: { select: { branchId: true } },
         lessonGroups: { select: { classId: true } },
       },
@@ -3439,18 +3447,70 @@ export const saveAttendance = async (
       adminId,
     });
 
-    if (attendanceBranchId && lessonInfo.classId) {
+    const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds();
+    const isLessonEligibleForInstantCreditZero =
+      Boolean(attendanceBranchId) &&
+      targetClassIds.length > 0 &&
+      !lessonInfo.isFree &&
+      !lessonInfo.isTeacherAbsent &&
+      Boolean(lessonInfo.startsAt && lessonInfo.startsAt >= startOfTodayAlgiers);
+
+    if (isLessonEligibleForInstantCreditZero && presentStudentIds.length > 0 && attendanceBranchId) {
+      // Exclude revision visitors on this lesson (they pay per-session via REVISION_SESSION, not cycle credits)
+      const revisionRows = await prisma.attendance.findMany({
+        where: {
+          lessonId,
+          studentId: { in: presentStudentIds },
+          isRevisionVisitor: true,
+        },
+        select: { studentId: true },
+      });
+      const revisionStudentIds = new Set(revisionRows.map((r) => r.studentId));
+
+      // Map each present student to their actual active enrolled classId(s) in this lesson (supports merged lessonGroups)
+      const studentClassPairs: Array<{ studentId: string; classId: number }> = [];
+      const seenPairKeys = new Set<string>();
       for (const sId of presentStudentIds) {
-        const isZero = await verifyCreditIsStillZeroJit(sId, lessonInfo.classId);
-        if (isZero) {
-          await handleCreditZeroInstantTrigger({
-            studentId: sId,
-            classId: lessonInfo.classId,
-            branchId: attendanceBranchId,
-            adminId,
-          });
+        if (revisionStudentIds.has(sId)) continue;
+        const matchingEnrs = activeEnrollments.filter((e) => e.studentId === sId);
+        const classIdsForStudent =
+          matchingEnrs.length > 0
+            ? matchingEnrs.map((e) => e.classId)
+            : lessonInfo.classId
+            ? [lessonInfo.classId]
+            : [];
+        for (const cId of classIdsForStudent) {
+          const key = whatsappCreditKey(sId, cId);
+          if (!seenPairKeys.has(key)) {
+            seenPairKeys.add(key);
+            studentClassPairs.push({ studentId: sId, classId: cId });
+          }
         }
       }
+
+      if (studentClassPairs.length > 0) {
+        const creditEvalMap = await evaluateStudentsWhatsAppCreditBatch(studentClassPairs);
+        for (const pair of studentClassPairs) {
+          const creditEval = creditEvalMap.get(whatsappCreditKey(pair.studentId, pair.classId));
+          if (creditEval?.status === "ZERO_OR_NEGATIVE") {
+            await handleCreditZeroInstantTrigger({
+              studentId: pair.studentId,
+              classId: pair.classId,
+              branchId: attendanceBranchId,
+              adminId,
+              preEvaluatedCredit: creditEval,
+            });
+          }
+        }
+      }
+    }
+
+    // If any students were marked NOT_DEFINED (excused), revoke any pending credit alerts if credit was restored
+    const excusedStudentIds = attendanceEntries
+      .filter(([_, v]) => v === "NOT_DEFINED")
+      .map(([k]) => k.substring(k.indexOf("[") + 1, k.indexOf("]")));
+    for (const sId of excusedStudentIds) {
+      await revokeSettledCreditNotificationsForStudent(sId);
     }
   } catch (waErr) {
     console.error("[WA Trigger] Attendance save trigger failed:", waErr);
@@ -3871,6 +3931,9 @@ export const markSingleAttendanceAction = async (input: {
         classroomId: true,
         teacherId: true,
         classId: true,
+        startsAt: true,
+        isFree: true,
+        isTeacherAbsent: true,
         classroom: { select: { branchId: true } },
         lessonGroups: { select: { classId: true } },
       },
@@ -4060,16 +4123,52 @@ export const markSingleAttendanceAction = async (input: {
         adminId,
       });
 
-      if (input.status === "PRESENT" && attendanceBranchId && lessonInfo?.classId) {
-        const isZero = await verifyCreditIsStillZeroJit(input.studentId, lessonInfo.classId);
-        if (isZero) {
-          await handleCreditZeroInstantTrigger({
-            studentId: input.studentId,
-            classId: lessonInfo.classId,
-            branchId: attendanceBranchId,
-            adminId,
+      const { startUtc: startOfTodayAlgiers } = getAlgiersDayBounds();
+      if (
+        input.status === "PRESENT" &&
+        attendanceBranchId &&
+        markSourceClassIds.length > 0 &&
+        !lessonInfo.isFree &&
+        !lessonInfo.isTeacherAbsent &&
+        lessonInfo.startsAt >= startOfTodayAlgiers
+      ) {
+        const attRow = await prisma.attendance.findUnique({
+          where: {
+            studentId_lessonId: {
+              studentId: input.studentId,
+              lessonId: input.lessonId,
+            },
+          },
+          select: { isRevisionVisitor: true },
+        });
+        if (!attRow?.isRevisionVisitor) {
+          const activeEnrForLesson = await prisma.enrollment.findFirst({
+            where: {
+              studentId: input.studentId,
+              classId: { in: markSourceClassIds },
+              status: "ACTIVE",
+            },
+            select: { classId: true },
           });
+          const resolvedClassId = activeEnrForLesson?.classId ?? lessonInfo.classId;
+          if (resolvedClassId) {
+            const creditEval = await evaluateStudentWhatsAppCredit(
+              input.studentId,
+              resolvedClassId
+            );
+            if (creditEval.status === "ZERO_OR_NEGATIVE") {
+              await handleCreditZeroInstantTrigger({
+                studentId: input.studentId,
+                classId: resolvedClassId,
+                branchId: attendanceBranchId,
+                adminId,
+                preEvaluatedCredit: creditEval,
+              });
+            }
+          }
         }
+      } else if (input.status === "NOT_DEFINED") {
+        await revokeSettledCreditNotificationsForStudent(input.studentId);
       }
     } catch (waErr) {
       console.error("[WA Trigger] Single attendance trigger failed:", waErr);
@@ -4712,6 +4811,9 @@ export const deleteSingleAttendanceAction = async (input: {
         classroomId: true,
         teacherId: true,
         classId: true,
+        startsAt: true,
+        isFree: true,
+        isTeacherAbsent: true,
         classroom: { select: { branchId: true } },
         lessonGroups: { select: { classId: true } },
       },
@@ -4804,6 +4906,15 @@ export const deleteSingleAttendanceAction = async (input: {
         safeRevalidatePath("/list/formations");
       }
       safeRevalidatePath(`/list/students/${input.studentId}`);
+    }
+
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(input.studentId);
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] Attendance delete credit revocation failed:", waErr);
     }
 
     return {
@@ -9599,6 +9710,18 @@ export async function issueMultiItemVoucherAction(payload: MultiItemVoucherPaylo
       targetBranchId,
     };
 
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        payload.studentId,
+        payload.classId
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] Post-payment revocation failed:", waErr);
+    }
+
     return {
       success: true,
       error: false,
@@ -10291,6 +10414,18 @@ export const issueVoucher = async (
       safeRevalidatePath(`/list/attendance/class/${data.classId}`);
     }
 
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        data.studentId,
+        data.classId
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] issueVoucher revocation failed:", waErr);
+    }
+
     return {
       success: true,
       error: false,
@@ -10606,6 +10741,17 @@ export const editVoucher = async (
     if (voucher.workshopId) {
       safeRevalidatePath(`/list/attendance/workshop/${voucher.workshopId}`);
       safeRevalidatePath(`/list/attendance`);
+    }
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        voucher.studentId,
+        voucher.classId
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] editVoucher revocation failed:", waErr);
     }
     return { success: true, error: false, message: "تم تعديل الوصل وتسجيل أثر المراجعة بنجاح." };
   } catch (err: any) {
@@ -11113,6 +11259,10 @@ export const transferEnrollmentCredit = async (
       safeRevalidatePath(`/list/attendance/class/${fromEnrollment.classId}`);
       safeRevalidatePath(`/list/attendance/class/${toClassId}`);
       safeRevalidatePath("/list/payroll");
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(studentId, toClassId);
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
     } catch {
       // Ignore if executed outside Next.js request context (e.g. standalone test scripts)
     }
@@ -17932,6 +18082,15 @@ export async function updateStudentPayerStatusAction(
     safeRevalidatePath("/list/students");
     safeRevalidatePath("/list/payments");
 
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(studentId);
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] updateStudentPayerStatus revocation failed:", waErr);
+    }
+
     const statusLabelsFr: Record<string, string> = {
       NORMAL: "Normal (par défaut)",
       NON_PAYER: "Non-payeur (exonéré)",
@@ -18327,6 +18486,13 @@ export async function setEnrollmentDiscountAction(
       safeRevalidatePath(`/list/formations/${enrollment.classId}`);
       safeRevalidatePath("/list/payroll");
       safeRevalidatePath("/admin");
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        studentId,
+        enrollment.classId
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
     } catch {}
 
     const badgeFr = formatDiscountBadgeLabel(discountType, discountValue, "fr");
@@ -18500,6 +18666,13 @@ export async function removeEnrollmentDiscountAction({
       safeRevalidatePath(`/list/formations/${enrollment.classId}`);
       safeRevalidatePath("/list/payroll");
       safeRevalidatePath("/admin");
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        studentId,
+        enrollment.classId
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
     } catch {}
 
     return {
@@ -18681,6 +18854,18 @@ export async function updateEnrollmentPayerStatusAction(
     safeRevalidatePath(`/list/attendance/take/${enrollment.classId}`);
     safeRevalidatePath("/list/payroll");
     safeRevalidatePath("/admin");
+
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        studentId,
+        enrollment.classId
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] updateEnrollmentPayerStatus revocation failed:", waErr);
+    }
 
     const statusLabelsFr: Record<string, string> = {
       NORMAL: "Normal (par défaut)",
@@ -19396,6 +19581,18 @@ export async function unsuspendEnrollmentWithDebtClearance(
     safeRevalidatePath(`/list/attendance/take/${c.id}`);
     safeRevalidatePath("/list/attendance");
     safeRevalidatePath("/admin");
+
+    try {
+      const waRevoked = await revokeSettledCreditNotificationsForStudent(
+        params.studentId,
+        c.id
+      );
+      if (waRevoked.revokedCount + waRevoked.dismissedCount > 0) {
+        safeRevalidatePath("/list/whatsapp-queue");
+      }
+    } catch (waErr) {
+      console.warn("[WA Trigger] unsuspend credit revocation failed:", waErr);
+    }
 
     return {
       success: true,

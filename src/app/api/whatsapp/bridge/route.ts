@@ -3,7 +3,7 @@ import prisma from "@/lib/prisma";
 import {
   getOrCreateWhatsAppConfig,
   isWithinQuietHours,
-  verifyCreditIsStillZeroJit,
+  evaluateStudentWhatsAppCredit,
   buildStudentPhoneCandidates,
   getOutdatedNotificationReason,
   isStudentActiveForWhatsApp,
@@ -262,13 +262,28 @@ export async function POST(req: NextRequest) {
           notif.triggerType === "CREDIT_ZERO_INSTANT" ||
           notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H"
         ) {
-          const stillZero = await verifyCreditIsStillZeroJit(notif.studentId, notif.classId);
-          if (!stillZero) {
+          const creditEval = await evaluateStudentWhatsAppCredit(notif.studentId, notif.classId);
+          if (creditEval.status === "ERROR") {
+            // Fail safe: skip this poll cycle rather than sending a false payment reminder
+            continue;
+          }
+          if (creditEval.status === "HAS_CREDIT") {
             await prisma.whatsAppNotification.update({
               where: { id: notif.id },
               data: {
                 status: "REVOKED_PAYMENT",
                 errorMessage: "Paiement régularisé avant l'envoi / تم تسوية الاشتراك قبل الإرسال",
+              },
+            });
+            continue;
+          }
+          if (creditEval.status !== "ZERO_OR_NEGATIVE") {
+            await prisma.whatsAppNotification.update({
+              where: { id: notif.id },
+              data: {
+                status: "DISMISSED",
+                errorMessage:
+                  "Élève exonéré, inactif ou en formation / التلميذ معفى أو غير نشط أو في دورة تكوينية",
               },
             });
             continue;

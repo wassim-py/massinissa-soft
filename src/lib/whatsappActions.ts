@@ -5,7 +5,9 @@ import { getAuthSession } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import {
   getOrCreateWhatsAppConfig,
-  verifyCreditIsStillZeroJit,
+  evaluateStudentWhatsAppCredit,
+  evaluateStudentsWhatsAppCreditBatch,
+  whatsappCreditKey,
   buildStudentPhoneCandidates,
   normalizeAlgerianPhone,
   canSessionLinkWhatsApp,
@@ -13,6 +15,7 @@ import {
   isStudentActiveForWhatsApp,
   filterActiveStudentNotifications,
   PhoneCandidate,
+  WhatsAppCreditEvaluation,
 } from "./whatsappUtils";
 import { getAlgiersDayBounds, getAlgiersTodayDateString } from "./algiersDate";
 import { Prisma, WhatsAppMode, WhatsAppTriggerType } from "@prisma/client";
@@ -487,11 +490,19 @@ export async function getBranchWhatsAppQueueAction(params: {
 
   // Fetch matching candidate stubs first so suspended/inactive enrollments for the specific
   // notification's class are excluded BEFORE pagination (guaranteeing exact totals & full pages).
-  const [candidateStubs, sendablePendingRows, queuedCount, sentLastHour, sentToday] =
+  const [candidateStubs, sendablePendingRows, rawQueuedCount, sentLastHour, sentToday] =
     await Promise.all([
       prisma.whatsAppNotification.findMany({
         where,
-        select: { id: true, studentId: true, classId: true },
+        select: {
+          id: true,
+          studentId: true,
+          classId: true,
+          triggerType: true,
+          status: true,
+          createdAt: true,
+          lesson: { select: { startsAt: true, endsAt: true } },
+        },
         orderBy: [{ createdAt: "desc" }],
       }),
       statusAllowsManualSend
@@ -513,6 +524,7 @@ export async function getBranchWhatsAppQueueAction(params: {
               studentId: true,
               classId: true,
               triggerType: true,
+              status: true,
               createdAt: true,
               lesson: { select: { startsAt: true, endsAt: true } },
             },
@@ -529,10 +541,105 @@ export async function getBranchWhatsAppQueueAction(params: {
       }),
     ]);
 
-  const [activeStubs, activePendingRows] = await Promise.all([
+  let [activeStubs, activePendingRows] = await Promise.all([
     filterActiveStudentNotifications(candidateStubs),
     filterActiveStudentNotifications(sendablePendingRows),
   ]);
+
+  // Live Batched Credit Reconciliation:
+  // Re-verify all active non-outdated PENDING_MANUAL / QUEUED credit-zero alerts in this view
+  // so paying students or exempt/formation enrollments are immediately revoked before display.
+  const isCreditTrigger = (t: string) =>
+    t === "CREDIT_ZERO_INSTANT" || t === "CREDIT_ZERO_PRE_LESSON_24H";
+
+  const creditCandidatesById = new Map<
+    string,
+    { id: string; studentId: string; classId: number | null; status: string }
+  >();
+  for (const row of [...activeStubs, ...activePendingRows]) {
+    if (
+      isCreditTrigger(row.triggerType) &&
+      (row.status === "PENDING_MANUAL" || row.status === "QUEUED") &&
+      !getOutdatedNotificationReason(row)
+    ) {
+      creditCandidatesById.set(row.id, {
+        id: row.id,
+        studentId: row.studentId,
+        classId: row.classId,
+        status: row.status,
+      });
+    }
+  }
+
+  let creditEvalMap = new Map<string, WhatsAppCreditEvaluation>();
+  let queuedCount = rawQueuedCount;
+
+  if (creditCandidatesById.size > 0) {
+    const pairs = Array.from(creditCandidatesById.values())
+      .filter((r): r is { id: string; studentId: string; classId: number; status: string } =>
+        Boolean(r.classId && r.classId > 0)
+      )
+      .map((r) => ({ studentId: r.studentId, classId: r.classId }));
+
+    creditEvalMap = await evaluateStudentsWhatsAppCreditBatch(pairs);
+
+    const revokePaymentIds: string[] = [];
+    const dismissExemptIds: string[] = [];
+    let revokedQueuedCount = 0;
+
+    for (const row of creditCandidatesById.values()) {
+      if (!row.classId || row.classId <= 0) {
+        dismissExemptIds.push(row.id);
+        if (row.status === "QUEUED") revokedQueuedCount++;
+        continue;
+      }
+      const ev = creditEvalMap.get(whatsappCreditKey(row.studentId, row.classId));
+      if (!ev || ev.status === "ERROR" || ev.status === "ZERO_OR_NEGATIVE") continue;
+      if (ev.status === "HAS_CREDIT") {
+        revokePaymentIds.push(row.id);
+      } else {
+        dismissExemptIds.push(row.id);
+      }
+      if (row.status === "QUEUED") revokedQueuedCount++;
+    }
+
+    if (revokePaymentIds.length > 0 || dismissExemptIds.length > 0) {
+      await Promise.all([
+        revokePaymentIds.length > 0
+          ? prisma.whatsAppNotification.updateMany({
+              where: {
+                id: { in: revokePaymentIds },
+                status: { in: ["PENDING_MANUAL", "QUEUED"] },
+              },
+              data: {
+                status: "REVOKED_PAYMENT",
+                errorMessage: "Paiement régularisé avant l'envoi / تم تسوية الاشتراك قبل الإرسال",
+              },
+            })
+          : Promise.resolve(),
+        dismissExemptIds.length > 0
+          ? prisma.whatsAppNotification.updateMany({
+              where: {
+                id: { in: dismissExemptIds },
+                status: { in: ["PENDING_MANUAL", "QUEUED"] },
+              },
+              data: {
+                status: "DISMISSED",
+                errorMessage:
+                  "Élève exonéré, inactif ou en formation / التلميذ معفى أو غير نشط أو في دورة تكوينية",
+              },
+            })
+          : Promise.resolve(),
+      ]);
+
+      const invalidatedIdSet = new Set([...revokePaymentIds, ...dismissExemptIds]);
+      activePendingRows = activePendingRows.filter((row) => !invalidatedIdSet.has(row.id));
+      if (params.status === "PENDING_MANUAL" || params.status === "QUEUED") {
+        activeStubs = activeStubs.filter((row) => !invalidatedIdSet.has(row.id));
+      }
+      queuedCount = Math.max(0, queuedCount - revokedQueuedCount);
+    }
+  }
 
   const total = activeStubs.length;
   const pageIds = activeStubs.slice(skip, skip + pageSize).map((s) => s.id);
@@ -565,12 +672,35 @@ export async function getBranchWhatsAppQueueAction(params: {
         })
       : [];
 
+  // Enrich any credit-zero rows visible on the current page with their live remaining sessions count
+  const missingPageCreditPairs: Array<{ studentId: string; classId: number }> = [];
+  for (const item of rawItems) {
+    if (isCreditTrigger(item.triggerType) && item.classId && item.classId > 0) {
+      const key = whatsappCreditKey(item.studentId, item.classId);
+      if (!creditEvalMap.has(key)) {
+        missingPageCreditPairs.push({ studentId: item.studentId, classId: item.classId });
+      }
+    }
+  }
+  if (missingPageCreditPairs.length > 0) {
+    const pageEvalMap = await evaluateStudentsWhatsAppCreditBatch(missingPageCreditPairs);
+    for (const [k, v] of pageEvalMap.entries()) {
+      creditEvalMap.set(k, v);
+    }
+  }
+
   const items = rawItems.map((item) => {
     const outdatedReason = getOutdatedNotificationReason(item);
+    const creditEval =
+      isCreditTrigger(item.triggerType) && item.classId && item.classId > 0
+        ? creditEvalMap.get(whatsappCreditKey(item.studentId, item.classId))
+        : undefined;
     return {
       ...item,
       isOutdated: Boolean(outdatedReason),
       outdatedReason,
+      liveNetSessions: creditEval?.netSessions ?? null,
+      liveCreditStatus: creditEval?.status ?? null,
     };
   });
 
@@ -706,8 +836,18 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
     notification.triggerType === "CREDIT_ZERO_INSTANT" ||
     notification.triggerType === "CREDIT_ZERO_PRE_LESSON_24H"
   ) {
-    const isStillZero = await verifyCreditIsStillZeroJit(notification.studentId, notification.classId);
-    if (!isStillZero) {
+    const creditEval = await evaluateStudentWhatsAppCredit(
+      notification.studentId,
+      notification.classId
+    );
+    if (creditEval.status === "ERROR") {
+      return {
+        success: false,
+        message:
+          "Vérification du solde temporairement indisponible. Réessayez dans un instant / تعذر التحقق من رصيد الحصص مؤقتاً.",
+      };
+    }
+    if (creditEval.status === "HAS_CREDIT") {
       await prisma.whatsAppNotification.update({
         where: { id: notificationId },
         data: {
@@ -719,7 +859,24 @@ export async function sendSingleWhatsAppNotificationAction(notificationId: strin
       return {
         success: false,
         revoked: true,
-        message: "Notification annulée : Le paiement a déjà été effectué par l'élève.",
+        message: `Notification annulée : l'élève dispose de ${creditEval.netSessions} séance(s) payée(s) / تم الإلغاء: التلميذ يملك ${creditEval.netSessions} حصة متبقية.`,
+      };
+    }
+    if (creditEval.status !== "ZERO_OR_NEGATIVE") {
+      await prisma.whatsAppNotification.update({
+        where: { id: notificationId },
+        data: {
+          status: "DISMISSED",
+          errorMessage:
+            "Élève exonéré, inactif ou en formation / التلميذ معفى أو غير نشط أو في دورة تكوينية",
+        },
+      });
+      revalidatePath("/list/whatsapp-queue");
+      return {
+        success: false,
+        revoked: true,
+        message:
+          "Notification annulée : cet élève est exonéré, inactif ou inscrit en formation.",
       };
     }
   }
@@ -926,6 +1083,21 @@ export async function sendAllPendingBranchAction(
     };
   }
 
+  // Pre-evaluate all credit-zero notifications in one canonical batched DB pass
+  const creditCheckPairs = pending
+    .filter(
+      (n): n is typeof n & { classId: number } =>
+        (n.triggerType === "CREDIT_ZERO_INSTANT" ||
+          n.triggerType === "CREDIT_ZERO_PRE_LESSON_24H") &&
+        Boolean(n.classId && n.classId > 0)
+    )
+    .map((n) => ({ studentId: n.studentId, classId: n.classId }));
+
+  const batchCreditMap =
+    creditCheckPairs.length > 0
+      ? await evaluateStudentsWhatsAppCreditBatch(creditCheckPairs)
+      : new Map<string, WhatsAppCreditEvaluation>();
+
   let queuedCount = 0;
   let revokedCount = 0;
   let expiredCount = 0;
@@ -990,16 +1162,37 @@ export async function sendAllPendingBranchAction(
       notif.triggerType === "CREDIT_ZERO_INSTANT" ||
       notif.triggerType === "CREDIT_ZERO_PRE_LESSON_24H"
     ) {
-      const isStillZero = await verifyCreditIsStillZeroJit(notif.studentId, notif.classId);
-      if (!isStillZero) {
+      const creditEval =
+        notif.classId && notif.classId > 0
+          ? batchCreditMap.get(whatsappCreditKey(notif.studentId, notif.classId))
+          : { status: "INACTIVE" as const, isZeroOrNegative: false, netSessions: null };
+
+      if (!creditEval || creditEval.status === "ERROR") {
+        // Fail safe: never queue or revoke on transient DB error
+        deferredCount++;
+        continue;
+      }
+      if (creditEval.status === "HAS_CREDIT") {
         await prisma.whatsAppNotification.update({
           where: { id: notif.id },
           data: {
             status: "REVOKED_PAYMENT",
-            errorMessage: "Paiement régularisé avant l'envoi",
+            errorMessage: "Paiement régularisé avant l'envoi / تم تسوية الاشتراك قبل الإرسال",
           },
         });
         revokedCount++;
+        continue;
+      }
+      if (creditEval.status !== "ZERO_OR_NEGATIVE") {
+        await prisma.whatsAppNotification.update({
+          where: { id: notif.id },
+          data: {
+            status: "DISMISSED",
+            errorMessage:
+              "Élève exonéré, inactif ou en formation / التلميذ معفى أو غير نشط أو في دورة تكوينية",
+          },
+        });
+        expiredCount++;
         continue;
       }
     }
