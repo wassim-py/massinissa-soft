@@ -7,14 +7,13 @@ import {
   BookOpen,
   GraduationCap,
   Calendar,
-  Loader2,
   AlertCircle,
   Layers,
-  Sparkles,
   Receipt,
   Eye,
   Banknote,
   Copy,
+  Calculator,
 } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -556,7 +555,7 @@ export default function TeacherPayslipConfigModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
@@ -565,24 +564,24 @@ export default function TeacherPayslipConfigModal({
     >
       <div
         dir={isAr ? "rtl" : "ltr"}
-        className="relative w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-gray-200 overflow-hidden flex flex-col max-h-[92vh] animate-in fade-in-50 zoom-in-95 duration-200 text-start"
+        className="relative w-full max-w-2xl bg-surface rounded-2xl shadow-2xl border border-border overflow-hidden flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150 font-sans text-start"
       >
         {/* Header */}
-        <div className="px-6 py-4 bg-blue-950 text-white flex items-center justify-between border-b border-blue-900">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-blue-500/20 border border-blue-400/30 flex items-center justify-center">
-              <Receipt className="w-5 h-5 text-blue-300" />
+        <div className="px-5 sm:px-6 py-4 bg-surface-muted/60 border-b border-border flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-primary-light border border-primary-soft text-primary flex items-center justify-center shrink-0 shadow-2xs">
+              <Receipt className="w-5 h-5" />
             </div>
-            <div>
-              <h2 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
-                <span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-gray-900 tracking-tight">
                   {isAr ? "خيارات قسيمة راتب الأستاذ" : "Options du Bulletin de Paie Enseignant"}
-                </span>
-                <Badge variant="primary" size="sm" className="bg-blue-800 text-blue-100 border-blue-700">
+                </h2>
+                <Badge variant="primary" size="sm">
                   {teacherName}
                 </Badge>
-              </h2>
-              <p className="text-xs text-blue-200 mt-0.5">
+              </div>
+              <p className="text-xs text-muted mt-0.5">
                 {isAr
                   ? "حدد العناصر التي تريد إظهارها وحسابها في قسيمة الراتب المطبوعة"
                   : "Cochez les éléments à afficher et calculer dans le bulletin imprimé"}
@@ -592,7 +591,7 @@ export default function TeacherPayslipConfigModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-blue-300 hover:text-white hover:bg-blue-900 transition-colors cursor-pointer"
+            className="p-2 rounded-xl text-muted hover:text-gray-900 hover:bg-surface-subtle transition-colors cursor-pointer shrink-0"
             aria-label={isAr ? "إغلاق" : "Fermer"}
           >
             <X className="w-5 h-5" />
@@ -600,30 +599,35 @@ export default function TeacherPayslipConfigModal({
         </div>
 
         {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-5">
           {isLoading ? (
-            <div className="py-16 text-center space-y-3">
-              <Loader2 className="w-8 h-8 animate-spin text-blue-700 mx-auto" />
-              <p className="text-sm font-medium text-gray-600">
-                {isAr
-                  ? "جاري تجهيز عناصر قسيمة الراتب..."
-                  : "Préparation des rubriques du bulletin de paie..."}
-              </p>
+            <div className="space-y-4 animate-pulse py-2" aria-busy="true">
+              <div className="h-11 rounded-xl bg-surface-subtle border border-border/60" />
+              <div className="space-y-2.5">
+                <div className="h-16 rounded-xl bg-surface-subtle border border-border/60" />
+                <div className="h-16 rounded-xl bg-surface-subtle border border-border/60" />
+                <div className="h-16 rounded-xl bg-surface-subtle border border-border/60" />
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="h-12 rounded-xl bg-surface-subtle border border-border/60" />
+                <div className="h-12 rounded-xl bg-surface-subtle border border-border/60" />
+              </div>
+              <div className="h-32 rounded-xl bg-surface-subtle border border-border/60" />
             </div>
           ) : errorMessage || !reportData ? (
-            <div className="p-6 text-center text-gray-500">
-              <AlertCircle className="w-8 h-8 text-rose-500 mx-auto mb-2" />
-              <p className="text-sm">
+            <div className="p-6 text-center rounded-xl border border-danger-soft bg-danger-light/30">
+              <AlertCircle className="w-8 h-8 text-danger mx-auto mb-2" />
+              <p className="text-sm font-semibold text-danger-text">
                 {errorMessage || (isAr ? "تعذر تحميل البيانات" : "Impossible de charger les données.")}
               </p>
             </div>
           ) : (
             <>
               {/* Period banner & quick presets */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-700">
+              <div className="bg-surface-subtle/70 border border-border/80 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-700">
                 <div className="flex items-center gap-2">
-                  <Calendar className="w-4 h-4 text-slate-500 shrink-0" />
-                  <span className="font-semibold">
+                  <Calendar className="w-4 h-4 text-primary shrink-0" />
+                  <span className="font-semibold text-gray-800">
                     {isAr ? "الفترة:" : "Période :"} {formatPeriodLabel(reportData.periodStart)} —{" "}
                     {formatPeriodLabel(reportData.periodEnd)}
                   </span>
@@ -635,7 +639,7 @@ export default function TeacherPayslipConfigModal({
                     <button
                       type="button"
                       onClick={applyPresetAll}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-surface border border-border text-gray-700 hover:bg-surface-muted transition-colors cursor-pointer"
                     >
                       {isAr ? "تضمين الكل" : "Tout inclure"}
                     </button>
@@ -643,10 +647,10 @@ export default function TeacherPayslipConfigModal({
                       <button
                         type="button"
                         onClick={applyPresetWithoutBooks}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                           !includeBooks && (includeRegularLessons || includeFormationCourses)
-                            ? "bg-blue-700 text-white border-blue-700 shadow-xs"
-                            : "bg-blue-50 border-blue-300 text-blue-800 hover:bg-blue-100"
+                            ? "bg-primary text-white border-primary shadow-2xs"
+                            : "bg-primary-light/70 border-primary-soft text-primary-hover hover:bg-primary-soft/60"
                         }`}
                       >
                         {isAr ? "بدون الكتب" : "Sans livres"}
@@ -658,8 +662,8 @@ export default function TeacherPayslipConfigModal({
                         onClick={applyPresetBooksOnly}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                           includeBooks && !includeRegularLessons && !includeFormationCourses
-                            ? "bg-purple-700 text-white border-purple-700 shadow-xs"
-                            : "bg-purple-50 border-purple-300 text-purple-800 hover:bg-purple-100"
+                            ? "bg-secondary text-white border-secondary shadow-2xs"
+                            : "bg-secondary-light border-secondary-soft text-secondary-hover hover:bg-secondary-soft/60"
                         }`}
                       >
                         {isAr ? "الكتب فقط" : "Livres uniquement"}
@@ -669,41 +673,44 @@ export default function TeacherPayslipConfigModal({
                 )}
               </div>
 
-              {/* 1. Financial Calculation Items */}
+              {/* Financial Calculation Items */}
               <div className="space-y-2.5">
-                <p className="text-xs font-bold text-gray-700 uppercase tracking-wider">
+                <p className="text-xs font-bold text-gray-800">
                   {isAr
-                    ? "1. العناصر المالية (الحساب والإظهار):"
-                    : "1. Rubriques financières à inclure & calculer :"}
+                    ? "العناصر المالية (الحساب والإظهار)"
+                    : "Rubriques financières à inclure & calculer"}
                 </p>
 
                 {/* Regular Lessons */}
                 <label
-                  className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all cursor-pointer ${
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all cursor-pointer ${
                     includeRegularLessons
-                      ? "bg-emerald-50/60 border-emerald-300 ring-1 ring-emerald-300/40"
-                      : "bg-gray-50/60 border-gray-200 hover:bg-gray-50"
+                      ? "bg-success-light/60 border-success-soft ring-1 ring-success/20"
+                      : "bg-surface border-border hover:bg-surface-muted/70"
                   }`}
                 >
                   <input
                     type="checkbox"
                     checked={includeRegularLessons}
                     onChange={(e) => setIncludeRegularLessons(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                    className="mt-0.5 h-4 w-4 rounded border-border accent-emerald-600 focus:ring-success cursor-pointer"
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                        <GraduationCap className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <GraduationCap className="w-4 h-4 text-success shrink-0" />
                         <span>
                           {isAr ? "مستحقات الدروس العادية" : "Séances de Cours Réguliers"}
                         </span>
                       </span>
-                      <span className="text-xs font-mono font-bold text-emerald-700 whitespace-nowrap">
+                      <span
+                        dir="ltr"
+                        className="text-xs font-mono font-bold text-success-text tabular-nums whitespace-nowrap"
+                      >
                         +{formatDZD(reportData.regularLessons.grossAmount)}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                    <p className="text-xs text-muted mt-0.5">
                       {availability.hasRegular
                         ? isAr
                           ? `${reportData.regularLessons.payableLessonsCount} حصة مستحقة${
@@ -725,12 +732,12 @@ export default function TeacherPayslipConfigModal({
 
                 {/* Formation Courses & Dawarat */}
                 <label
-                  className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all ${
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
                     !availability.hasFormation
-                      ? "opacity-60 cursor-not-allowed bg-gray-50/50 border-gray-200"
+                      ? "opacity-55 cursor-not-allowed bg-surface-muted border-border/70"
                       : includeFormationCourses
-                      ? "bg-rose-50/60 border-rose-300 ring-1 ring-rose-300/40 cursor-pointer"
-                      : "bg-gray-50/60 border-gray-200 hover:bg-gray-50 cursor-pointer"
+                      ? "bg-primary-light/70 border-primary-soft ring-1 ring-primary/20 cursor-pointer"
+                      : "bg-surface border-border hover:bg-surface-muted/70 cursor-pointer"
                   }`}
                 >
                   <input
@@ -738,23 +745,26 @@ export default function TeacherPayslipConfigModal({
                     checked={includeFormationCourses}
                     onChange={(e) => setIncludeFormationCourses(e.target.checked)}
                     disabled={!availability.hasFormation}
-                    className="mt-1 h-4 w-4 rounded border-gray-300 text-rose-600 focus:ring-rose-500 disabled:opacity-40 cursor-pointer"
+                    className="mt-0.5 h-4 w-4 rounded border-border accent-sky-600 focus:ring-primary disabled:opacity-40 cursor-pointer"
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                        <Layers className="w-4 h-4 text-rose-600 shrink-0" />
+                        <Layers className="w-4 h-4 text-primary shrink-0" />
                         <span>
                           {isAr
                             ? "دورات التكوين والورشات (Formations / Dawarat)"
                             : "Formations & Ateliers (Dawarat)"}
                         </span>
                       </span>
-                      <span className="text-xs font-mono font-bold text-rose-700 whitespace-nowrap">
+                      <span
+                        dir="ltr"
+                        className="text-xs font-mono font-bold text-primary-hover tabular-nums whitespace-nowrap"
+                      >
                         +{formatDZD(reportData.formationCourses.grossAmount)}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                    <p className="text-xs text-muted mt-0.5">
                       {availability.hasFormation
                         ? isAr
                           ? `${reportData.formationCourses.payableLessonsCount} اشتراك/حصة عبر ${reportData.formationCourses.groupLines.length} أفواج تكوينية`
@@ -768,12 +778,12 @@ export default function TeacherPayslipConfigModal({
 
                 {/* Books Fees (100% Teacher) */}
                 <label
-                  className={`flex items-start gap-3.5 p-3.5 rounded-xl border transition-all ${
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
                     !availability.hasBooks
-                      ? "opacity-60 cursor-not-allowed bg-gray-50/50 border-gray-200"
+                      ? "opacity-55 cursor-not-allowed bg-surface-muted border-border/70"
                       : includeBooks
-                      ? "bg-purple-50/70 border-purple-300 ring-1 ring-purple-300/40 cursor-pointer"
-                      : "bg-gray-50/60 border-gray-200 hover:bg-gray-50 cursor-pointer"
+                      ? "bg-secondary-light/70 border-secondary-soft ring-1 ring-secondary/20 cursor-pointer"
+                      : "bg-surface border-border hover:bg-surface-muted/70 cursor-pointer"
                   }`}
                 >
                   <input
@@ -781,23 +791,26 @@ export default function TeacherPayslipConfigModal({
                     checked={includeBooks}
                     onChange={(e) => setIncludeBooks(e.target.checked)}
                     disabled={!availability.hasBooks}
-                    className="mt-1 h-4 w-4 rounded border-gray-300 text-purple-600 focus:ring-purple-500 disabled:opacity-40 cursor-pointer"
+                    className="mt-0.5 h-4 w-4 rounded border-border accent-indigo-600 focus:ring-secondary disabled:opacity-40 cursor-pointer"
                   />
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
-                        <BookOpen className="w-4 h-4 text-purple-600 shrink-0" />
+                        <BookOpen className="w-4 h-4 text-secondary shrink-0" />
                         <span>
                           {isAr
                             ? "مبيعات ورسوم الكتب (100% للأستاذ)"
                             : "Ventes & Frais de Livres (100% Enseignant)"}
                         </span>
                       </span>
-                      <span className="text-xs font-mono font-bold text-purple-700 whitespace-nowrap">
+                      <span
+                        dir="ltr"
+                        className="text-xs font-mono font-bold text-secondary-hover tabular-nums whitespace-nowrap"
+                      >
                         +{formatDZD(reportData.booksFinance.totalRevenue)}
                       </span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-0.5">
+                    <p className="text-xs text-muted mt-0.5">
                       {availability.hasBooks
                         ? isAr
                           ? `${reportData.booksFinance.vouchersCount} وصل كتب مسدد — أزل التحديد لطباعة القسيمة وحساب الصافي بدون الكتب`
@@ -812,19 +825,19 @@ export default function TeacherPayslipConfigModal({
                 {/* Saved Bonus / Adjustment (only if non-zero) */}
                 {availability.hasBonus && (
                   <label
-                    className={`flex items-start gap-3.5 p-3 rounded-xl border transition-all cursor-pointer ${
+                    className={`flex items-start gap-3 p-3 rounded-xl border transition-all cursor-pointer ${
                       includeBonus
                         ? reportData.bonus > 0
-                          ? "bg-teal-50/60 border-teal-300"
-                          : "bg-rose-50/60 border-rose-300"
-                        : "bg-gray-50/60 border-gray-200"
+                          ? "bg-success-light/60 border-success-soft"
+                          : "bg-danger-light/60 border-danger-soft"
+                        : "bg-surface border-border hover:bg-surface-muted/70"
                     }`}
                   >
                     <input
                       type="checkbox"
                       checked={includeBonus}
                       onChange={(e) => setIncludeBonus(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded border-gray-300 text-teal-600 focus:ring-teal-500 cursor-pointer"
+                      className="mt-0.5 h-4 w-4 rounded border-border accent-emerald-600 focus:ring-success cursor-pointer"
                     />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
@@ -838,15 +851,16 @@ export default function TeacherPayslipConfigModal({
                             : "Inclure la déduction enregistrée"}
                         </span>
                         <span
-                          className={`text-xs font-mono font-bold whitespace-nowrap ${
-                            reportData.bonus > 0 ? "text-emerald-700" : "text-rose-700"
+                          dir="ltr"
+                          className={`text-xs font-mono font-bold tabular-nums whitespace-nowrap ${
+                            reportData.bonus > 0 ? "text-success-text" : "text-danger-text"
                           }`}
                         >
                           {reportData.bonus > 0 ? "+" : "-"}
                           {formatDZD(Math.abs(reportData.bonus))}
                         </span>
                       </div>
-                      <p className="text-[11px] text-gray-500 mt-0.5">
+                      <p className="text-[11px] text-muted mt-0.5">
                         {isAr
                           ? "يُدمج مباشرة في المبلغ دون إظهار سطر منفصل للأستاذ."
                           : "Intégré directement dans le montant final sans ligne dédiée sur la fiche enseignant."}
@@ -856,10 +870,10 @@ export default function TeacherPayslipConfigModal({
                 )}
               </div>
 
-              {/* 2. Deductions */}
-              <div className="space-y-2 pt-2 border-t border-gray-200">
-                <p className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                  {isAr ? "2. الاقتطاعات (الحساب والإظهار):" : "2. Déductions à appliquer & afficher :"}
+              {/* Deductions */}
+              <div className="space-y-2.5 pt-4 border-t border-border/80">
+                <p className="text-xs font-bold text-gray-800">
+                  {isAr ? "الاقتطاعات (الحساب والإظهار)" : "Déductions à appliquer & afficher"}
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -867,10 +881,10 @@ export default function TeacherPayslipConfigModal({
                   <label
                     className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs transition-all ${
                       !availability.hasAdvances
-                        ? "opacity-60 cursor-not-allowed bg-gray-50 border-gray-200 text-gray-500"
+                        ? "opacity-55 cursor-not-allowed bg-surface-muted border-border/70 text-muted"
                         : includeAdvances
-                        ? "bg-red-50/70 border-red-200 text-red-950 cursor-pointer"
-                        : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100/70 cursor-pointer"
+                        ? "bg-danger-light/60 border-danger-soft text-danger-text cursor-pointer"
+                        : "bg-surface border-border text-muted-dark hover:bg-surface-muted cursor-pointer"
                     }`}
                   >
                     <input
@@ -878,9 +892,9 @@ export default function TeacherPayslipConfigModal({
                       checked={includeAdvances}
                       onChange={(e) => setIncludeAdvances(e.target.checked)}
                       disabled={!availability.hasAdvances}
-                      className="h-3.5 w-3.5 rounded border-gray-300 text-red-600 focus:ring-red-500 disabled:opacity-40 cursor-pointer"
+                      className="h-4 w-4 rounded border-border accent-red-600 focus:ring-danger disabled:opacity-40 cursor-pointer"
                     />
-                    <Banknote className="w-3.5 h-3.5 text-red-600 shrink-0" />
+                    <Banknote className="w-3.5 h-3.5 text-danger shrink-0" />
                     <div className="flex-1 flex justify-between items-center gap-2 min-w-0">
                       <span className="font-semibold truncate">
                         {isAr ? "التسبيقات على الراتب" : "Avances sur salaire"}
@@ -890,7 +904,7 @@ export default function TeacherPayslipConfigModal({
                           </span>
                         )}
                       </span>
-                      <span className="font-mono font-bold whitespace-nowrap">
+                      <span dir="ltr" className="font-mono font-bold tabular-nums whitespace-nowrap">
                         -{formatDZD(reportData.salaryAdvances.total)}
                       </span>
                     </div>
@@ -900,10 +914,10 @@ export default function TeacherPayslipConfigModal({
                   <label
                     className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs transition-all ${
                       !availability.hasPhotocopy
-                        ? "opacity-60 cursor-not-allowed bg-gray-50 border-gray-200 text-gray-500"
+                        ? "opacity-55 cursor-not-allowed bg-surface-muted border-border/70 text-muted"
                         : includePhotocopy
-                        ? "bg-amber-50/70 border-amber-200 text-amber-950 cursor-pointer"
-                        : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100/70 cursor-pointer"
+                        ? "bg-warning-light/70 border-warning-soft text-warning-text cursor-pointer"
+                        : "bg-surface border-border text-muted-dark hover:bg-surface-muted cursor-pointer"
                     }`}
                   >
                     <input
@@ -911,9 +925,9 @@ export default function TeacherPayslipConfigModal({
                       checked={includePhotocopy}
                       onChange={(e) => setIncludePhotocopy(e.target.checked)}
                       disabled={!availability.hasPhotocopy}
-                      className="h-3.5 w-3.5 rounded border-gray-300 text-amber-600 focus:ring-amber-500 disabled:opacity-40 cursor-pointer"
+                      className="h-4 w-4 rounded border-border accent-amber-600 focus:ring-warning disabled:opacity-40 cursor-pointer"
                     />
-                    <Copy className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <Copy className="w-3.5 h-3.5 text-warning-hover shrink-0" />
                     <div className="flex-1 flex justify-between items-center gap-2 min-w-0">
                       <span className="font-semibold truncate">
                         {isAr ? "تكاليف التصوير" : "Frais de photocopie"}
@@ -923,7 +937,7 @@ export default function TeacherPayslipConfigModal({
                           </span>
                         )}
                       </span>
-                      <span className="font-mono font-bold whitespace-nowrap">
+                      <span dir="ltr" className="font-mono font-bold tabular-nums whitespace-nowrap">
                         -{formatDZD(reportData.photocopyDeductions.total)}
                       </span>
                     </div>
@@ -931,14 +945,14 @@ export default function TeacherPayslipConfigModal({
                 </div>
               </div>
 
-              {/* 3. Printable Visual Sections */}
-              <div className="space-y-2 pt-2 border-t border-gray-200">
-                <p className="text-xs font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <Eye className="w-3.5 h-3.5 text-slate-500" />
+              {/* Printable Visual Sections */}
+              <div className="space-y-2.5 pt-4 border-t border-border/80">
+                <p className="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-muted" />
                   <span>
                     {isAr
-                      ? "3. الأقسام الظاهرة على القسيمة المطبوعة:"
-                      : "3. Sections affichées sur le bulletin :"}
+                      ? "الأقسام الظاهرة على القسيمة المطبوعة"
+                      : "Sections affichées sur le bulletin"}
                   </span>
                 </p>
 
@@ -978,12 +992,12 @@ export default function TeacherPayslipConfigModal({
                   ].map((item, idx) => (
                     <label
                       key={idx}
-                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-xs transition-all ${
+                      className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition-all ${
                         item.disabled
-                          ? "opacity-50 cursor-not-allowed bg-gray-50 border-gray-200 text-gray-400"
+                          ? "opacity-50 cursor-not-allowed bg-surface-muted border-border/70 text-muted-light"
                           : item.checked
-                          ? "bg-blue-50/60 border-blue-200 text-blue-950 font-semibold cursor-pointer"
-                          : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100 cursor-pointer"
+                          ? "bg-primary-light/70 border-primary-soft text-primary-hover font-semibold cursor-pointer"
+                          : "bg-surface border-border text-muted-dark hover:bg-surface-muted cursor-pointer"
                       }`}
                     >
                       <input
@@ -991,7 +1005,7 @@ export default function TeacherPayslipConfigModal({
                         checked={item.checked && !item.disabled}
                         disabled={item.disabled}
                         onChange={(e) => item.onChange(e.target.checked)}
-                        className="h-3.5 w-3.5 rounded border-gray-300 text-blue-700 focus:ring-blue-600 cursor-pointer"
+                        className="h-3.5 w-3.5 rounded border-border accent-sky-600 focus:ring-primary cursor-pointer"
                       />
                       <span className="truncate">{item.label}</span>
                     </label>
@@ -999,75 +1013,95 @@ export default function TeacherPayslipConfigModal({
                 </div>
               </div>
 
-              {/* Dynamic Live Net Simulation Box */}
-              <div className="bg-slate-900 text-white rounded-xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2 text-xs text-slate-300 pb-2 border-b border-slate-800 flex-wrap">
-                  <span className="flex items-center gap-1.5 font-bold uppercase tracking-wider text-slate-200">
-                    <Sparkles className="w-3.5 h-3.5 text-blue-400" />
+              {/* Live Calculation Summary Card (Light overall UI aesthetic) */}
+              <div className="bg-surface-muted/60 border border-border rounded-xl p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-border/80 flex-wrap">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-gray-900">
+                    <Calculator className="w-4 h-4 text-primary shrink-0" />
                     <span>
-                      {isAr ? "معاينة الحساب في قسيمة الراتب:" : "Aperçu du calcul sur le bulletin :"}
+                      {isAr ? "معاينة الحساب في قسيمة الراتب" : "Aperçu du calcul sur le bulletin"}
                     </span>
                   </span>
-                  <span className="text-[11px] font-semibold bg-white/10 text-blue-200 px-2.5 py-0.5 rounded-full">
+                  <Badge variant="primary" size="sm">
                     {selectionSummaryLabel}
-                  </span>
+                  </Badge>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
-                  <div className="p-2 rounded-lg bg-slate-800/80">
-                    <p className="text-[10px] text-slate-400">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                  <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden">
+                    <p className="text-[11px] font-medium text-muted leading-snug">
                       {isAr ? "الدروس العادية" : "Cours Réguliers"}
                     </p>
-                    <p className="font-mono font-bold text-emerald-400 mt-0.5">
+                    <p
+                      dir="ltr"
+                      className={`text-xs sm:text-sm font-mono font-bold tabular-nums mt-1 whitespace-nowrap ${
+                        includeRegularLessons ? "text-success-text" : "text-muted-light line-through"
+                      }`}
+                    >
                       {formatDZD(calculations.regularAmount)}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-slate-800/80">
-                    <p className="text-[10px] text-slate-400">
+                  <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden">
+                    <p className="text-[11px] font-medium text-muted leading-snug">
                       {isAr ? "التكوينات" : "Formations"}
                     </p>
-                    <p className="font-mono font-bold text-rose-400 mt-0.5">
+                    <p
+                      dir="ltr"
+                      className={`text-xs sm:text-sm font-mono font-bold tabular-nums mt-1 whitespace-nowrap ${
+                        includeFormationCourses ? "text-primary-hover" : "text-muted-light line-through"
+                      }`}
+                    >
                       {formatDZD(calculations.formationAmount)}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-slate-800/80">
-                    <p className="text-[10px] text-slate-400">
+                  <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden">
+                    <p className="text-[11px] font-medium text-muted leading-snug">
                       {isAr ? "الكتب (100%)" : "Livres (100%)"}
                     </p>
                     <p
-                      className={`font-mono font-bold mt-0.5 ${
-                        includeBooks ? "text-purple-300" : "text-slate-500 line-through"
+                      dir="ltr"
+                      className={`text-xs sm:text-sm font-mono font-bold tabular-nums mt-1 whitespace-nowrap ${
+                        includeBooks ? "text-secondary-hover" : "text-muted-light line-through"
                       }`}
                     >
                       {formatDZD(calculations.booksAmount)}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-slate-800/80">
-                    <p className="text-[10px] text-slate-400">
+                  <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden">
+                    <p className="text-[11px] font-medium text-muted leading-snug">
                       {isAr ? "الاقتطاعات" : "Déductions"}
                     </p>
-                    <p className="font-mono font-bold text-red-400 mt-0.5">
+                    <p
+                      dir="ltr"
+                      className="text-xs sm:text-sm font-mono font-bold text-danger tabular-nums mt-1 whitespace-nowrap"
+                    >
                       -{formatDZD(calculations.totalDeductions)}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-                  <div>
-                    <p className="text-[11px] text-slate-400 uppercase font-semibold">
-                      {isAr ? "الصافي للدفع (قسيمة الأستاذ):" : "Net à Payer (Bulletin Enseignant) :"}
-                    </p>
-                    <p className="text-xl font-black font-mono text-emerald-400">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  <div className="p-3.5 rounded-xl bg-success-light/70 border-2 border-success-soft flex flex-col justify-between min-w-0">
+                    <span className="text-xs font-bold text-success-text">
+                      {isAr ? "الصافي للدفع (قسيمة الأستاذ)" : "Net à Payer (Bulletin Enseignant)"}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="text-xl font-black font-mono text-success-text tabular-nums mt-1 whitespace-nowrap"
+                    >
                       {formatDZD(calculations.netPayout)}
-                    </p>
+                    </span>
                   </div>
-                  <div className="text-end">
-                    <p className="text-[10px] text-slate-400">
-                      {isAr ? "الإجمالي الخام:" : "Total Brut :"}
-                    </p>
-                    <p className="text-sm font-bold font-mono text-slate-200">
+                  <div className="p-3.5 rounded-xl bg-surface border border-border flex flex-col justify-between min-w-0">
+                    <span className="text-xs font-semibold text-muted">
+                      {isAr ? "الإجمالي الخام" : "Total Brut"}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="text-lg font-bold font-mono text-gray-900 tabular-nums mt-1 whitespace-nowrap"
+                    >
                       {formatDZD(calculations.totalGross)}
-                    </p>
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1076,14 +1110,14 @@ export default function TeacherPayslipConfigModal({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-gray-50 border-t border-gray-200 flex items-center justify-between gap-3">
-          <Button variant="outline" size="sm" onClick={onClose} className="cursor-pointer">
+        <div className="px-5 sm:px-6 py-4 bg-surface-muted/60 border-t border-border flex items-center justify-between gap-3 shrink-0">
+          <Button variant="outline" size="md" onClick={onClose}>
             {isAr ? "إلغاء" : "Annuler"}
           </Button>
 
           <div className="flex items-center gap-3">
             {nothingSelected && !isLoading && reportData && (
-              <span className="text-xs font-semibold text-rose-600">
+              <span className="text-xs font-semibold text-danger">
                 {isAr ? "حدد عنصراً واحداً على الأقل" : "Sélectionnez au moins une rubrique"}
               </span>
             )}
@@ -1093,7 +1127,7 @@ export default function TeacherPayslipConfigModal({
               onClick={handlePrintPayslip}
               disabled={isLoading || !reportData || nothingSelected}
               leftIcon={<Printer className="w-4 h-4" />}
-              className="bg-blue-700 hover:bg-blue-800 text-white font-bold cursor-pointer"
+              className="font-semibold"
             >
               {isAr ? "استخراج وطباعة القسيمة" : "Générer & Imprimer le Bulletin"}
             </Button>

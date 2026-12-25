@@ -125,6 +125,9 @@ export interface TeacherPayrollCalculation {
     teacherPercentage: number;
     teacherAmount: number;
     schoolAmount: number;
+    isOneLessonWorkshop?: boolean;
+    attendanceStatus?: "PRESENT" | "ABSENT" | "NOT_RECORDED";
+    isAbsentUnpaid?: boolean;
   }>;
   bookRevenue?: number;
   bookRevenueDetails?: Array<{
@@ -779,7 +782,17 @@ export async function calculateTeachersPayrollBatch(
           include: {
             Branch: { select: { id: true, name: true } },
             sessions: {
-              select: { id: true, startsAt: true },
+              select: {
+                id: true,
+                startsAt: true,
+                attendances: {
+                  select: {
+                    studentId: true,
+                    status: true,
+                  },
+                  orderBy: { id: "asc" },
+                },
+              },
               orderBy: { startsAt: "asc" },
             },
             vouchers: {
@@ -2388,6 +2401,10 @@ export async function computeTeacherPayrollFromData(params: {
   // 3b. Process Dawarat (Workshops) — every WORKSHOP payment received in this period (net of refunds)
   // is split between the assigned teacher (configured percentage) and the school (remainder).
   // Applies equally to existing school students and walk-in (non-registered) participants.
+  // One-lesson Dawra rule: when a workshop has exactly 1 session, only participants explicitly
+  // marked PRESENT on that session are compensated; absent or unrecorded participants yield
+  // 0 DZD for both teacher & school payroll breakdown (their unrefunded cash stays only in
+  // general revenue/DailyLedger) and remain listed as absent in workshopStudentBreakdown.
   const workshopStudentBreakdown: NonNullable<TeacherPayrollCalculation["workshopStudentBreakdown"]> = [];
   const workshopGroupSummaries: Array<{
     className: string;
@@ -2413,11 +2430,24 @@ export async function computeTeacherPayrollFromData(params: {
 
     for (const ws of workshops) {
       const branchName = ws.Branch?.name || `Siège ${ws.branchId}`;
+      const wsSessions = ws.sessions || [];
+      const isOneLessonWorkshop = wsSessions.length === 1;
+      const singleSession = isOneLessonWorkshop ? wsSessions[0] : null;
+      const singleSessionAttendances = singleSession?.attendances || [];
+      const singleSessionAttendanceByStudent = new Map<string, string>();
+      if (singleSession) {
+        for (const att of singleSessionAttendances) {
+          if (att?.studentId && !singleSessionAttendanceByStudent.has(att.studentId)) {
+            singleSessionAttendanceByStudent.set(att.studentId, att.status);
+          }
+        }
+      }
+
       const wsVouchers = (ws.vouchers || []).filter((v: any) => {
         const d = new Date(v.issuedAt);
         return d >= startDate && d <= endDate;
       });
-      const wsSessionsInPeriod = (ws.sessions || []).filter((s: any) => {
+      const wsSessionsInPeriod = wsSessions.filter((s: any) => {
         const d = new Date(s.startsAt);
         return d >= startDate && d <= endDate;
       });
@@ -2442,8 +2472,8 @@ export async function computeTeacherPayrollFromData(params: {
       }
 
       // Include CCP-paid workshop participants (excluded from DailyLedger, included in Teacher Payroll)
-      const fallbackWorkshopSessionDate = ws.sessions?.[0]?.startsAt
-        ? new Date(ws.sessions[0].startsAt)
+      const fallbackWorkshopSessionDate = wsSessions?.[0]?.startsAt
+        ? new Date(wsSessions[0].startsAt)
         : null;
       for (const p of ws.participants || []) {
         if (!p.isCcpPaid) continue;
@@ -2465,14 +2495,37 @@ export async function computeTeacherPayrollFromData(params: {
       let wsTuitionGross = 0;
       let wsTeacherGross = 0;
       let wsSchoolGross = 0;
+      let payableStudentCount = 0;
 
       for (const [studentId, info] of paidByStudent.entries()) {
         const paid = Math.round(info.paid * 100) / 100;
-        const teacherCut = Math.round(((paid * workshopTeacherPct) / 100) * 100) / 100;
-        const schoolCut = Math.max(0, Math.round((paid - teacherCut) * 100) / 100);
-        wsTuitionGross += paid;
-        wsTeacherGross += teacherCut;
-        wsSchoolGross += schoolCut;
+        const rawAttendanceStatus = isOneLessonWorkshop
+          ? singleSessionAttendanceByStudent.get(studentId)
+          : undefined;
+        const attendanceStatus: "PRESENT" | "ABSENT" | "NOT_RECORDED" | undefined =
+          isOneLessonWorkshop
+            ? rawAttendanceStatus === "PRESENT"
+              ? "PRESENT"
+              : rawAttendanceStatus === "ABSENT"
+              ? "ABSENT"
+              : "NOT_RECORDED"
+            : undefined;
+        const isAbsentUnpaid = isOneLessonWorkshop && attendanceStatus !== "PRESENT";
+
+        const teacherCut = isAbsentUnpaid
+          ? 0
+          : Math.round(((paid * workshopTeacherPct) / 100) * 100) / 100;
+        const schoolCut = isAbsentUnpaid
+          ? 0
+          : Math.max(0, Math.round((paid - teacherCut) * 100) / 100);
+
+        if (!isAbsentUnpaid) {
+          wsTuitionGross += paid;
+          wsTeacherGross += teacherCut;
+          wsSchoolGross += schoolCut;
+          payableStudentCount += 1;
+        }
+
         workshopStudentBreakdown.push({
           workshopId: ws.id,
           workshopTitle: ws.title,
@@ -2487,10 +2540,22 @@ export async function computeTeacherPayrollFromData(params: {
           teacherPercentage: workshopTeacherPct,
           teacherAmount: teacherCut,
           schoolAmount: schoolCut,
+          ...(isOneLessonWorkshop
+            ? {
+                isOneLessonWorkshop: true,
+                attendanceStatus,
+                isAbsentUnpaid,
+              }
+            : {}),
         });
       }
 
-      if (wsTuitionGross <= 0 && wsSessionsInPeriod.length === 0) continue;
+      const effectiveSessionsInPeriod =
+        isOneLessonWorkshop && singleSessionAttendances.length === 0
+          ? 0
+          : wsSessionsInPeriod.length;
+
+      if (wsTuitionGross <= 0 && effectiveSessionsInPeriod === 0) continue;
 
       wsTuitionGross = Math.round(wsTuitionGross * 100) / 100;
       wsTeacherGross = Math.round(wsTeacherGross * 100) / 100;
@@ -2499,15 +2564,15 @@ export async function computeTeacherPayrollFromData(params: {
       workshopGroupSummaries.push({
         className: `${ws.title} (Dawarat)`,
         branchName,
-        courseSessionsCount: wsSessionsInPeriod.length,
-        payingCount: paidByStudent.size,
+        courseSessionsCount: effectiveSessionsInPeriod,
+        payingCount: payableStudentCount,
         teacherAmount: wsTeacherGross,
         tuitionGross: wsTuitionGross,
         schoolAmount: wsSchoolGross,
         appliedPercentage: workshopTeacherPct,
       });
 
-      totalSessions += wsSessionsInPeriod.length;
+      totalSessions += effectiveSessionsInPeriod;
       calculatedGross += wsTeacherGross;
       totalTuitionGross += wsTuitionGross;
       schoolGrossAmount += wsSchoolGross;
@@ -2521,7 +2586,7 @@ export async function computeTeacherPayrollFromData(params: {
         schoolAmount: 0,
         totalPresentAttendances: 0,
       };
-      bEntry.totalSessions += wsSessionsInPeriod.length;
+      bEntry.totalSessions += effectiveSessionsInPeriod;
       bEntry.amount += wsTeacherGross;
       bEntry.totalTuition = (bEntry.totalTuition || 0) + wsTuitionGross;
       bEntry.schoolAmount = (bEntry.schoolAmount || 0) + wsSchoolGross;

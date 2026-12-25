@@ -72,7 +72,16 @@ export async function runDawaratCcpAndSearchTests() {
             branchId: 1,
             totalPrice: 4000,
             Branch: { id: 1, name: "Siège 1" },
-            sessions: [{ id: 1, startsAt: new Date("2026-12-10T10:00:00.000Z") }],
+            sessions: [
+              {
+                id: 1,
+                startsAt: new Date("2026-12-10T10:00:00.000Z"),
+                attendances: [
+                  { studentId: "stu_a", status: "PRESENT" },
+                  { studentId: "stu_b", status: "PRESENT" },
+                ],
+              },
+            ],
             vouchers: [
               // Student B paid 2500 cash in period
               {

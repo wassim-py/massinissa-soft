@@ -13148,6 +13148,7 @@ export const updateWorkshop = async (
       safeRevalidatePath(`/list/teachers/${existingWorkshop.teacherId}`);
     }
     safeRevalidatePath("/list/payroll");
+    safeRevalidatePath("/list/finance");
     safeRevalidatePath("/admin");
     return { success: true, error: false, message: "Atelier mis à jour avec succès / تم تحديث الدورة بنجاح." };
   } catch (err: any) {
@@ -13971,7 +13972,7 @@ export const saveWorkshopAttendance = async (
 
   const workshopSession = await prisma.workshopSession.findUnique({
     where: { id: sessionId },
-    include: { workshop: { select: { branchId: true } } },
+    include: { workshop: { select: { branchId: true, teacherId: true } } },
   });
   if (!workshopSession) {
     return { success: false, error: true, message: "لم يتم العثور على حصص الدورة. / Séance introuvable." };
@@ -14035,6 +14036,11 @@ export const saveWorkshopAttendance = async (
     safeRevalidatePath("/list/attendance");
     safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}`);
     safeRevalidatePath(`/list/workshops/${workshopSession.workshopId}`);
+    safeRevalidatePath("/list/payroll");
+    safeRevalidatePath("/list/finance");
+    if (workshopSession.workshop.teacherId) {
+      safeRevalidatePath(`/list/teachers/${workshopSession.workshop.teacherId}`);
+    }
     return { success: true, error: false, message: "تم حفظ الحضور بنجاح. / Présences enregistrées avec succès." };
   } catch (err: any) {
     console.log(err);
@@ -14067,7 +14073,7 @@ export const markSingleWorkshopAttendanceAction = async (input: {
 
     const workshopSession = await prisma.workshopSession.findUnique({
       where: { id: input.sessionId },
-      include: { workshop: { select: { id: true, branchId: true } } },
+      include: { workshop: { select: { id: true, branchId: true, teacherId: true } } },
     });
 
     if (!workshopSession) {
@@ -14167,6 +14173,11 @@ export const markSingleWorkshopAttendanceAction = async (input: {
     safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}`);
     safeRevalidatePath(`/list/workshops/${workshopSession.workshopId}`);
     safeRevalidatePath(`/list/students/${studentId}`);
+    safeRevalidatePath("/list/payroll");
+    safeRevalidatePath("/list/finance");
+    if (workshopSession.workshop.teacherId) {
+      safeRevalidatePath(`/list/teachers/${workshopSession.workshop.teacherId}`);
+    }
 
     return {
       success: true,
