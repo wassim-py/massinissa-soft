@@ -666,6 +666,9 @@ export interface DailyBranchLedgerData {
     issuedBy: string;
     isPartial: boolean;
     isRefund?: boolean;
+    status?: string | null;
+    workshopId?: number | null;
+    voucherDisplay?: string;
   }>;
   todayTransfers: Array<{
     id: number;
@@ -752,14 +755,25 @@ export async function getDailyBranchLedgerData(
     prisma.voucher.findMany({
       where: {
         issuedAt: { gte: startOfDay, lte: endOfDay },
-        isVoided: false,
-        isRefund: false,
         amount: { gt: 0 },
-        OR: [
-          { issuingBranchId: branchId },
-          { targetBranchId: branchId },
-          { class: { branchId } },
-          { workshop: { branchId } },
+        AND: [
+          {
+            // Include active payment vouchers, active refund vouchers (isRefund: true),
+            // and same-day full-refunded originals (status: "REFUNDED") so the daily
+            // voucher log reconciles 1:1 with DailyLedger Gross Collected and Refunds Today.
+            OR: [
+              { isVoided: false },
+              { status: "REFUNDED", isRefund: false },
+            ],
+          },
+          {
+            OR: [
+              { issuingBranchId: branchId },
+              { targetBranchId: branchId },
+              { class: { branchId } },
+              { workshop: { branchId } },
+            ],
+          },
         ],
       },
       include: {
@@ -820,9 +834,17 @@ export async function getDailyBranchLedgerData(
   const todayVouchers = allDayVouchers.filter((v) => v.issuingBranchId === branchId);
   const crossVouchers = allDayVouchers.filter((v) => {
     const targetBId = v.targetBranchId || v.class?.branch?.id || v.workshop?.Branch?.id || v.issuingBranchId;
-    const isCross = v.issuingBranchId !== targetBId || (v.class?.branch?.id && v.class.branch.id !== v.issuingBranchId);
+    const isCross =
+      v.issuingBranchId !== targetBId ||
+      (v.class?.branch?.id && v.class.branch.id !== v.issuingBranchId) ||
+      (v.workshop?.Branch?.id && v.workshop.Branch.id !== v.issuingBranchId);
     if (!isCross) return false;
-    return v.issuingBranchId === branchId || targetBId === branchId || v.class?.branch?.id === branchId;
+    return (
+      v.issuingBranchId === branchId ||
+      targetBId === branchId ||
+      v.class?.branch?.id === branchId ||
+      v.workshop?.Branch?.id === branchId
+    );
   });
 
   const summary = {
@@ -920,11 +942,14 @@ export async function getDailyBranchLedgerData(
         issuedBy: v.issuedBy,
         isPartial: v.isPartial,
         isRefund: v.isRefund,
+        status: v.status,
+        workshopId: v.workshopId,
         series: v.series,
         class: v.class,
         voucherDisplay: formatVoucherDisplay(v as any, {
           branchName: branch.name,
           levelName: lvlName || undefined,
+          isWorkshop: Boolean(v.workshopId || v.paymentType === "WORKSHOP"),
         }),
       };
     }),
@@ -970,7 +995,7 @@ export async function getDailyBranchLedgerData(
       const targetBId = v.targetBranchId || v.class?.branch?.id || v.workshop?.Branch?.id || v.issuingBranchId;
       const issuingBId = v.issuingBranchId;
       const issuingBranchName = branchMap.get(issuingBId) || v.series?.issuingBranch?.name || `Branche #${issuingBId}`;
-      const targetBranchName = branchMap.get(targetBId) || v.class?.branch?.name || v.series?.targetBranch?.name || `Branche #${targetBId}`;
+      const targetBranchName = branchMap.get(targetBId) || v.class?.branch?.name || v.workshop?.Branch?.name || v.series?.targetBranch?.name || `Branche #${targetBId}`;
       const direction: "IN" | "OUT" = targetBId === branchId && issuingBId !== branchId ? "IN" : "OUT";
       const amt = Number(v.amount);
       const lvlName = v.class?.level?.name || v.series?.level?.name || null;
@@ -980,6 +1005,7 @@ export async function getDailyBranchLedgerData(
         voucherDisplay: formatVoucherDisplay(v as any, {
           branchName: issuingBranchName,
           levelName: lvlName || undefined,
+          isWorkshop: Boolean(v.workshopId || v.paymentType === "WORKSHOP"),
         }),
         number: v.number,
         studentId: v.student?.id || v.studentId || null,
@@ -1001,15 +1027,15 @@ export async function getDailyBranchLedgerData(
     crossPaymentsInTotal: crossVouchers
       .filter((v) => {
         const targetBId = v.targetBranchId || v.class?.branch?.id || v.workshop?.Branch?.id;
-        return (targetBId === branchId || v.class?.branch?.id === branchId) && v.issuingBranchId !== branchId;
+        return (targetBId === branchId || v.class?.branch?.id === branchId || v.workshop?.Branch?.id === branchId) && v.issuingBranchId !== branchId;
       })
-      .reduce((sum, v) => sum + Number(v.amount || 0), 0),
+      .reduce((sum, v) => sum + (v.isRefund ? -Number(v.amount || 0) : Number(v.amount || 0)), 0),
     crossPaymentsOutTotal: crossVouchers
       .filter((v) => {
         const targetBId = v.targetBranchId || v.class?.branch?.id || v.workshop?.Branch?.id;
         return v.issuingBranchId === branchId && targetBId !== branchId && targetBId !== undefined;
       })
-      .reduce((sum, v) => sum + Number(v.amount || 0), 0),
+      .reduce((sum, v) => sum + (v.isRefund ? -Number(v.amount || 0) : Number(v.amount || 0)), 0),
   };
 }
 

@@ -88,7 +88,7 @@ export async function upsertDailyLedger(
  * Guarantees zero drift between raw vouchers and DailyLedger summaries.
  */
 export async function syncDailyLedgerFromVouchers() {
-  const [vouchers, refunds] = await Promise.all([
+  const [vouchers, refundVouchers, legacyRefunds] = await Promise.all([
     prisma.voucher.findMany({
       where: {
         isRefund: false,
@@ -96,7 +96,19 @@ export async function syncDailyLedgerFromVouchers() {
       },
       include: { class: true },
     }),
+    prisma.voucher.findMany({
+      where: {
+        isRefund: true,
+        isVoided: false,
+      },
+    }),
     prisma.refund.findMany({
+      where: {
+        voucher: {
+          isRefund: false,
+          refundVouchers: { none: { isVoided: false } },
+        },
+      },
       include: { voucher: true },
     }),
   ]);
@@ -122,14 +134,33 @@ export async function syncDailyLedgerFromVouchers() {
     }
   }
 
-  for (const r of refunds) {
+  for (const rv of refundVouchers) {
+    const amount = Number(rv.amount);
+    if (amount <= 0) continue;
+
+    const normalizedDate = normalizeDateToAlgiersStartOfDay(rv.issuedAt);
+    const dateKey = normalizedDate.toISOString();
+    const type: LedgerVoucherCategory = "REFUND";
+    // Physical cash refund is paid out of the disbursing branch cash box (refund voucher's issuingBranchId)
+    const branchId = rv.issuingBranchId;
+    const mapKey = `${branchId}|${dateKey}|${type}`;
+
+    const current = ledgerMap.get(mapKey);
+    if (current) {
+      current.amount += amount;
+    } else {
+      ledgerMap.set(mapKey, { branchId, date: normalizedDate, type, amount });
+    }
+  }
+
+  for (const r of legacyRefunds) {
     const amount = Number(r.amount);
     if (amount <= 0) continue;
 
     const normalizedDate = normalizeDateToAlgiersStartOfDay(r.refundedAt);
     const dateKey = normalizedDate.toISOString();
     const type: LedgerVoucherCategory = "REFUND";
-    const branchId = r.voucher.issuingBranchId; // Physical cash refund is paid out of the ISSUING branch cash box
+    const branchId = r.voucher.issuingBranchId;
     const mapKey = `${branchId}|${dateKey}|${type}`;
 
     const current = ledgerMap.get(mapKey);

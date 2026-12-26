@@ -16,18 +16,21 @@ function normalizeDateToStartOfDay(date) {
 }
 
 function resolveLedgerType(paymentType, isFormation = false) {
-  if (isFormation || paymentType === "WORKSHOP") {
+  if (paymentType === "INSCRIPTION") {
+    return "INSCRIPTION";
+  }
+  if (paymentType === "BOOK") {
+    return "BOOK";
+  }
+  if (isFormation || paymentType === "WORKSHOP" || paymentType === "FORMATION") {
     return "ATELIER_FORMATION";
   }
   switch (paymentType) {
     case "TUITION_4SESSION":
     case "CATCHUP":
     case "EXTRA_SESSION":
+    case "REVISION_SESSION":
       return "TUITION";
-    case "INSCRIPTION":
-      return "INSCRIPTION";
-    case "BOOK":
-      return "BOOK";
     default:
       return "TUITION";
   }
@@ -38,18 +41,33 @@ async function main() {
   console.log('  SYNCHRONIZING DATABASE PAYMENTS & DAILY LEDGER');
   console.log('═'.repeat(60));
 
-  // 1. Fetch all active vouchers and refunds
-  const [vouchers, refunds] = await Promise.all([
+  // 1. Fetch all active vouchers, active refund vouchers, and legacy unbacked refunds
+  const [vouchers, refundVouchers, legacyRefunds] = await Promise.all([
     prisma.voucher.findMany({
-      where: { isVoided: false },
+      where: {
+        isRefund: false,
+        OR: [{ isVoided: false }, { status: "REFUNDED" }],
+      },
       include: { class: true },
     }),
+    prisma.voucher.findMany({
+      where: {
+        isRefund: true,
+        isVoided: false,
+      },
+    }),
     prisma.refund.findMany({
+      where: {
+        voucher: {
+          isRefund: false,
+          refundVouchers: { none: { isVoided: false } },
+        },
+      },
       include: { voucher: true },
     }),
   ]);
 
-  console.log(`\nFound ${vouchers.length} active vouchers, ${refunds.length} refunds.`);
+  console.log(`\nFound ${vouchers.length} active payment vouchers, ${refundVouchers.length} refund vouchers, ${legacyRefunds.length} legacy refunds.`);
 
   // 2. Aggregate DailyLedger entries
   const ledgerMap = new Map();
@@ -72,14 +90,33 @@ async function main() {
     }
   }
 
-  for (const r of refunds) {
+  for (const rv of refundVouchers) {
+    const amount = Number(rv.amount);
+    if (amount <= 0) continue;
+
+    const normalizedDate = normalizeDateToStartOfDay(rv.issuedAt);
+    const dateKey = normalizedDate.toISOString();
+    const type = "REFUND";
+    // Physical cash refund out of the disbursing branch drawer (refund voucher's issuingBranchId)
+    const branchId = rv.issuingBranchId;
+    const mapKey = `${branchId}|${dateKey}|${type}`;
+
+    const current = ledgerMap.get(mapKey);
+    if (current) {
+      current.amount += amount;
+    } else {
+      ledgerMap.set(mapKey, { branchId, date: normalizedDate, type, amount });
+    }
+  }
+
+  for (const r of legacyRefunds) {
     const amount = Number(r.amount);
     if (amount <= 0) continue;
 
     const normalizedDate = normalizeDateToStartOfDay(r.refundedAt);
     const dateKey = normalizedDate.toISOString();
     const type = "REFUND";
-    const branchId = r.voucher.issuingBranchId; // Physical cash refund out of issuing branch drawer
+    const branchId = r.voucher.issuingBranchId;
     const mapKey = `${branchId}|${dateKey}|${type}`;
 
     const current = ledgerMap.get(mapKey);

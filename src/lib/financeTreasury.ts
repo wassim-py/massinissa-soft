@@ -154,7 +154,8 @@ export async function getFinanceTreasurySummary(options?: {
 
   const [
     vouchers,
-    refunds,
+    refundVouchers,
+    legacyRefunds,
     missingConfirmed,
     surplusConfirmed,
     photocopyCharges,
@@ -183,10 +184,31 @@ export async function getFinanceTreasurySummary(options?: {
         class: { select: { isFormation: true } },
       },
     }),
+    // Refund vouchers carry the true disbursing branch (issuingBranchId) where cash left the box
+    prisma.voucher.findMany({
+      where: {
+        isRefund: true,
+        isVoided: false,
+        amount: { gt: 0 },
+        ...(dateBounds ? { issuedAt: dateBounds } : {}),
+        ...(targetBranchId ? { issuingBranchId: targetBranchId } : {}),
+      },
+      select: {
+        paymentType: true,
+        amount: true,
+        workshopId: true,
+        class: { select: { isFormation: true } },
+      },
+    }),
+    // Fallback only for legacy Refund rows not backed by an active refund voucher
     prisma.refund.findMany({
       where: {
         ...(dateBounds ? { refundedAt: dateBounds } : {}),
-        ...(targetBranchId ? { voucher: { issuingBranchId: targetBranchId } } : {}),
+        voucher: {
+          isRefund: false,
+          refundVouchers: { none: { isVoided: false } },
+          ...(targetBranchId ? { issuingBranchId: targetBranchId } : {}),
+        },
       },
       select: {
         amount: true,
@@ -375,19 +397,33 @@ export async function getFinanceTreasurySummary(options?: {
   let regularBooksRefunds = 0;
   let tuitionRefunds = 0;
 
-  for (const r of refunds) {
-    const amt = Number(r.amount || 0);
-    if (amt <= 0) continue;
-    const v = r.voucher;
-    const isFormation = Boolean(v?.class?.isFormation);
-    const isWorkshop = v?.workshopId != null;
+  const refundEntries = [
+    ...refundVouchers.map((rv) => ({
+      amount: Number(rv.amount || 0),
+      paymentType: rv.paymentType,
+      workshopId: rv.workshopId,
+      isFormation: Boolean(rv.class?.isFormation),
+    })),
+    ...legacyRefunds.map((r) => ({
+      amount: Number(r.amount || 0),
+      paymentType: r.voucher?.paymentType,
+      workshopId: r.voucher?.workshopId,
+      isFormation: Boolean(r.voucher?.class?.isFormation),
+    })),
+  ];
 
-    if (v?.paymentType === "INSCRIPTION") {
+  for (const r of refundEntries) {
+    const amt = r.amount;
+    if (amt <= 0) continue;
+    const isFormation = r.isFormation;
+    const isWorkshop = r.workshopId != null;
+
+    if (r.paymentType === "INSCRIPTION") {
       inscriptionRefunds += amt;
-    } else if (v?.paymentType === "BOOK") {
+    } else if (r.paymentType === "BOOK") {
       if (isFormation) formationBooksRefunds += amt;
       else regularBooksRefunds += amt;
-    } else if (isFormation || isWorkshop || v?.paymentType === "WORKSHOP" || v?.paymentType === "FORMATION") {
+    } else if (isFormation || isWorkshop || r.paymentType === "WORKSHOP" || r.paymentType === "FORMATION") {
       formationRefunds += amt;
     } else {
       tuitionRefunds += amt;

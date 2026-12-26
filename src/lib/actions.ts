@@ -7647,6 +7647,10 @@ export async function removeRevisionVisitorAction(params: {
     }
 
     const adminId = session.userId || session.rawRole || "admin";
+    const refundDisbursingBranchId = await resolveRefundDisbursingBranchId(
+      session,
+      attendanceBranchId || 1
+    );
     const now = new Date();
     const todayDateStr = getAlgiersDateInfo(now).dateStr;
     const reasonText =
@@ -7690,8 +7694,9 @@ export async function removeRevisionVisitorAction(params: {
         const netPaid = Math.max(0, Number(v.amount) - alreadyRefunded);
         const issuedDateStr = getAlgiersDateInfo(v.issuedAt).dateStr;
         const isSameDay = issuedDateStr === todayDateStr;
+        const canVoidSameCashbox = isSameDay && v.issuingBranchId === refundDisbursingBranchId;
 
-        if (isSameDay) {
+        if (canVoidSameCashbox) {
           await tx.voucher.update({
             where: { id: v.id },
             data: {
@@ -7725,11 +7730,13 @@ export async function removeRevisionVisitorAction(params: {
         } else {
           txMode = "REFUNDED";
           let refundVoucherNumber: number | null = null;
+          const refundBranchId = refundDisbursingBranchId || v.issuingBranchId;
+          affectedBranches.add(refundBranchId);
 
           if (netPaid > 0) {
             let refundSeries = await tx.voucherSeries.findFirst({
               where: {
-                issuingBranchId: v.issuingBranchId,
+                issuingBranchId: refundBranchId,
                 scope: "REFUND",
               },
               orderBy: { id: "asc" },
@@ -7738,10 +7745,9 @@ export async function removeRevisionVisitorAction(params: {
             if (!refundSeries) {
               refundSeries = await tx.voucherSeries.create({
                 data: {
-                  issuingBranchId: v.issuingBranchId,
+                  issuingBranchId: refundBranchId,
                   scope: "REFUND",
-                  targetBranchId:
-                    v.targetBranchId !== v.issuingBranchId ? v.targetBranchId : null,
+                  targetBranchId: null,
                   currentNumber: 0,
                 },
               });
@@ -7760,7 +7766,7 @@ export async function removeRevisionVisitorAction(params: {
                 studentId: v.studentId,
                 classId: v.classId,
                 lessonId: v.lessonId,
-                issuingBranchId: v.issuingBranchId,
+                issuingBranchId: refundBranchId,
                 targetBranchId: v.targetBranchId,
                 paymentType: "REVISION_SESSION",
                 amount: new Prisma.Decimal(netPaid),
@@ -7803,7 +7809,7 @@ export async function removeRevisionVisitorAction(params: {
             });
 
             await upsertDailyLedger(tx, {
-              branchId: v.issuingBranchId,
+              branchId: refundBranchId,
               date: now,
               type: "REFUND",
               amount: netPaid,
@@ -11673,6 +11679,22 @@ export const overrideEnrollmentFee = async (
   }
 };
 
+/**
+ * Resolves the branch cashbox physically disbursing a cash refund:
+ * - Branch admin: strictly their own assigned branch cashbox.
+ * - Owner: the active branch selected in BranchSwitcher (falling back to fallbackBranchId).
+ */
+async function resolveRefundDisbursingBranchId(
+  session: Awaited<ReturnType<typeof getAuthSession>>,
+  fallbackBranchId: number
+): Promise<number> {
+  if (!session.isOwner && session.branchIds.length > 0) {
+    return session.branchIds[0];
+  }
+  const activeBranchId = await getActiveBranchId();
+  return activeBranchId || fallbackBranchId;
+}
+
 export const createRefund = async (
   currentState: CurrentState,
   data: RefundSchema
@@ -11946,10 +11968,10 @@ export const createRefund = async (
       );
       const remainingNetSessionsAfter = netRefundableSessions - sessionsToDeduct;
       const userIdentifier = session.userId || "admin";
+      const refundBranchId = await resolveRefundDisbursingBranchId(session, toBranchId);
       let createdRefundVoucherNumber: number | null = null;
 
       await prisma.$transaction(async (tx) => {
-        const refundBranchId = toBranchId;
         let refundSeries = await tx.voucherSeries.findFirst({
           where: {
             issuingBranchId: refundBranchId,
@@ -12060,7 +12082,7 @@ export const createRefund = async (
         await revalidateFinancialRoutes({
           classId: destClassId,
           studentId: student.id,
-          branchId: toBranchId,
+          branchId: refundBranchId,
         });
         if (transfer.fromEnrollment.classId && transfer.fromEnrollment.classId !== destClassId) {
           await revalidateFinancialRoutes({
@@ -12415,11 +12437,11 @@ export const createRefund = async (
     const newOriginalAmount = Math.max(0, voucherAmount - data.amount);
     const isFullRefund = newRemainingBalance <= 0 || newOriginalAmount <= 0;
     const userIdentifier = session.userId || "admin";
+    const refundBranchId = await resolveRefundDisbursingBranchId(session, voucher.issuingBranchId);
     let createdRefundVoucherNumber: number | null = null;
 
     await prisma.$transaction(async (tx) => {
       // 1. Resolve or create dedicated Refund VoucherSeries (§2.3 & refund specification)
-      const refundBranchId = voucher.issuingBranchId;
       let refundSeries = await tx.voucherSeries.findFirst({
         where: {
           issuingBranchId: refundBranchId,
@@ -12433,7 +12455,7 @@ export const createRefund = async (
           data: {
             issuingBranchId: refundBranchId,
             scope: "REFUND",
-            targetBranchId: voucher.targetBranchId !== refundBranchId ? voucher.targetBranchId : null,
+            targetBranchId: null,
             currentNumber: 0,
           },
         });
@@ -12446,7 +12468,7 @@ export const createRefund = async (
       const refundVoucherNumber = updatedRefundSeries.currentNumber;
       createdRefundVoucherNumber = refundVoucherNumber;
 
-      // 2. Create the flagged Refund Voucher
+      // 2. Create the flagged Refund Voucher (issuingBranchId = cashbox actually paying out the refund)
       await tx.voucher.create({
         data: {
           seriesId: refundSeries.id,
@@ -12454,7 +12476,7 @@ export const createRefund = async (
           studentId: voucher.studentId,
           classId: voucher.classId,
           workshopId: voucher.workshopId,
-          issuingBranchId: voucher.issuingBranchId,
+          issuingBranchId: refundBranchId,
           targetBranchId: voucher.targetBranchId,
           paymentType: voucher.paymentType,
           amount: new Prisma.Decimal(data.amount),
@@ -12562,9 +12584,9 @@ export const createRefund = async (
         },
       });
 
-      // 4. Record refund in DailyLedger (§1.1, Phase 6)
+      // 4. Record refund in DailyLedger (§1.1, Phase 6) under the disbursing branch cashbox
       await upsertDailyLedger(tx, {
-        branchId: voucher.issuingBranchId,
+        branchId: refundBranchId,
         date: new Date(),
         type: "REFUND",
         amount: data.amount,
@@ -12576,7 +12598,7 @@ export const createRefund = async (
           entityType: "Voucher",
           entityId: String(voucher.id),
           action: isFullRefund ? "REFUND_FULL" : "REFUND_PARTIAL",
-          branchId: voucher.targetBranchId,
+          branchId: refundBranchId,
           userId: userIdentifier,
           userName: userIdentifier,
           oldValue: String(unrefundedVoucherMoney),
@@ -12606,7 +12628,7 @@ export const createRefund = async (
       await revalidateFinancialRoutes({
         classId: voucher.classId,
         studentId: voucher.studentId,
-        branchId: voucher.issuingBranchId,
+        branchId: refundBranchId,
         workshopId: voucher.workshopId,
       });
       safeRevalidatePath(`/list/reports`);

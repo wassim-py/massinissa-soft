@@ -493,11 +493,13 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                 renderRow={(v) => (
                   <tr
                     key={v.id}
-                    className="border-b border-border/60 hover:bg-surface-subtle/80 transition-colors text-table-body"
+                    className={`border-b border-border/60 hover:bg-surface-subtle/80 transition-colors text-table-body ${
+                      v.isRefund ? "bg-danger-light/15" : ""
+                    }`}
                   >
                     <td className="p-3.5 font-mono text-xs font-bold text-primary whitespace-nowrap" dir="ltr">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <span>
+                        <span className={v.isRefund ? "text-danger" : ""}>
                           {(v as any).voucherDisplay ||
                             formatVoucherDisplay(v as any, {
                               branchName: branch.name,
@@ -506,6 +508,11 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                         {v.isRefund && (
                           <Badge variant="danger" size="sm">
                             {locale === "ar" ? "استرداد" : "Remboursement"}
+                          </Badge>
+                        )}
+                        {!v.isRefund && v.status === "REFUNDED" && (
+                          <Badge variant="warning" size="sm">
+                            {locale === "ar" ? "تم استرداده" : "Remboursé"}
                           </Badge>
                         )}
                       </div>
@@ -734,6 +741,10 @@ export default async function DailyBranchLedgerPage(props: PageProps) {
                         {item.direction === "IN" ? (
                           <Badge variant="secondary" size="sm" className="text-gray-600 bg-gray-100 border-gray-200">
                             {locale === "ar" ? "0 دج (غير نقدي هنا)" : "0 DZD (non monétaire)"}
+                          </Badge>
+                        ) : item.isRefund ? (
+                          <Badge variant="danger" size="sm">
+                            {locale === "ar" ? `-${formatDZD(item.amount, locale)} (بالصندوق)` : `-${formatDZD(item.amount, locale)} (en caisse)`}
                           </Badge>
                         ) : (
                           <Badge variant="success" size="sm">
