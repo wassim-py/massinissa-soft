@@ -5,6 +5,7 @@ import { getAuthSession } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import {
   getOrCreateWhatsAppConfig,
+  listWhatsAppTemplates,
   evaluateStudentWhatsAppCredit,
   evaluateStudentsWhatsAppCreditBatch,
   whatsappCreditKey,
@@ -82,8 +83,9 @@ async function readSyncedBridgeState(): Promise<{
  */
 export async function getWhatsAppStatusAction() {
   const session = await getAuthSession();
-  const [config, syncedState] = await Promise.all([
+  const [config, templates, syncedState] = await Promise.all([
     getOrCreateWhatsAppConfig(),
+    listWhatsAppTemplates(),
     readSyncedBridgeState(),
   ]);
 
@@ -130,6 +132,7 @@ export async function getWhatsAppStatusAction() {
     isOwner: session.isOwner,
     canLinkWhatsApp: canLink,
     config,
+    templates,
     liveStatus: canLink ? liveStatus : { ...liveStatus, qr: null, pairingCode: null },
   };
 }
@@ -209,7 +212,8 @@ export async function resetWhatsAppQrAction() {
 }
 
 /**
- * Updates WhatsApp configuration, modes, toggles, and templates.
+ * Updates WhatsApp operational configuration, modes, trigger toggles, and anti-ban settings.
+ * Message templates are managed dynamically via `saveWhatsAppTemplateAction` / `setActiveWhatsAppTemplateAction`.
  * STRICTLY OWNER-ONLY.
  */
 export async function updateWhatsAppConfigAction(data: {
@@ -219,19 +223,6 @@ export async function updateWhatsAppConfigAction(data: {
   enablePreLesson24hTrigger: boolean;
   enableSpecialLessonTrigger: boolean;
   enableTeacherAbsentTrigger?: boolean;
-  templateAbsenceAr?: string;
-  templateAbsenceFr?: string;
-  templateAbsenceCorrectedAr?: string;
-  templateCreditZeroAr?: string;
-  templateCreditZeroFr?: string;
-  templatePreLesson24hAr?: string;
-  templatePreLesson24hFr?: string;
-  templateSpecialLessonNewAr?: string;
-  templateSpecialLessonUpdAr?: string;
-  templateSpecialLessonCanAr?: string;
-  templateTeacherAbsentAr?: string;
-  templateTeacherAbsentFr?: string;
-  templateTeacherAbsentRestoredAr?: string;
   minIntervalSeconds?: number;
   maxIntervalSeconds?: number;
   quietHoursEnabled?: boolean;
@@ -258,19 +249,6 @@ export async function updateWhatsAppConfigAction(data: {
         ...(data.enableTeacherAbsentTrigger !== undefined
           ? { enableTeacherAbsentTrigger: data.enableTeacherAbsentTrigger }
           : {}),
-        templateAbsenceAr: data.templateAbsenceAr,
-        templateAbsenceFr: data.templateAbsenceFr,
-        templateAbsenceCorrectedAr: data.templateAbsenceCorrectedAr,
-        templateCreditZeroAr: data.templateCreditZeroAr,
-        templateCreditZeroFr: data.templateCreditZeroFr,
-        templatePreLesson24hAr: data.templatePreLesson24hAr,
-        templatePreLesson24hFr: data.templatePreLesson24hFr,
-        templateSpecialLessonNewAr: data.templateSpecialLessonNewAr,
-        templateSpecialLessonUpdAr: data.templateSpecialLessonUpdAr,
-        templateSpecialLessonCanAr: data.templateSpecialLessonCanAr,
-        templateTeacherAbsentAr: data.templateTeacherAbsentAr,
-        templateTeacherAbsentFr: data.templateTeacherAbsentFr,
-        templateTeacherAbsentRestoredAr: data.templateTeacherAbsentRestoredAr,
         minIntervalSeconds: Math.max(20, Number(data.minIntervalSeconds ?? 20)),
         maxIntervalSeconds: Math.max(
           Math.max(20, Number(data.minIntervalSeconds ?? 20)) + 15,
@@ -302,6 +280,184 @@ export async function updateWhatsAppConfigAction(data: {
   } catch (err: any) {
     console.error("updateWhatsAppConfigAction error:", err);
     return { success: false, message: err?.message || "Erreur de mise à jour" };
+  }
+}
+
+/**
+ * Creates or updates a dynamic WhatsApp message template stored in PostgreSQL.
+ * If `isActive` is true (or this is the first template for its trigger), it becomes the active template for that trigger.
+ * STRICTLY OWNER-ONLY.
+ */
+export async function saveWhatsAppTemplateAction(data: {
+  id?: string;
+  triggerType: WhatsAppTriggerType;
+  locale: string;
+  name: string;
+  body: string;
+  isActive?: boolean;
+}) {
+  const session = await getAuthSession();
+  if (!session.isOwner) {
+    return {
+      success: false,
+      message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط.",
+    };
+  }
+
+  const validTriggers = Object.values(WhatsAppTriggerType);
+  if (!validTriggers.includes(data.triggerType)) {
+    return { success: false, message: "Type de déclencheur invalide / نوع التنبيه غير صالح." };
+  }
+
+  const locale = data.locale === "fr" ? "fr" : "ar";
+  const name = String(data.name || "").trim();
+  const body = String(data.body || "").trim();
+
+  if (!name) {
+    return { success: false, message: "Le nom du modèle est requis / اسم القالب مطلوب." };
+  }
+  if (!body) {
+    return { success: false, message: "Le contenu du message est requis / نص القالب مطلوب." };
+  }
+
+  try {
+    const saved = await prisma.$transaction(async (tx) => {
+      let makeActive = Boolean(data.isActive);
+      if (!data.id && !makeActive) {
+        const existingActive = await tx.whatsAppMessageTemplate.findFirst({
+          where: { triggerType: data.triggerType, isActive: true },
+          select: { id: true },
+        });
+        if (!existingActive) {
+          makeActive = true;
+        }
+      }
+
+      if (makeActive) {
+        await tx.whatsAppMessageTemplate.updateMany({
+          where: {
+            triggerType: data.triggerType,
+            ...(data.id ? { id: { not: data.id } } : {}),
+          },
+          data: { isActive: false },
+        });
+      }
+
+      if (data.id) {
+        return tx.whatsAppMessageTemplate.update({
+          where: { id: data.id },
+          data: {
+            triggerType: data.triggerType,
+            locale,
+            name,
+            body,
+            isActive: makeActive,
+          },
+        });
+      }
+
+      return tx.whatsAppMessageTemplate.create({
+        data: {
+          triggerType: data.triggerType,
+          locale,
+          name,
+          body,
+          isActive: makeActive,
+        },
+      });
+    });
+
+    const templates = await listWhatsAppTemplates();
+    revalidatePath("/admin/configuration");
+    revalidatePath("/list/whatsapp-queue");
+
+    return {
+      success: true,
+      template: saved,
+      templates,
+      message: "Modèle WhatsApp enregistré avec succès / تم حفظ قالب الرسالة بنجاح.",
+    };
+  } catch (err: any) {
+    console.error("saveWhatsAppTemplateAction error:", err);
+    return { success: false, message: err?.message || "Erreur lors de l'enregistrement du modèle" };
+  }
+}
+
+/**
+ * Sets a specific database template as the active template for its trigger type.
+ * STRICTLY OWNER-ONLY.
+ */
+export async function setActiveWhatsAppTemplateAction(templateId: string) {
+  const session = await getAuthSession();
+  if (!session.isOwner) {
+    return {
+      success: false,
+      message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط.",
+    };
+  }
+
+  try {
+    const target = await prisma.whatsAppMessageTemplate.findUnique({
+      where: { id: templateId },
+    });
+    if (!target) {
+      return { success: false, message: "Modèle introuvable / القالب غير موجود." };
+    }
+
+    await prisma.$transaction([
+      prisma.whatsAppMessageTemplate.updateMany({
+        where: { triggerType: target.triggerType, id: { not: templateId } },
+        data: { isActive: false },
+      }),
+      prisma.whatsAppMessageTemplate.update({
+        where: { id: templateId },
+        data: { isActive: true },
+      }),
+    ]);
+
+    const templates = await listWhatsAppTemplates();
+    revalidatePath("/admin/configuration");
+
+    return {
+      success: true,
+      templates,
+      message: "Modèle activé pour ce déclencheur / تم تفعيل القالب بنجاح.",
+    };
+  } catch (err: any) {
+    console.error("setActiveWhatsAppTemplateAction error:", err);
+    return { success: false, message: err?.message || "Erreur lors de l'activation" };
+  }
+}
+
+/**
+ * Deletes a configured WhatsApp message template from PostgreSQL.
+ * STRICTLY OWNER-ONLY.
+ */
+export async function deleteWhatsAppTemplateAction(templateId: string) {
+  const session = await getAuthSession();
+  if (!session.isOwner) {
+    return {
+      success: false,
+      message: "Action réservée au propriétaire / هذا الإجراء متاح للمالك فقط.",
+    };
+  }
+
+  try {
+    await prisma.whatsAppMessageTemplate.delete({
+      where: { id: templateId },
+    });
+
+    const templates = await listWhatsAppTemplates();
+    revalidatePath("/admin/configuration");
+
+    return {
+      success: true,
+      templates,
+      message: "Modèle supprimé / تم حذف القالب بنجاح.",
+    };
+  } catch (err: any) {
+    console.error("deleteWhatsAppTemplateAction error:", err);
+    return { success: false, message: err?.message || "Erreur lors de la suppression" };
   }
 }
 

@@ -6,6 +6,7 @@
 import prisma from "@/lib/prisma";
 import {
   getOrCreateWhatsAppConfig,
+  getActiveWhatsAppTemplate,
   resolveStudentWhatsAppRecipient,
   evaluateStudentWhatsAppCredit,
   evaluateStudentsWhatsAppCreditBatch,
@@ -16,7 +17,41 @@ import {
   WhatsAppCreditEvaluation,
 } from "./whatsappUtils";
 import { getAlgiersDayBounds } from "@/lib/algiersDate";
-import { formatWhatsAppMessage, DEFAULT_TEMPLATES } from "./whatsappTemplates";
+import { formatWhatsAppMessage } from "./whatsappTemplates";
+
+function formatAlgiersLessonDate(date: Date, locale: string): string {
+  return date.toLocaleDateString(locale === "fr" ? "fr-FR" : "ar-DZ", {
+    timeZone: "Africa/Algiers",
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+}
+
+function formatAlgiersLessonTime(date: Date): string {
+  return date.toLocaleTimeString("fr-FR", {
+    timeZone: "Africa/Algiers",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function resolveLessonTypeLabel(
+  lesson: { isExtra: boolean; isCatchUp: boolean; isFree: boolean },
+  locale: string
+): string {
+  if (locale === "fr") {
+    if (lesson.isExtra) return "séance supplémentaire";
+    if (lesson.isCatchUp) return "séance de rattrapage";
+    if (lesson.isFree) return "séance gratuite";
+    return "séance spéciale";
+  }
+  if (lesson.isExtra) return "حصة إضافية";
+  if (lesson.isCatchUp) return "حصة استدراكية";
+  if (lesson.isFree) return "حصة مجانية";
+  return "حصة خاصة";
+}
 
 const DIRECT_BRIDGE_URL = process.env.WHATSAPP_BRIDGE_URL?.trim() || "";
 const BRIDGE_API_KEY = process.env.WHATSAPP_BRIDGE_SECRET || "massinissa_secret_key_2026";
@@ -126,20 +161,16 @@ export async function handleAttendanceWhatsAppTrigger({
       new Set([lesson.classId, ...(lesson.lessonGroups?.map((g) => g.classId) || [])])
     );
 
-    const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
-      timeZone: "Africa/Algiers",
-      weekday: "long",
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-    const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
-      timeZone: "Africa/Algiers",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const startTimeStr = formatAlgiersLessonTime(lesson.startsAt);
+    const endTimeStr = formatAlgiersLessonTime(lesson.endsAt);
 
     // 1A. Handle Absences (Generate Notifications — ACTIVE enrolled students only)
+    const absenceTemplate =
+      absentStudentIds.length > 0 ? await getActiveWhatsAppTemplate("ABSENCE") : null;
+    if (absentStudentIds.length > 0 && !absenceTemplate) {
+      console.warn("[WA Trigger] No active template configured in database for ABSENCE; skipping.");
+    }
+
     for (const studentId of absentStudentIds) {
       const isActive = await isStudentActiveForWhatsApp(studentId, lessonClassIds);
       if (!isActive) {
@@ -158,6 +189,8 @@ export async function handleAttendanceWhatsAppTrigger({
         continue;
       }
 
+      if (!absenceTemplate) continue;
+
       const existing = await prisma.whatsAppNotification.findFirst({
         where: {
           studentId,
@@ -172,15 +205,21 @@ export async function handleAttendanceWhatsAppTrigger({
       const student = await prisma.student.findUnique({ where: { id: studentId } });
       if (!student) continue;
 
-      const message = formatWhatsAppMessage(config.templateAbsenceAr || DEFAULT_TEMPLATES.absenceAr, {
-        student_name: student.name,
-        global_number: student.globalNumber,
-        class_name: lesson.class.name,
-        teacher_name: lesson.teacher.name,
-        date: dateStr,
-        start_time: startTimeStr,
-        branch_name: lesson.branch.name,
-      });
+      const dateStr = formatAlgiersLessonDate(lesson.startsAt, absenceTemplate.locale);
+      const message = formatWhatsAppMessage(
+        absenceTemplate.body,
+        {
+          student_name: student.name,
+          global_number: student.globalNumber,
+          class_name: lesson.class.name,
+          teacher_name: lesson.teacher.name,
+          date: dateStr,
+          start_time: startTimeStr,
+          end_time: endTimeStr,
+          branch_name: lesson.branch.name,
+        },
+        absenceTemplate.locale
+      );
 
       const notifStatus = !recipient.recipientPhone
         ? "FAILED_NO_WHATSAPP"
@@ -218,6 +257,9 @@ export async function handleAttendanceWhatsAppTrigger({
     }
 
     // 1B. Handle Reversals: Students marked PRESENT after previously being marked ABSENT
+    let correctionTemplateLoaded = false;
+    let correctionTemplate: Awaited<ReturnType<typeof getActiveWhatsAppTemplate>> = null;
+
     for (const studentId of presentStudentIds) {
       const priorAbsence = await prisma.whatsAppNotification.findFirst({
         where: {
@@ -243,15 +285,25 @@ export async function handleAttendanceWhatsAppTrigger({
         });
         if (alreadyCorrected) continue;
 
+        if (!correctionTemplateLoaded) {
+          correctionTemplate = await getActiveWhatsAppTemplate("ABSENCE_CORRECTION");
+          correctionTemplateLoaded = true;
+        }
+        if (!correctionTemplate) {
+          console.warn("[WA Trigger] No active template configured in database for ABSENCE_CORRECTION; skipping.");
+          continue;
+        }
+
         const student = await prisma.student.findUnique({ where: { id: studentId } });
         if (!student || !priorAbsence.recipientPhone) continue;
 
         const correctionMsg = formatWhatsAppMessage(
-          config.templateAbsenceCorrectedAr || DEFAULT_TEMPLATES.absenceCorrectedAr,
+          correctionTemplate.body,
           {
             student_name: student.name,
             class_name: lesson.class.name,
-          }
+          },
+          correctionTemplate.locale
         );
 
         const candidates: PhoneCandidate[] = [
@@ -349,14 +401,24 @@ export async function handleCreditZeroInstantTrigger({
       return;
     }
 
+    const creditTemplate = await getActiveWhatsAppTemplate("CREDIT_ZERO_INSTANT");
+    if (!creditTemplate) {
+      console.warn("[WA Trigger] No active template configured in database for CREDIT_ZERO_INSTANT; skipping.");
+      return;
+    }
+
     const recipient = await resolveStudentWhatsAppRecipient(studentId);
-    const message = formatWhatsAppMessage(config.templateCreditZeroAr || DEFAULT_TEMPLATES.creditZeroAr, {
-      student_name: student.name,
-      global_number: student.globalNumber,
-      class_name: classRecord.name,
-      branch_name: branch?.name || "",
-      remaining_credits: creditEval.netSessions ?? 0,
-    });
+    const message = formatWhatsAppMessage(
+      creditTemplate.body,
+      {
+        student_name: student.name,
+        global_number: student.globalNumber,
+        class_name: classRecord.name,
+        branch_name: branch?.name || "",
+        remaining_credits: creditEval.netSessions ?? 0,
+      },
+      creditTemplate.locale
+    );
 
     const notifStatus = !recipient.recipientPhone
       ? "FAILED_NO_WHATSAPP"
@@ -407,6 +469,14 @@ export async function run24hPreLessonScan(): Promise<{ stagedCount: number; skip
 
   if (config.mode === "OFF" || !config.enablePreLesson24hTrigger) {
     return { stagedCount: 0, skippedReason: "Mode OFF or 24h trigger disabled" };
+  }
+
+  const reminderTemplate = await getActiveWhatsAppTemplate("CREDIT_ZERO_PRE_LESSON_24H");
+  if (!reminderTemplate) {
+    return {
+      stagedCount: 0,
+      skippedReason: "No active template configured in database for CREDIT_ZERO_PRE_LESSON_24H",
+    };
   }
 
   const now = new Date();
@@ -518,22 +588,13 @@ export async function run24hPreLessonScan(): Promise<{ stagedCount: number; skip
 
       if (recentReminder) continue;
 
-      const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
-        timeZone: "Africa/Algiers",
-        weekday: "long",
-        year: "numeric",
-        month: "long",
-        day: "numeric",
-      });
-      const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
-        timeZone: "Africa/Algiers",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+      const dateStr = formatAlgiersLessonDate(lesson.startsAt, reminderTemplate.locale);
+      const startTimeStr = formatAlgiersLessonTime(lesson.startsAt);
+      const endTimeStr = formatAlgiersLessonTime(lesson.endsAt);
 
       const recipient = await resolveStudentWhatsAppRecipient(student.id);
       const message = formatWhatsAppMessage(
-        config.templatePreLesson24hAr || DEFAULT_TEMPLATES.preLesson24hAr,
+        reminderTemplate.body,
         {
           student_name: student.name,
           global_number: student.globalNumber,
@@ -541,9 +602,11 @@ export async function run24hPreLessonScan(): Promise<{ stagedCount: number; skip
           teacher_name: lesson.teacher.name,
           date: dateStr,
           start_time: startTimeStr,
+          end_time: endTimeStr,
           branch_name: lesson.branch.name,
           remaining_credits: creditEval.netSessions ?? 0,
-        }
+        },
+        reminderTemplate.locale
       );
 
       const notifStatus = !recipient.recipientPhone
@@ -637,28 +700,8 @@ export async function handleSpecialLessonWhatsAppTrigger({
       new Set([lesson.classId, ...(lesson.lessonGroups?.map((g) => g.classId) || [])])
     );
 
-    let lessonType = "حصة خاصة";
-    if (lesson.isExtra) lessonType = "حصة إضافية";
-    else if (lesson.isCatchUp) lessonType = "حصة استدراكية";
-    else if (lesson.isFree) lessonType = "حصة مجانية";
-
-    const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
-      timeZone: "Africa/Algiers",
-      weekday: "long",
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-    const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
-      timeZone: "Africa/Algiers",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    const endTimeStr = lesson.endsAt.toLocaleTimeString("fr-FR", {
-      timeZone: "Africa/Algiers",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const startTimeStr = formatAlgiersLessonTime(lesson.startsAt);
+    const endTimeStr = formatAlgiersLessonTime(lesson.endsAt);
 
     const activeEnrollments = await prisma.enrollment.findMany({
       where: {
@@ -668,6 +711,7 @@ export async function handleSpecialLessonWhatsAppTrigger({
       },
       include: {
         student: true,
+        class: true,
       },
     });
 
@@ -680,25 +724,40 @@ export async function handleSpecialLessonWhatsAppTrigger({
         },
       });
 
+      const cancelTemplate = await getActiveWhatsAppTemplate("SPECIAL_LESSON_CANCELLED");
+      if (!cancelTemplate) {
+        console.warn("[WA Trigger] No active template configured in database for SPECIAL_LESSON_CANCELLED; skipping.");
+        return;
+      }
+
+      const dateStr = formatAlgiersLessonDate(lesson.startsAt, cancelTemplate.locale);
+      const lessonType = resolveLessonTypeLabel(lesson, cancelTemplate.locale);
+
       const priorSent = await prisma.whatsAppNotification.findMany({
         where: {
           lessonId,
           status: "SENT",
+        },
+        include: {
+          student: { select: { name: true } },
+          class: { select: { name: true } },
         },
       });
 
       for (const sentNotif of priorSent) {
         if (!sentNotif.recipientPhone) continue;
         const cancelMsg = formatWhatsAppMessage(
-          config.templateSpecialLessonCanAr || DEFAULT_TEMPLATES.specialLessonCanAr,
+          cancelTemplate.body,
           {
-            student_name: sentNotif.recipientName || "التلميذ",
-            class_name: lesson.class.name,
+            student_name: sentNotif.student?.name || sentNotif.recipientName || "التلميذ",
+            class_name: sentNotif.class?.name || lesson.class.name,
             teacher_name: lesson.teacher.name,
             lesson_type: lessonType,
             date: dateStr,
             start_time: startTimeStr,
-          }
+            end_time: endTimeStr,
+          },
+          cancelTemplate.locale
         );
 
         const candidates: PhoneCandidate[] = [
@@ -741,23 +800,20 @@ export async function handleSpecialLessonWhatsAppTrigger({
 
     // 3B. SPECIAL LESSON UPDATED / RESCHEDULED
     if (actionType === "UPDATE") {
+      const updateTemplate = await getActiveWhatsAppTemplate("SPECIAL_LESSON_UPDATE");
+      if (!updateTemplate) {
+        console.warn("[WA Trigger] No active template configured in database for SPECIAL_LESSON_UPDATE; skipping.");
+        return;
+      }
+
+      const dateStr = formatAlgiersLessonDate(lesson.startsAt, updateTemplate.locale);
       const oldStarts = oldDetails?.startsAt ? new Date(oldDetails.startsAt) : null;
+      const oldEnds = oldDetails?.endsAt ? new Date(oldDetails.endsAt) : null;
       const oldDateStr = oldStarts
-        ? oldStarts.toLocaleDateString("ar-DZ", {
-            timeZone: "Africa/Algiers",
-            weekday: "long",
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-          })
+        ? formatAlgiersLessonDate(oldStarts, updateTemplate.locale)
         : dateStr;
-      const oldTimeStr = oldStarts
-        ? oldStarts.toLocaleTimeString("fr-FR", {
-            timeZone: "Africa/Algiers",
-            hour: "2-digit",
-            minute: "2-digit",
-          })
-        : startTimeStr;
+      const oldTimeStr = oldStarts ? formatAlgiersLessonTime(oldStarts) : startTimeStr;
+      const oldEndTimeStr = oldEnds ? formatAlgiersLessonTime(oldEnds) : endTimeStr;
 
       for (const enr of activeEnrollments) {
         const prior = await prisma.whatsAppNotification.findFirst({
@@ -769,19 +825,21 @@ export async function handleSpecialLessonWhatsAppTrigger({
         });
 
         const updateMsg = formatWhatsAppMessage(
-          config.templateSpecialLessonUpdAr || DEFAULT_TEMPLATES.specialLessonUpdAr,
+          updateTemplate.body,
           {
             student_name: enr.student.name,
-            class_name: lesson.class.name,
+            class_name: enr.class?.name || lesson.class.name,
             teacher_name: lesson.teacher.name,
             old_date: oldDateStr,
             old_start_time: oldTimeStr,
+            old_end_time: oldEndTimeStr,
             new_date: dateStr,
             new_start_time: startTimeStr,
             new_end_time: endTimeStr,
             classroom_name: lesson.classroom.name,
             branch_name: lesson.branch.name,
-          }
+          },
+          updateTemplate.locale
         );
 
         if (prior && (prior.status === "PENDING_MANUAL" || prior.status === "QUEUED")) {
@@ -832,22 +890,32 @@ export async function handleSpecialLessonWhatsAppTrigger({
     }
 
     // 3C. NEW SPECIAL LESSON CREATED
+    const newTemplate = await getActiveWhatsAppTemplate("SPECIAL_LESSON_NEW");
+    if (!newTemplate) {
+      console.warn("[WA Trigger] No active template configured in database for SPECIAL_LESSON_NEW; skipping.");
+      return;
+    }
+
+    const newDateStr = formatAlgiersLessonDate(lesson.startsAt, newTemplate.locale);
+    const newLessonType = resolveLessonTypeLabel(lesson, newTemplate.locale);
+
     for (const enr of activeEnrollments) {
       const recipient = await resolveStudentWhatsAppRecipient(enr.studentId);
       const newMsg = formatWhatsAppMessage(
-        config.templateSpecialLessonNewAr || DEFAULT_TEMPLATES.specialLessonNewAr,
+        newTemplate.body,
         {
           student_name: enr.student.name,
           global_number: enr.student.globalNumber,
-          class_name: lesson.class.name,
+          class_name: enr.class?.name || lesson.class.name,
           teacher_name: lesson.teacher.name,
-          lesson_type: lessonType,
-          date: dateStr,
+          lesson_type: newLessonType,
+          date: newDateStr,
           start_time: startTimeStr,
           end_time: endTimeStr,
           classroom_name: lesson.classroom.name,
           branch_name: lesson.branch.name,
-        }
+        },
+        newTemplate.locale
       );
 
       const notifStatus = !recipient.recipientPhone
@@ -925,23 +993,8 @@ export async function handleTeacherAbsentWhatsAppTrigger({
       return;
     }
 
-    const dateStr = lesson.startsAt.toLocaleDateString("ar-DZ", {
-      timeZone: "Africa/Algiers",
-      weekday: "long",
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-    const startTimeStr = lesson.startsAt.toLocaleTimeString("fr-FR", {
-      timeZone: "Africa/Algiers",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    const endTimeStr = lesson.endsAt.toLocaleTimeString("fr-FR", {
-      timeZone: "Africa/Algiers",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const startTimeStr = formatAlgiersLessonTime(lesson.startsAt);
+    const endTimeStr = formatAlgiersLessonTime(lesson.endsAt);
 
     // 4A. TEACHER MARKED ABSENT -> Notify all active enrolled students across associated groups
     if (isTeacherAbsent) {
@@ -965,6 +1018,14 @@ export async function handleTeacherAbsentWhatsAppTrigger({
             "Séance annulée (absence de l'enseignant) / تم إلغاء الحصة بسبب غياب الأستاذ",
         },
       });
+
+      const teacherAbsentTemplate = await getActiveWhatsAppTemplate("TEACHER_ABSENT");
+      if (!teacherAbsentTemplate) {
+        console.warn("[WA Trigger] No active template configured in database for TEACHER_ABSENT; skipping.");
+        return;
+      }
+
+      const dateStr = formatAlgiersLessonDate(lesson.startsAt, teacherAbsentTemplate.locale);
 
       const allAssociatedClassIds = Array.from(
         new Set([lesson.classId, ...(lesson.lessonGroups?.map((g) => g.classId) || [])])
@@ -1001,7 +1062,7 @@ export async function handleTeacherAbsentWhatsAppTrigger({
 
         const recipient = await resolveStudentWhatsAppRecipient(enr.studentId);
         const msg = formatWhatsAppMessage(
-          config.templateTeacherAbsentAr || DEFAULT_TEMPLATES.teacherAbsentAr,
+          teacherAbsentTemplate.body,
           {
             student_name: enr.student.name,
             global_number: enr.student.globalNumber,
@@ -1012,7 +1073,8 @@ export async function handleTeacherAbsentWhatsAppTrigger({
             end_time: endTimeStr,
             classroom_name: lesson.classroom.name,
             branch_name: lesson.branch.name,
-          }
+          },
+          teacherAbsentTemplate.locale
         );
 
         const notifStatus = !recipient.recipientPhone
@@ -1067,6 +1129,8 @@ export async function handleTeacherAbsentWhatsAppTrigger({
     });
 
     const restoredStudentIds = new Set<string>();
+    let restoredTemplateLoaded = false;
+    let restoredTemplate: Awaited<ReturnType<typeof getActiveWhatsAppTemplate>> = null;
 
     for (const prior of priorAlerts) {
       if (prior.status === "PENDING_MANUAL" || prior.status === "QUEUED") {
@@ -1100,19 +1164,32 @@ export async function handleTeacherAbsentWhatsAppTrigger({
 
         if (!prior.recipientPhone) continue;
 
+        if (!restoredTemplateLoaded) {
+          restoredTemplate = await getActiveWhatsAppTemplate("TEACHER_ABSENT_RESTORED");
+          restoredTemplateLoaded = true;
+        }
+        if (!restoredTemplate) {
+          console.warn(
+            "[WA Trigger] No active template configured in database for TEACHER_ABSENT_RESTORED; skipping."
+          );
+          continue;
+        }
+
+        const restoredDateStr = formatAlgiersLessonDate(lesson.startsAt, restoredTemplate.locale);
         const restoredMsg = formatWhatsAppMessage(
-          config.templateTeacherAbsentRestoredAr || DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
+          restoredTemplate.body,
           {
             student_name: prior.student?.name || prior.recipientName || "التلميذ",
             global_number: prior.student?.globalNumber ?? "",
             class_name: prior.class?.name || lesson.class.name,
             teacher_name: lesson.teacher.name,
-            date: dateStr,
+            date: restoredDateStr,
             start_time: startTimeStr,
             end_time: endTimeStr,
             classroom_name: lesson.classroom.name,
             branch_name: lesson.branch.name,
-          }
+          },
+          restoredTemplate.locale
         );
 
         const candidates: PhoneCandidate[] = [

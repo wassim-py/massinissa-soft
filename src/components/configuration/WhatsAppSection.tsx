@@ -7,16 +7,17 @@ import {
   QrCode,
   Smartphone,
   CheckCircle2,
-  XCircle,
   AlertTriangle,
   RefreshCw,
   Power,
   Clock,
   ShieldCheck,
-  Send,
   MessageSquare,
   Sparkles,
-  Info,
+  Plus,
+  Trash2,
+  Save,
+  Check,
 } from "lucide-react";
 import {
   getWhatsAppStatusAction,
@@ -24,9 +25,60 @@ import {
   disconnectWhatsAppSessionAction,
   requestWhatsAppPairingCodeAction,
   resetWhatsAppQrAction,
+  saveWhatsAppTemplateAction,
+  setActiveWhatsAppTemplateAction,
+  deleteWhatsAppTemplateAction,
 } from "@/lib/whatsappActions";
 import { WhatsAppMode } from "@prisma/client";
-import { DEFAULT_TEMPLATES } from "@/lib/whatsappTemplates";
+import {
+  WHATSAPP_TRIGGER_CATALOG,
+  WHATSAPP_TRIGGER_MAP,
+  WhatsAppTemplateRecord,
+  WhatsAppTriggerKey,
+  formatWhatsAppMessage,
+  findUnknownVariables,
+} from "@/lib/whatsappTemplates";
+
+const PREVIEW_SAMPLE_VARS_BY_LOCALE = {
+  ar: {
+    student_name: "أمين بن علي",
+    global_number: "1042",
+    class_name: "4AM رياضيات فوج 1",
+    teacher_name: "أ. بلقاسم",
+    date: "الأحد 25 أكتوبر 2026",
+    start_time: "14:00",
+    end_time: "16:00",
+    branch_name: "AMPHI",
+    classroom_name: "قاعة 3",
+    old_date: "السبت 24 أكتوبر 2026",
+    old_start_time: "10:00",
+    old_end_time: "12:00",
+    new_date: "الأحد 25 أكتوبر 2026",
+    new_start_time: "14:00",
+    new_end_time: "16:00",
+    lesson_type: "حصة إضافية",
+    remaining_credits: 0,
+  },
+  fr: {
+    student_name: "Amine Benali",
+    global_number: "1042",
+    class_name: "4AM Maths G1",
+    teacher_name: "Pr. Belkacem",
+    date: "dimanche 25 octobre 2026",
+    start_time: "14:00",
+    end_time: "16:00",
+    branch_name: "AMPHI",
+    classroom_name: "Salle 3",
+    old_date: "samedi 24 octobre 2026",
+    old_start_time: "10:00",
+    old_end_time: "12:00",
+    new_date: "dimanche 25 octobre 2026",
+    new_start_time: "14:00",
+    new_end_time: "16:00",
+    lesson_type: "séance supplémentaire",
+    remaining_credits: 0,
+  },
+} as const;
 
 export default function WhatsAppSection() {
   const t = useTranslations("configuration");
@@ -45,21 +97,16 @@ export default function WhatsAppSection() {
   const [enableSpecialLessonTrigger, setEnableSpecialLessonTrigger] = useState(true);
   const [enableTeacherAbsentTrigger, setEnableTeacherAbsentTrigger] = useState(true);
 
-  // Templates
-  const [templates, setTemplates] = useState<Record<string, string>>({
-    absenceAr: DEFAULT_TEMPLATES.absenceAr,
-    absenceFr: DEFAULT_TEMPLATES.absenceFr,
-    preLesson24hAr: DEFAULT_TEMPLATES.preLesson24hAr,
-    preLesson24hFr: DEFAULT_TEMPLATES.preLesson24hFr,
-    specialLessonNewAr: DEFAULT_TEMPLATES.specialLessonNewAr,
-    specialLessonUpdAr: DEFAULT_TEMPLATES.specialLessonUpdAr,
-    specialLessonCanAr: DEFAULT_TEMPLATES.specialLessonCanAr,
-    teacherAbsentAr: DEFAULT_TEMPLATES.teacherAbsentAr,
-    teacherAbsentFr: DEFAULT_TEMPLATES.teacherAbsentFr,
-    teacherAbsentRestoredAr: DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
-  });
-
-  const [selectedTemplateKey, setSelectedTemplateKey] = useState("absenceAr");
+  // Dynamic DB-backed Message Templates
+  const [dbTemplates, setDbTemplates] = useState<WhatsAppTemplateRecord[]>([]);
+  const [selectedTrigger, setSelectedTrigger] = useState<WhatsAppTriggerKey>("ABSENCE");
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [draftName, setDraftName] = useState("");
+  const [draftLocale, setDraftLocale] = useState<"ar" | "fr">("ar");
+  const [draftBody, setDraftBody] = useState("");
+  const [draftIsActive, setDraftIsActive] = useState(true);
+  const [savingTemplate, setSavingTemplate] = useState(false);
+  const [mutatingTemplateId, setMutatingTemplateId] = useState<string | null>(null);
 
   // Anti-Ban & Quiet Hours (enforced safe floor >= 20s..40s)
   const [minInterval, setMinInterval] = useState(20);
@@ -73,9 +120,34 @@ export default function WhatsAppSection() {
   const [phoneInput, setPhoneInput] = useState("");
   const [requestingCode, setRequestingCode] = useState(false);
   const [resettingQr, setResettingQr] = useState(false);
+  const templateTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const configLoadedRef = useRef(false);
+  const isArRef = useRef(isAr);
+  useEffect(() => {
+    isArRef.current = isAr;
+  }, [isAr]);
 
-  // Fetch status on mount and poll liveStatus every 5s without overwriting unsaved form edits
+  const loadTemplateIntoEditor = (
+    tpl: WhatsAppTemplateRecord | null,
+    trigger: WhatsAppTriggerKey
+  ) => {
+    if (tpl) {
+      setEditingTemplateId(tpl.id);
+      setDraftName(tpl.name);
+      setDraftLocale(tpl.locale === "fr" ? "fr" : "ar");
+      setDraftBody(tpl.body);
+      setDraftIsActive(tpl.isActive);
+    } else {
+      const meta = WHATSAPP_TRIGGER_MAP[trigger];
+      setEditingTemplateId(null);
+      setDraftName(isAr ? meta.labelAr : meta.labelFr);
+      setDraftLocale(isAr ? "ar" : "fr");
+      setDraftBody("");
+      setDraftIsActive(true);
+    }
+  };
+
+  // Fetch status on mount and poll liveStatus without overwriting unsaved form edits
   const fetchStatus = useCallback(async (forceHydrateForm = false) => {
     try {
       const res = await getWhatsAppStatusAction();
@@ -95,19 +167,29 @@ export default function WhatsAppSection() {
         setQuietHoursStart(res.config.quietHoursStart);
         setQuietHoursEnd(res.config.quietHoursEnd);
 
-        setTemplates({
-          absenceAr: res.config.templateAbsenceAr || DEFAULT_TEMPLATES.absenceAr,
-          absenceFr: res.config.templateAbsenceFr || DEFAULT_TEMPLATES.absenceFr,
-          preLesson24hAr: res.config.templatePreLesson24hAr || DEFAULT_TEMPLATES.preLesson24hAr,
-          preLesson24hFr: res.config.templatePreLesson24hFr || DEFAULT_TEMPLATES.preLesson24hFr,
-          specialLessonNewAr: res.config.templateSpecialLessonNewAr || DEFAULT_TEMPLATES.specialLessonNewAr,
-          specialLessonUpdAr: res.config.templateSpecialLessonUpdAr || DEFAULT_TEMPLATES.specialLessonUpdAr,
-          specialLessonCanAr: res.config.templateSpecialLessonCanAr || DEFAULT_TEMPLATES.specialLessonCanAr,
-          teacherAbsentAr: res.config.templateTeacherAbsentAr || DEFAULT_TEMPLATES.teacherAbsentAr,
-          teacherAbsentFr: res.config.templateTeacherAbsentFr || DEFAULT_TEMPLATES.teacherAbsentFr,
-          teacherAbsentRestoredAr:
-            res.config.templateTeacherAbsentRestoredAr || DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
-        });
+        const fetchedTemplates: WhatsAppTemplateRecord[] = Array.isArray(res.templates)
+          ? (res.templates as WhatsAppTemplateRecord[])
+          : [];
+        setDbTemplates(fetchedTemplates);
+
+        const initialForTrigger =
+          fetchedTemplates.find((t) => t.triggerType === "ABSENCE" && t.isActive) ||
+          fetchedTemplates.find((t) => t.triggerType === "ABSENCE") ||
+          null;
+        if (initialForTrigger) {
+          setEditingTemplateId(initialForTrigger.id);
+          setDraftName(initialForTrigger.name);
+          setDraftLocale(initialForTrigger.locale === "fr" ? "fr" : "ar");
+          setDraftBody(initialForTrigger.body);
+          setDraftIsActive(initialForTrigger.isActive);
+        } else {
+          const meta = WHATSAPP_TRIGGER_MAP.ABSENCE;
+          setEditingTemplateId(null);
+          setDraftName(isArRef.current ? meta.labelAr : meta.labelFr);
+          setDraftLocale(isArRef.current ? "ar" : "fr");
+          setDraftBody("");
+          setDraftIsActive(true);
+        }
       }
       setLiveStatus(res.liveStatus);
     } catch (err) {
@@ -173,16 +255,6 @@ export default function WhatsAppSection() {
         enablePreLesson24hTrigger,
         enableSpecialLessonTrigger,
         enableTeacherAbsentTrigger,
-        templateAbsenceAr: templates.absenceAr,
-        templateAbsenceFr: templates.absenceFr,
-        templatePreLesson24hAr: templates.preLesson24hAr,
-        templatePreLesson24hFr: templates.preLesson24hFr,
-        templateSpecialLessonNewAr: templates.specialLessonNewAr,
-        templateSpecialLessonUpdAr: templates.specialLessonUpdAr,
-        templateSpecialLessonCanAr: templates.specialLessonCanAr,
-        templateTeacherAbsentAr: templates.teacherAbsentAr,
-        templateTeacherAbsentFr: templates.teacherAbsentFr,
-        templateTeacherAbsentRestoredAr: templates.teacherAbsentRestoredAr,
         minIntervalSeconds: Number(minInterval),
         maxIntervalSeconds: Number(maxInterval),
         quietHoursEnabled,
@@ -200,6 +272,107 @@ export default function WhatsAppSection() {
         toast.error(res.message);
       }
     });
+  };
+
+  const handleSelectTrigger = (trigger: WhatsAppTriggerKey) => {
+    setSelectedTrigger(trigger);
+    const matching =
+      dbTemplates.find((t) => t.triggerType === trigger && t.isActive) ||
+      dbTemplates.find((t) => t.triggerType === trigger) ||
+      null;
+    loadTemplateIntoEditor(matching, trigger);
+  };
+
+  const handleNewTemplate = () => {
+    loadTemplateIntoEditor(null, selectedTrigger);
+  };
+
+  const handleSaveTemplate = async () => {
+    if (!draftName.trim()) {
+      toast.error(isAr ? "يرجى إدخال اسم القالب" : "Veuillez saisir un nom pour ce modèle");
+      return;
+    }
+    if (!draftBody.trim()) {
+      toast.error(isAr ? "يرجى كتابة نص الرسالة" : "Veuillez saisir le contenu du message");
+      return;
+    }
+    setSavingTemplate(true);
+    try {
+      const res = await saveWhatsAppTemplateAction({
+        id: editingTemplateId || undefined,
+        triggerType: selectedTrigger,
+        locale: draftLocale,
+        name: draftName.trim(),
+        body: draftBody.trim(),
+        isActive: draftIsActive,
+      });
+      if (res.success) {
+        const updatedList = (res.templates || []) as WhatsAppTemplateRecord[];
+        setDbTemplates(updatedList);
+        if (res.template) {
+          loadTemplateIntoEditor(res.template as WhatsAppTemplateRecord, selectedTrigger);
+        }
+        toast.success(res.message);
+      } else {
+        toast.error(res.message);
+      }
+    } catch {
+      toast.error(isAr ? "خطأ أثناء حفظ القالب" : "Erreur lors de l'enregistrement du modèle");
+    } finally {
+      setSavingTemplate(false);
+    }
+  };
+
+  const handleActivateTemplate = async (tpl: WhatsAppTemplateRecord) => {
+    setMutatingTemplateId(tpl.id);
+    try {
+      const res = await setActiveWhatsAppTemplateAction(tpl.id);
+      if (res.success) {
+        const updatedList = (res.templates || []) as WhatsAppTemplateRecord[];
+        setDbTemplates(updatedList);
+        const refreshed = updatedList.find((t) => t.id === tpl.id) || null;
+        if (refreshed && editingTemplateId === tpl.id) {
+          setDraftIsActive(true);
+        }
+        toast.success(res.message);
+      } else {
+        toast.error(res.message);
+      }
+    } catch {
+      toast.error(isAr ? "فشل تفعيل القالب" : "Échec de l'activation du modèle");
+    } finally {
+      setMutatingTemplateId(null);
+    }
+  };
+
+  const handleDeleteTemplate = async (tpl: WhatsAppTemplateRecord) => {
+    const confirmMsg = isAr
+      ? `هل تريد حذف القالب «${tpl.name}» نهائياً من قاعدة البيانات؟`
+      : `Supprimer définitivement le modèle « ${tpl.name} » de la base de données ?`;
+    if (!confirm(confirmMsg)) return;
+
+    setMutatingTemplateId(tpl.id);
+    try {
+      const res = await deleteWhatsAppTemplateAction(tpl.id);
+      if (res.success) {
+        const updatedList = (res.templates || []) as WhatsAppTemplateRecord[];
+        setDbTemplates(updatedList);
+        if (editingTemplateId === tpl.id) {
+          const next =
+            updatedList.find((t) => t.triggerType === selectedTrigger && t.isActive) ||
+            updatedList.find((t) => t.triggerType === selectedTrigger) ||
+            null;
+          loadTemplateIntoEditor(next, selectedTrigger);
+        }
+        toast.info(res.message);
+      } else {
+        toast.error(res.message);
+      }
+    } catch {
+      toast.error(isAr ? "فشل حذف القالب" : "Échec de la suppression du modèle");
+    } finally {
+      setMutatingTemplateId(null);
+    }
   };
 
   const handleDisconnect = async () => {
@@ -223,11 +396,27 @@ export default function WhatsAppSection() {
   };
 
   const insertVariable = (varName: string) => {
-    setTemplates((prev) => ({
-      ...prev,
-      [selectedTemplateKey]: (prev[selectedTemplateKey] || "") + ` {${varName}} `,
-    }));
+    const token = `{${varName}}`;
+    const el = templateTextareaRef.current;
+    if (el) {
+      const start = el.selectionStart ?? draftBody.length;
+      const end = el.selectionEnd ?? draftBody.length;
+      const updated = draftBody.slice(0, start) + token + draftBody.slice(end);
+      setDraftBody(updated);
+      requestAnimationFrame(() => {
+        el.focus();
+        const cursor = start + token.length;
+        el.setSelectionRange(cursor, cursor);
+      });
+    } else {
+      setDraftBody((prev) => `${prev}${prev ? " " : ""}${token}`);
+    }
   };
+
+  const selectedTriggerMeta = WHATSAPP_TRIGGER_MAP[selectedTrigger];
+  const templatesForSelectedTrigger = dbTemplates.filter((t) => t.triggerType === selectedTrigger);
+  const unknownVariables = findUnknownVariables(draftBody, selectedTrigger);
+  const previewVars = PREVIEW_SAMPLE_VARS_BY_LOCALE[draftLocale];
 
   const isConnected = liveStatus?.isConnected;
 
@@ -730,41 +919,213 @@ export default function WhatsAppSection() {
         </div>
       </div>
 
-      {/* 4. TEMPLATES & LIVE PREVIEW */}
-      <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
+      {/* 4. DYNAMIC DATABASE TEMPLATES MANAGER & LIVE PREVIEW */}
+      <div className="bg-white border border-gray-200 rounded-2xl p-6 shadow-sm space-y-5">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base font-bold text-gray-900">
-              {isAr ? "تخصيص قوالب الرسائل" : "Modèles des messages WhatsApp"}
+              {isAr ? "إدارة قوالب الرسائل (مخزّنة في قاعدة البيانات)" : "Modèles de messages WhatsApp (base de données)"}
             </h3>
+            <p className="text-xs text-gray-500 mt-0.5">
+              {isAr
+                ? "يمكنك إنشاء، تعديل، تفعيل أو حذف أي قالب رسالة لكل نوع تنبيه دون تعديل الكود."
+                : "Créez, modifiez, activez ou supprimez librement les modèles pour chaque déclencheur."}
+            </p>
           </div>
 
-          <select
-            value={selectedTemplateKey}
-            onChange={(e) => setSelectedTemplateKey(e.target.value)}
-            className="text-xs font-bold border border-gray-300 rounded-lg p-2 bg-gray-50 text-gray-800"
+          <button
+            type="button"
+            onClick={handleNewTemplate}
+            className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shrink-0"
           >
-            <option value="absenceAr">غـيـاب (عربية)</option>
-            <option value="absenceFr">Absence (Français)</option>
-            <option value="preLesson24hAr">تنبيه 24 ساعة - رصيد 0 (عربية)</option>
-            <option value="preLesson24hFr">Rappel 24h - Solde 0 (Français)</option>
-            <option value="specialLessonNewAr">حصة خاصة جديدة (عربية)</option>
-            <option value="specialLessonUpdAr">⚠️ تأكيد تعديل موعد حصة خاصة (عربية)</option>
-            <option value="specialLessonCanAr">❌ إلغاء حصة خاصة (عربية)</option>
-            <option value="teacherAbsentAr">🚫 غياب الأستاذ عن الحصة (عربية)</option>
-            <option value="teacherAbsentFr">🚫 Absence enseignant (Français)</option>
-            <option value="teacherAbsentRestoredAr">✅ تأكيد حضور الأستاذ والإبقاء على الحصة (عربية)</option>
-          </select>
+            <Plus className="w-4 h-4" />
+            <span>{isAr ? "قالب جديد لهذا التنبيه" : "Nouveau modèle"}</span>
+          </button>
         </div>
 
-        {/* DYNAMIC VARIABLE CHIPS */}
-        <div className="mb-3">
-          <span className="text-[11px] text-gray-400 font-bold block mb-1.5">
-            {isAr ? "الوسوم الديناميكية المتاحة (انقر للإدراج):" : "Balises disponibles (cliquer pour insérer) :"}
-          </span>
-          <div className="flex flex-wrap gap-1.5">
-            {["student_name", "global_number", "class_name", "teacher_name", "date", "start_time", "end_time", "branch_name", "classroom_name"].map(
-              (tag) => (
+        {/* TRIGGER COVERAGE SELECTOR */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {WHATSAPP_TRIGGER_CATALOG.map((meta) => {
+            const activeTpl = dbTemplates.find(
+              (t) => t.triggerType === meta.triggerType && t.isActive
+            );
+            const totalForTrigger = dbTemplates.filter(
+              (t) => t.triggerType === meta.triggerType
+            ).length;
+            const isSelected = selectedTrigger === meta.triggerType;
+
+            return (
+              <button
+                key={meta.triggerType}
+                type="button"
+                onClick={() => handleSelectTrigger(meta.triggerType)}
+                className={`text-start p-3 rounded-xl border transition flex items-start justify-between gap-2 ${
+                  isSelected
+                    ? "border-blue-600 bg-blue-50/70 ring-2 ring-blue-600/15"
+                    : "border-gray-200 hover:border-gray-300 bg-gray-50/50"
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-gray-900 truncate">
+                    {isAr ? meta.labelAr : meta.labelFr}
+                  </div>
+                  <div className="text-[11px] text-gray-500 truncate mt-0.5">
+                    {activeTpl
+                      ? `${activeTpl.name} (${activeTpl.locale.toUpperCase()})`
+                      : isAr
+                      ? "غير مُعدّ — لن يُرسل إشعار"
+                      : "Non configuré — envoi désactivé"}
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                  {totalForTrigger > 1 && (
+                    <span className="px-1.5 py-0.5 rounded bg-gray-200/80 text-[10px] font-mono text-gray-700">
+                      {totalForTrigger}
+                    </span>
+                  )}
+                  {activeTpl ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-500" />
+                  )}
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* SAVED TEMPLATES FOR SELECTED TRIGGER */}
+        <div className="border-t border-gray-100 pt-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-gray-700">
+              {isAr
+                ? `القوالب المحفوظة لـ «${selectedTriggerMeta.labelAr}» (${templatesForSelectedTrigger.length}):`
+                : `Modèles enregistrés pour « ${selectedTriggerMeta.labelFr} » (${templatesForSelectedTrigger.length}) :`}
+            </span>
+          </div>
+
+          {templatesForSelectedTrigger.length === 0 ? (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                {isAr
+                  ? "لا يوجد أي قالب محفوظ لهذا التنبيه بعد. اكتب نص الرسالة أدناه ثم اضغط «حفظ القالب»."
+                  : "Aucun modèle configuré pour ce déclencheur. Rédigez un modèle ci-dessous puis cliquez sur « Enregistrer »."}
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {templatesForSelectedTrigger.map((tpl) => {
+                const isEditing = editingTemplateId === tpl.id;
+                const isMutating = mutatingTemplateId === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs transition ${
+                      isEditing
+                        ? "border-blue-600 bg-blue-50 text-blue-950 shadow-xs"
+                        : "border-gray-200 bg-white text-gray-800 hover:border-gray-300"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => loadTemplateIntoEditor(tpl, selectedTrigger)}
+                      className="flex items-center gap-2 text-start font-bold"
+                    >
+                      <span>{tpl.name}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-gray-100 text-[10px] font-mono uppercase text-gray-600">
+                        {tpl.locale}
+                      </span>
+                      {tpl.isActive && (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                          {isAr ? "مفعّل" : "Actif"}
+                        </span>
+                      )}
+                    </button>
+
+                    {!tpl.isActive && (
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        onClick={() => handleActivateTemplate(tpl)}
+                        className="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[11px] font-bold transition disabled:opacity-50 flex items-center gap-1"
+                        title={isAr ? "تعيين كقالب نشط" : "Définir comme modèle actif"}
+                      >
+                        <Check className="w-3 h-3" />
+                        <span>{isAr ? "تفعيل" : "Activer"}</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={isMutating}
+                      onClick={() => handleDeleteTemplate(tpl)}
+                      className="p-1 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50 transition disabled:opacity-50"
+                      title={isAr ? "حذف القالب" : "Supprimer"}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* TEMPLATE EDITOR FORM + LIVE PREVIEW */}
+        <div className="border-t border-gray-100 pt-4 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-1">
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                {isAr ? "اسم القالب" : "Nom du modèle"}
+              </label>
+              <input
+                type="text"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                placeholder={isAr ? selectedTriggerMeta.labelAr : selectedTriggerMeta.labelFr}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs text-gray-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-gray-600 mb-1">
+                {isAr ? "لغة القالب والتواريخ" : "Langue du modèle et des dates"}
+              </label>
+              <select
+                value={draftLocale}
+                onChange={(e) => setDraftLocale(e.target.value === "fr" ? "fr" : "ar")}
+                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-xs font-bold bg-gray-50 text-gray-800"
+              >
+                <option value="ar">العربية (AR)</option>
+                <option value="fr">Français (FR)</option>
+              </select>
+            </div>
+
+            <div className="flex items-end">
+              <label className="w-full flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg cursor-pointer">
+                <span className="text-xs font-bold text-gray-800">
+                  {isAr ? "القالب النشط لهذا التنبيه" : "Modèle actif pour ce déclencheur"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={draftIsActive}
+                  onChange={(e) => setDraftIsActive(e.target.checked)}
+                  className="w-4 h-4 accent-emerald-600 rounded"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* DYNAMIC VARIABLE CHIPS (SCOPED TO SELECTED TRIGGER) */}
+          <div>
+            <span className="text-[11px] text-gray-500 font-bold block mb-1.5">
+              {isAr
+                ? "الوسوم الديناميكية المتاحة لهذا التنبيه (انقر للإدراج عند المؤشر):"
+                : "Variables disponibles pour ce déclencheur (cliquer pour insérer) :"}
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              {selectedTriggerMeta.variables.map((tag) => (
                 <button
                   key={tag}
                   type="button"
@@ -773,52 +1134,93 @@ export default function WhatsAppSection() {
                 >
                   +{`{${tag}}`}
                 </button>
-              )
-            )}
+              ))}
+            </div>
           </div>
-        </div>
 
-        {/* TEXTAREA & LIVE BUBBLE PREVIEW */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <textarea
-            rows={8}
-            value={templates[selectedTemplateKey] || ""}
-            onChange={(e) =>
-              setTemplates((prev) => ({ ...prev, [selectedTemplateKey]: e.target.value }))
-            }
-            className="w-full border border-gray-300 rounded-xl p-3 text-xs text-gray-800 leading-relaxed font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none"
-            dir={selectedTemplateKey.endsWith("Ar") ? "rtl" : "ltr"}
-          />
+          {unknownVariables.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                {isAr ? "وسوم غير معروفة لهذا التنبيه: " : "Variables non reconnues pour ce déclencheur : "}
+                <span className="font-mono font-bold">
+                  {unknownVariables.map((v) => `{${v}}`).join(", ")}
+                </span>
+              </span>
+            </div>
+          )}
 
-          {/* SIMULATED WHATSAPP CHAT BUBBLE */}
-          <div className="bg-[#EFEAE2] p-4 rounded-xl border border-gray-200 flex flex-col justify-end">
-            <span className="text-[10px] text-gray-400 uppercase font-bold mb-2">
-              {isAr ? "معاينة الرسالة كما تظهر لولي الأمر:" : "Aperçu du message WhatsApp :"}
-            </span>
-            <div className="bg-[#D9FDD3] text-[#111B21] p-3 rounded-lg rounded-tr-none shadow-sm text-xs leading-relaxed max-w-[95%] self-end">
-              <p className="whitespace-pre-wrap font-sans">
-                {(templates[selectedTemplateKey] || "")
-                  .replace(/\{student_name\}/g, "أمين بن علي")
-                  .replace(/\{global_number\}/g, "1042")
-                  .replace(/\{class_name\}/g, "4AM رياضيات فوج 1")
-                  .replace(/\{teacher_name\}/g, "أ. بلقاسم")
-                  .replace(/\{date\}/g, "الأحد 25 أكتوبر 2026")
-                  .replace(/\{start_time\}/g, "14:00")
-                  .replace(/\{end_time\}/g, "16:00")
-                  .replace(/\{branch_name\}/g, "فرع أمفي (AMPHI)")
-                  .replace(/\{classroom_name\}/g, "قاعة 3")
-                  .replace(/\{old_date\}/g, "السبت 24 أكتوبر")
-                  .replace(/\{old_start_time\}/g, "10:00")
-                  .replace(/\{new_date\}/g, "الأحد 25 أكتوبر")
-                  .replace(/\{new_start_time\}/g, "14:00")
-                  .replace(/\{new_end_time\}/g, "16:00")
-                  .replace(/\{lesson_type\}/g, "حصة إضافية")}
-              </p>
-              <div className="text-[10px] text-gray-500 text-left mt-1 flex items-center justify-end gap-1">
-                <span>14:02</span>
-                <span className="text-[#53BDEB]">✓✓</span>
+          {/* TEXTAREA & LIVE BUBBLE PREVIEW */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <textarea
+              ref={templateTextareaRef}
+              rows={13}
+              value={draftBody}
+              onChange={(e) => setDraftBody(e.target.value)}
+              placeholder={
+                isAr
+                  ? "اكتب نص رسالة واتساب هنا واستخدم الوسوم أعلاه مثل {student_name}..."
+                  : "Rédigez le message WhatsApp ici avec les variables ci-dessus..."
+              }
+              className="w-full border border-gray-300 rounded-xl p-3 text-xs text-gray-800 leading-relaxed font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              dir={draftLocale === "ar" ? "rtl" : "ltr"}
+            />
+
+            {/* SIMULATED WHATSAPP CHAT BUBBLE */}
+            <div className="bg-[#EFEAE2] p-4 rounded-xl border border-gray-200 flex flex-col justify-end">
+              <span className="text-[10px] text-gray-500 uppercase font-bold mb-2">
+                {isAr ? "معاينة الرسالة كما تظهر لولي الأمر:" : "Aperçu du message WhatsApp :"}
+              </span>
+              <div className="bg-[#D9FDD3] text-[#111B21] p-3 rounded-lg rounded-tr-none shadow-sm text-xs leading-relaxed max-w-[95%] self-end">
+                <p
+                  className="whitespace-pre-wrap font-sans"
+                  dir={draftLocale === "ar" ? "rtl" : "ltr"}
+                >
+                  {draftBody.trim()
+                    ? formatWhatsAppMessage(draftBody, previewVars, draftLocale)
+                    : isAr
+                    ? "اكتب نص القالب لمعاينة الرسالة هنا..."
+                    : "Saisissez le modèle pour voir l'aperçu ici..."}
+                </p>
+                <div className="text-[10px] text-gray-500 text-left mt-1 flex items-center justify-end gap-1">
+                  <span>14:02</span>
+                  <span className="text-[#53BDEB]">✓✓</span>
+                </div>
               </div>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <span className="text-[11px] text-gray-400">
+              {editingTemplateId
+                ? isAr
+                  ? "تعديل قالب محفوظ في قاعدة البيانات"
+                  : "Modification d'un modèle existant"
+                : isAr
+                ? "إنشاء قالب جديد في قاعدة البيانات"
+                : "Création d'un nouveau modèle"}
+            </span>
+            <button
+              type="button"
+              onClick={handleSaveTemplate}
+              disabled={savingTemplate || !draftName.trim() || !draftBody.trim()}
+              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition disabled:bg-gray-300 flex items-center gap-2"
+            >
+              <Save className="w-4 h-4" />
+              <span>
+                {savingTemplate
+                  ? isAr
+                    ? "جارٍ الحفظ..."
+                    : "Enregistrement..."
+                  : editingTemplateId
+                  ? isAr
+                    ? "حفظ التعديلات على القالب"
+                    : "Enregistrer les modifications"
+                  : isAr
+                  ? "إنشاء وحفظ القالب"
+                  : "Créer et enregistrer le modèle"}
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -890,9 +1292,21 @@ export default function WhatsAppSection() {
             </p>
             <div className="flex items-center gap-2 text-xs font-mono">
               <Clock className="w-3.5 h-3.5 text-gray-400" />
-              <span>{quietHoursStart}</span>
+              <input
+                type="time"
+                value={quietHoursStart}
+                onChange={(e) => setQuietHoursStart(e.target.value)}
+                disabled={!quietHoursEnabled}
+                className="px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-800 disabled:opacity-50"
+              />
               <span className="text-gray-400">{isAr ? "إلى" : "à"}</span>
-              <span>{quietHoursEnd}</span>
+              <input
+                type="time"
+                value={quietHoursEnd}
+                onChange={(e) => setQuietHoursEnd(e.target.value)}
+                disabled={!quietHoursEnabled}
+                className="px-2 py-1 bg-white border border-gray-300 rounded-lg text-xs font-bold text-gray-800 disabled:opacity-50"
+              />
             </div>
           </div>
         </div>

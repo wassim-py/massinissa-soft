@@ -6,7 +6,7 @@ import {
   resolvePayerCredit,
 } from "@/lib/studentBilling";
 import { getAlgiersDayBounds } from "@/lib/algiersDate";
-import { DEFAULT_TEMPLATES } from "./whatsappTemplates";
+import type { WhatsAppTriggerType } from "@prisma/client";
 
 export interface PhoneCandidate {
   phone: string;
@@ -66,7 +66,8 @@ export async function canSessionLinkWhatsApp(session: {
 }
 
 /**
- * Retrieves the global WhatsApp configuration, seeding default templates if missing.
+ * Retrieves the global WhatsApp operational configuration, creating it if missing.
+ * Message templates are stored dynamically in `WhatsAppMessageTemplate`.
  */
 export async function getOrCreateWhatsAppConfig() {
   let config = await prisma.whatsAppConfig.findUnique({
@@ -79,24 +80,50 @@ export async function getOrCreateWhatsAppConfig() {
         id: "GLOBAL",
         mode: "OFF",
         isConnected: false,
-        templateAbsenceAr: DEFAULT_TEMPLATES.absenceAr,
-        templateAbsenceFr: DEFAULT_TEMPLATES.absenceFr,
-        templateAbsenceCorrectedAr: DEFAULT_TEMPLATES.absenceCorrectedAr,
-        templateCreditZeroAr: DEFAULT_TEMPLATES.creditZeroAr,
-        templateCreditZeroFr: DEFAULT_TEMPLATES.creditZeroFr,
-        templatePreLesson24hAr: DEFAULT_TEMPLATES.preLesson24hAr,
-        templatePreLesson24hFr: DEFAULT_TEMPLATES.preLesson24hFr,
-        templateSpecialLessonNewAr: DEFAULT_TEMPLATES.specialLessonNewAr,
-        templateSpecialLessonUpdAr: DEFAULT_TEMPLATES.specialLessonUpdAr,
-        templateSpecialLessonCanAr: DEFAULT_TEMPLATES.specialLessonCanAr,
-        templateTeacherAbsentAr: DEFAULT_TEMPLATES.teacherAbsentAr,
-        templateTeacherAbsentFr: DEFAULT_TEMPLATES.teacherAbsentFr,
-        templateTeacherAbsentRestoredAr: DEFAULT_TEMPLATES.teacherAbsentRestoredAr,
       },
     });
   }
 
   return config;
+}
+
+/**
+ * Retrieves the currently active database-configured message template for a trigger.
+ * Returns null if no active template is configured in `WhatsAppMessageTemplate`.
+ */
+export async function getActiveWhatsAppTemplate(triggerType: WhatsAppTriggerType): Promise<{
+  id: string;
+  triggerType: WhatsAppTriggerType;
+  locale: string;
+  name: string;
+  body: string;
+} | null> {
+  const active = await prisma.whatsAppMessageTemplate.findFirst({
+    where: { triggerType, isActive: true },
+    orderBy: { updatedAt: "desc" },
+    select: {
+      id: true,
+      triggerType: true,
+      locale: true,
+      name: true,
+      body: true,
+    },
+  });
+
+  if (!active || !active.body.trim()) {
+    return null;
+  }
+
+  return active;
+}
+
+/**
+ * Lists all configured WhatsApp message templates stored in PostgreSQL.
+ */
+export async function listWhatsAppTemplates() {
+  return prisma.whatsAppMessageTemplate.findMany({
+    orderBy: [{ triggerType: "asc" }, { isActive: "desc" }, { updatedAt: "desc" }],
+  });
 }
 
 /**

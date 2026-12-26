@@ -1,102 +1,201 @@
 /**
- * Default WhatsApp Message Templates & Dynamic Variable Formatter
- * Supports bilingual Arabic and French communication.
+ * WhatsApp Template Registry, Metadata & Dynamic Variable Formatter
+ *
+ * Message template bodies are stored and managed dynamically in PostgreSQL
+ * (`WhatsAppMessageTemplate`) via Configuration -> WhatsApp. No message
+ * template bodies are hardcoded in source code.
  */
 
-export const DEFAULT_TEMPLATES = {
-  // 1. Absence Alert
-  absenceAr: `السلام عليكم ورحمة الله وبركاته.
-نحيطكم علماً بغياب التلميذ(ة): *{student_name}* (رقم القيد: {global_number}) عن حصة مادة *{class_name}* (الأستاذ: *{teacher_name}*) المقررة اليوم *{date}* على الساعة *{start_time}* بمقر المؤسسة (*{branch_name}*).
-يرجى التواصل مع إدارة الفرع لتبرير الغياب أو الرد على هذه الرسالة. شكراً لتعاونكم.
-— *مؤسسة ماسينيسا التعليمية*`,
+export type WhatsAppTriggerKey =
+  | "ABSENCE"
+  | "ABSENCE_CORRECTION"
+  | "CREDIT_ZERO_PRE_LESSON_24H"
+  | "CREDIT_ZERO_INSTANT"
+  | "SPECIAL_LESSON_NEW"
+  | "SPECIAL_LESSON_UPDATE"
+  | "SPECIAL_LESSON_CANCELLED"
+  | "TEACHER_ABSENT"
+  | "TEACHER_ABSENT_RESTORED";
 
-  absenceFr: `Bonjour,
-Nous vous informons de l'absence de l'élève *{student_name}* (Matricule : {global_number}) au cours de *{class_name}* (Enseignant : *{teacher_name}*) prévu aujourd'hui *{date}* à *{start_time}* au siège *{branch_name}*.
-Merci de contacter l'administration ou de répondre à ce message pour justifier cette absence.
-— *École Massinissa*`,
+export interface WhatsAppTemplateRecord {
+  id: string;
+  triggerType: WhatsAppTriggerKey;
+  locale: string;
+  name: string;
+  body: string;
+  isActive: boolean;
+  createdAt?: string | Date;
+  updatedAt?: string | Date;
+}
 
-  // 1b. Absence Correction (Late arrival or mistake reversal)
-  absenceCorrectedAr: `✅ *تأكيد حضور وتصحيح تسجيل*
-السلام عليكم ورحمة الله وبركاته.
-نحيطكم علماً بأن التلميذ(ة): *{student_name}* قد التحق(ت) بحصته(ا) في مادة *{class_name}* وهو حاضر(ة) الآن داخل القسم.
-تم تصحيح حالة الحضور في النظام المدرسي. نعتذر عن الإشعار السابق الناتج عن تسجيل أولي.
-— *مؤسسة ماسينيسا التعليمية*`,
+export interface WhatsAppTriggerMeta {
+  triggerType: WhatsAppTriggerKey;
+  labelAr: string;
+  labelFr: string;
+  descriptionAr: string;
+  descriptionFr: string;
+  variables: Array<keyof TemplateVariables>;
+}
 
-  // 2a. Instant Zero-Credit Alert (After lesson/scan)
-  creditZeroAr: `السلام عليكم ورحمة الله وبركاته.
-نلفت انتباهكم الكريمة إلى أن رصيد حصص التلميذ(ة): *{student_name}* (رقم القيد: {global_number}) في فوج *{class_name}* قد استُنفد بالكامل (*0 حصص متبقية*).
-لضمان استمرار حضور التلميذ(ة) في الحصص القادمة دون انقطاع، يُرجى التقدم لتسديد اشتراك الدورة الجديدة لدى مكتب الاستقبال بفرع *{branch_name}*.
-— *مؤسسة ماسينيسا التعليمية*`,
+export const WHATSAPP_TRIGGER_CATALOG: WhatsAppTriggerMeta[] = [
+  {
+    triggerType: "ABSENCE",
+    labelAr: "تسجيل غياب التلميذ",
+    labelFr: "Absence élève",
+    descriptionAr: "يُرسل عند تسجيل غياب التلميذ عن الحصة",
+    descriptionFr: "Envoyé lorsqu'un élève est marqué absent à une séance",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "date",
+      "start_time",
+      "end_time",
+      "branch_name",
+      "global_number",
+    ],
+  },
+  {
+    triggerType: "CREDIT_ZERO_PRE_LESSON_24H",
+    labelAr: "تذكير قبل الحصة بـ 24 ساعة",
+    labelFr: "Rappel 24h avant la séance",
+    descriptionAr: "تذكير قبل 24 ساعة من الحصة القادمة للتلاميذ ذوي الرصيد 0",
+    descriptionFr: "Rappel 24h avant le cours pour les élèves à solde 0",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "date",
+      "start_time",
+      "end_time",
+      "branch_name",
+      "global_number",
+      "remaining_credits",
+    ],
+  },
+  {
+    triggerType: "CREDIT_ZERO_INSTANT",
+    labelAr: "نفاد رصيد الحصص",
+    labelFr: "Épuisement du solde de séances",
+    descriptionAr: "يُرسل عند وصول رصيد التلميذ إلى 0 حصة",
+    descriptionFr: "Envoyé lorsque le solde de séances atteint 0",
+    variables: [
+      "student_name",
+      "class_name",
+      "remaining_credits",
+      "branch_name",
+      "global_number",
+    ],
+  },
+  {
+    triggerType: "SPECIAL_LESSON_NEW",
+    labelAr: "إضافة حصص خاصة جديدة",
+    labelFr: "Nouvelle séance spéciale",
+    descriptionAr: "يُرسل عند برمجة حصة إضافية أو استدراكية جديدة",
+    descriptionFr: "Envoyé lors de la programmation d'une séance supplémentaire ou de rattrapage",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "date",
+      "start_time",
+      "end_time",
+      "classroom_name",
+      "branch_name",
+      "lesson_type",
+      "global_number",
+    ],
+  },
+  {
+    triggerType: "SPECIAL_LESSON_UPDATE",
+    labelAr: "تعديل مواعيد الحصص",
+    labelFr: "Modification d'horaire de séance",
+    descriptionAr: "يُرسل عند تعديل تاريخ أو توقيت حصة خاصة مبرمجة",
+    descriptionFr: "Envoyé lors du report ou changement d'horaire d'une séance spéciale",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "old_date",
+      "old_start_time",
+      "old_end_time",
+      "new_date",
+      "new_start_time",
+      "new_end_time",
+      "classroom_name",
+      "branch_name",
+    ],
+  },
+  {
+    triggerType: "SPECIAL_LESSON_CANCELLED",
+    labelAr: "إلغاء الحصص",
+    labelFr: "Annulation de séance",
+    descriptionAr: "يُرسل عند إلغاء حصة خاصة بعد إعلام الأولياء بها",
+    descriptionFr: "Envoyé lorsqu'une séance spéciale déjà annoncée est annulée",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "date",
+      "start_time",
+      "end_time",
+      "lesson_type",
+    ],
+  },
+  {
+    triggerType: "TEACHER_ABSENT",
+    labelAr: "غياب الأستاذ عن الحصة",
+    labelFr: "Absence de l'enseignant",
+    descriptionAr: "يُرسل عند تسجيل غياب الأستاذ عن الحصة المبرمجة",
+    descriptionFr: "Envoyé lorsqu'une séance est annulée pour absence de l'enseignant",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "date",
+      "start_time",
+      "end_time",
+      "classroom_name",
+      "branch_name",
+      "global_number",
+    ],
+  },
+  {
+    triggerType: "ABSENCE_CORRECTION",
+    labelAr: "تصحيح تسجيل الحضور",
+    labelFr: "Rectification d'absence (présence confirmée)",
+    descriptionAr: "يُرسل إذا تم تصحيح غياب التلميذ إلى حاضر بعد إرسال إشعار الغياب",
+    descriptionFr: "Envoyé si l'élève est corrigé présent après l'envoi de l'avis d'absence",
+    variables: ["student_name", "class_name"],
+  },
+  {
+    triggerType: "TEACHER_ABSENT_RESTORED",
+    labelAr: "تأكيد حضور الأستاذ والإبقاء على الحصة",
+    labelFr: "Maintien de séance (enseignant présent)",
+    descriptionAr: "يُرسل إذا تم التراجع عن غياب الأستاذ بعد إشعار الأولياء",
+    descriptionFr: "Envoyé si la présence de l'enseignant est rétablie après l'avis d'annulation",
+    variables: [
+      "student_name",
+      "class_name",
+      "teacher_name",
+      "date",
+      "start_time",
+      "end_time",
+      "classroom_name",
+      "branch_name",
+      "global_number",
+    ],
+  },
+];
 
-  creditZeroFr: `Bonjour,
-Nous vous informons que le solde de séances de l'élève *{student_name}* (Matricule : {global_number}) pour le groupe *{class_name}* est désormais épuisé (*0 séance restante*).
-Afin d'assurer la continuité de ses cours sans interruption, nous vous prions de bien vouloir renouveler son abonnement auprès de l'administration du siège *{branch_name}*.
-— *École Massinissa*`,
-
-  // 2b. 24-Hour Pre-Lesson Reminder (-1 Debt Warning)
-  preLesson24hAr: `⚠️ *تنبيه هام بشأن حصة الغد وتجديد الاشتراك*
-السلام عليكم ورحمة الله وبركاته.
-نود تذكيركم بأن التلميذ(ة): *{student_name}* (فوج: *{class_name}*) لديه(ا) حصة مبرمجة يوم غد *{date}* على الساعة *{start_time}* بمقر *{branch_name}*.
-نلفت انتباهكم الكريمة إلى أن *رصيد الحصص المتبقية حالياً هو: (0 حصص)*.
-🔴 *ملاحظة هامة:* في حال حضور التلميذ(ة) لحصة الغد دون تسوية الاشتراك، سيصبح الرصيد سالباً *(-1 حصة في ذمة الولي)*.
-لتفادي أي إحراج للتلميذ أو تعليق لحضوره، يُرجى تزويده بمبلغ الاشتراك لتسديده لدى مكتب الاستقبال قبل الدخول إلى القاعة. شكراً لتفهمكم وحرصكم الدائم.
-— *إدارة مؤسسة ماسينيسا التعليمية*`,
-
-  preLesson24hFr: `⚠️ *Rappel important : Séance de demain et renouvellement*
-Bonjour,
-Nous vous rappelons que l'élève *{student_name}* (Groupe : *{class_name}*) a une séance programmée demain *{date}* à *{start_time}* au siège *{branch_name}*.
-Le solde actuel de l'élève est de *0 séance restante*.
-🔴 *Remarque importante :* En cas de présence sans règlement, le solde basculera en négatif *(-1 séance)*.
-Afin d'éviter toute interruption, merci de bien vouloir régulariser le paiement auprès de l'administration avant le début du cours.
-— *Administration École Massinissa*`,
-
-  // 3a. New Special Lesson Announcement
-  specialLessonNewAr: `📢 *إعلان عن {lesson_type} جديدة*
-السلام عليكم ورحمة الله وبركاته.
-ننهي إلى علم تلاميذ وأولياء فوج: *{class_name}* عن برمجة *{lesson_type}* مع الأستاذ: *{teacher_name}*:
-📅 *التاريخ:* {date}
-⏰ *التوقيت:* من {start_time} إلى {end_time}
-📍 *المكان:* {classroom_name} — فرع {branch_name}
-حضور التلميذ(ة) *{student_name}* هام ومؤكد. بالتوفيق والنجاح.
-— *مؤسسة ماسينيسا التعليمية*`,
-
-  // 3b. Special Lesson Rescheduled / Update Confirmation Notice
-  specialLessonUpdAr: `⚠️ *تنبيه هام ومؤكد: تعديل موعد الحصة الإضافية*
-السلام عليكم ورحمة الله وبركاته.
-ننهي إلى علم تلاميذ وأولياء فوج: *{class_name}* (الأستاذ: *{teacher_name}*) أنه *قد تم رسمياً تعديل موعد الحصة المعلن عنها سابقاً*:
-❌ *الموعد السابق الملغى:* {old_date} على الساعة {old_start_time}
-🟢 *الموعد الجديد والمؤكد رسمياً:* *{new_date}* من الساعة *{new_start_time}* إلى *{new_end_time}*
-📍 *المكان المؤكد:* {classroom_name} — فرع {branch_name}
-نرجو منكم اعتماد هذا الموعد المؤكد حصراً وإلغاء أي موعد سابق. نتمنى لأبنائنا دوام التوفيق.
-— *إدارة مؤسسة ماسينيسا التعليمية*`,
-
-  // 3c. Special Lesson Cancellation Notice
-  specialLessonCanAr: `❌ *إلغاء حصة مبرمجة*
-السلام عليكم ورحمة الله وبركاته.
-نحيطكم علماً بأنه قد تقرر *إلغاء* {lesson_type} لفوج: *{class_name}* (الأستاذ: *{teacher_name}*) التي كانت مقررة يوم *{date}* على الساعة *{start_time}*.
-يرجى عدم تنقل التلميذ(ة) *{student_name}* إلى المؤسسة في هذا الموعد. سنوافيكم بأي موعد بديل لاحقاً.
-— *إدارة مؤسسة ماسينيسا التعليمية*`,
-
-  // 4a. Teacher Absent (Lesson Cancelled Due to Teacher Absence)
-  teacherAbsentAr: `⚠️ *إشعار هام: إلغاء حصة بسبب غياب الأستاذ*
-السلام عليكم ورحمة الله وبركاته.
-نحيطكم علماً بأنه تم إلغاء حصة فوج: *{class_name}* مع الأستاذ: *{teacher_name}*، المقررة يوم *{date}* من الساعة *{start_time}* إلى *{end_time}* (فرع *{branch_name}*) بسبب غياب الأستاذ.
-يرجى عدم تنقل التلميذ(ة) *{student_name}* إلى المؤسسة في هذا الموعد، ولن يتم احتساب هذه الحصة من رصيد التلميذ. سنوافيكم بموعد الحصة الاستدراكية لاحقاً.
-— *إدارة مؤسسة ماسينيسا التعليمية*`,
-
-  teacherAbsentFr: `⚠️ *Avis important : Annulation de séance (Absence de l'enseignant)*
-Bonjour,
-Nous vous informons que la séance du groupe *{class_name}* avec l'enseignant *{teacher_name}*, prévue le *{date}* de *{start_time}* à *{end_time}* (siège *{branch_name}*), est annulée en raison de l'absence de l'enseignant.
-Merci de ne pas faire déplacer l'élève *{student_name}* pour cet horaire. Cette séance ne sera pas déduite de son solde et une séance de rattrapage vous sera communiquée ultérieurement.
-— *Administration École Massinissa*`,
-
-  // 4b. Teacher Presence Restored (Reversal after cancellation was already sent)
-  teacherAbsentRestoredAr: `✅ *تأكيد هام: الإبقاء على موعد الحصة (حضور الأستاذ مؤكد)*
-السلام عليكم ورحمة الله وبركاته.
-نحيطكم علماً بأن حصة فوج: *{class_name}* مع الأستاذ: *{teacher_name}* المقررة يوم *{date}* من الساعة *{start_time}* إلى *{end_time}* (فرع *{branch_name}*) *مؤكدة وقائمة في موعدها الطبيعي* بعد تأكيد حضور الأستاذ.
-نرجو حضور التلميذ(ة) *{student_name}* في الوقت المحدد، ونعتذر عن الإشعار السابق.
-— *إدارة مؤسسة ماسينيسا التعليمية*`,
-};
+export const WHATSAPP_TRIGGER_MAP: Record<WhatsAppTriggerKey, WhatsAppTriggerMeta> =
+  WHATSAPP_TRIGGER_CATALOG.reduce(
+    (acc, meta) => {
+      acc[meta.triggerType] = meta;
+      return acc;
+    },
+    {} as Record<WhatsAppTriggerKey, WhatsAppTriggerMeta>
+  );
 
 export interface TemplateVariables {
   student_name?: string;
@@ -111,20 +210,114 @@ export interface TemplateVariables {
   lesson_type?: string;
   old_date?: string;
   old_start_time?: string;
+  old_end_time?: string;
   new_date?: string;
   new_start_time?: string;
   new_end_time?: string;
   remaining_credits?: number | string;
 }
 
+const ARABIC_PLACEHOLDER_ALIASES: Record<string, keyof TemplateVariables | "time_range" | "old_time_range" | "new_time_range"> = {
+  "اسم التلميذ": "student_name",
+  "المادة": "class_name",
+  "اسم المادة": "class_name",
+  "اسم الأستاذ": "teacher_name",
+  "تاريخ الحصة": "date",
+  "توقيت الحصة": "time_range",
+  "التاريخ القديم": "old_date",
+  "التوقيت القديم": "old_time_range",
+  "التاريخ الجديد": "new_date",
+  "التوقيت الجديد": "new_time_range",
+  "الرصيد المتبقي": "remaining_credits",
+};
+
+function formatTimeRange(start?: string, end?: string, locale: string = "ar"): string {
+  const s = (start ?? "").trim();
+  const e = (end ?? "").trim();
+  if (s && e) {
+    return locale === "fr" ? `de ${s} à ${e}` : `من ${s} إلى ${e}`;
+  }
+  return s || e;
+}
+
 /**
- * Replaces placeholders in the format {variable_name} with actual context values.
+ * Replaces placeholders in the format {variable_name} (and Arabic aliases) with actual context values.
  */
-export function formatWhatsAppMessage(template: string, variables: TemplateVariables): string {
+export function formatWhatsAppMessage(
+  template: string,
+  variables: TemplateVariables,
+  locale: string = "ar"
+): string {
   let result = template;
+
+  // Gracefully collapse start/end time range patterns when an end time is not provided
+  if (!variables.end_time) {
+    result = result.replace(/من\s*\{start_time\}\s*إلى\s*\{end_time\}/g, "{start_time}");
+    result = result.replace(/de\s*\{start_time\}\s*à\s*\{end_time\}/g, "{start_time}");
+  }
+  if (!variables.old_end_time) {
+    result = result.replace(/من\s*\{old_start_time\}\s*إلى\s*\{old_end_time\}/g, "{old_start_time}");
+    result = result.replace(/de\s*\{old_start_time\}\s*à\s*\{old_end_time\}/g, "{old_start_time}");
+  }
+  if (!variables.new_end_time) {
+    result = result.replace(/من\s*\{new_start_time\}\s*إلى\s*\{new_end_time\}/g, "{new_start_time}");
+    result = result.replace(/de\s*\{new_start_time\}\s*à\s*\{new_end_time\}/g, "{new_start_time}");
+  }
+
   for (const [key, val] of Object.entries(variables)) {
     const regex = new RegExp(`\\{${key}\\}`, "g");
     result = result.replace(regex, String(val ?? ""));
   }
+
+  // Also resolve Arabic placeholder aliases if entered directly in the Configuration UI
+  const aliasValues: Record<string, string> = {
+    "اسم التلميذ": String(variables.student_name ?? ""),
+    "المادة": String(variables.class_name ?? ""),
+    "اسم المادة": String(variables.class_name ?? ""),
+    "اسم الأستاذ": String(variables.teacher_name ?? ""),
+    "تاريخ الحصة": String(variables.date ?? ""),
+    "توقيت الحصة": formatTimeRange(variables.start_time, variables.end_time, locale),
+    "التاريخ القديم": String(variables.old_date ?? ""),
+    "التوقيت القديم": formatTimeRange(variables.old_start_time, variables.old_end_time, locale),
+    "التاريخ الجديد": String(variables.new_date ?? ""),
+    "التوقيت الجديد": formatTimeRange(variables.new_start_time, variables.new_end_time, locale),
+    "الرصيد المتبقي": String(variables.remaining_credits ?? ""),
+  };
+
+  for (const [alias, val] of Object.entries(aliasValues)) {
+    if (result.includes(`{${alias}}`)) {
+      result = result.split(`{${alias}}`).join(val);
+    }
+  }
+
   return result.trim();
+}
+
+/**
+ * Returns any {placeholder} tokens inside a template body that are not supported for the given trigger.
+ */
+export function findUnknownVariables(template: string, triggerType: WhatsAppTriggerKey): string[] {
+  const allowed = new Set<string>(WHATSAPP_TRIGGER_MAP[triggerType]?.variables || []);
+  const unknown = new Set<string>();
+  const matches = template.matchAll(/\{([^{}]+)\}/g);
+
+  for (const m of matches) {
+    const token = m[1].trim();
+    if (!token) continue;
+    if (allowed.has(token)) continue;
+    const aliasTarget = ARABIC_PLACEHOLDER_ALIASES[token];
+    if (aliasTarget) {
+      if (
+        (aliasTarget === "time_range" && allowed.has("start_time")) ||
+        (aliasTarget === "old_time_range" && allowed.has("old_start_time")) ||
+        (aliasTarget === "new_time_range" && allowed.has("new_start_time")) ||
+        allowed.has(aliasTarget)
+      ) {
+        continue;
+      }
+    }
+    unknown.add(token);
+  }
+
+  return Array.from(unknown);
 }

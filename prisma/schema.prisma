@@ -1099,3 +1099,17 @@ model WhatsAppNumberCache {
 
   @@index([lastCheckedAt])
 }
+
+model WhatsAppMessageTemplate {
+  id          String              @id @default(uuid())
+  triggerType WhatsAppTriggerType
+  locale      String              @default("ar") // "ar" | "fr"
+  name        String
+  body        String              @db.Text
+  isActive    Boolean             @default(true)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([triggerType, isActive])
+  @@index([triggerType, locale])
+}
