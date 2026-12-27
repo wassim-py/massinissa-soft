@@ -17,6 +17,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { revalidateFinancialRoutes } from "@/lib/revalidation";
 import { parseFinanceActionDate } from "@/lib/financeTreasury";
+import { invalidateTodayAttendanceSummaryCache } from "@/lib/dashboardAttendance";
 
 const safeRevalidatePath = (path: string) => {
   try {
@@ -13484,6 +13485,7 @@ export const registerParticipant = async (
     );
 
     try {
+      invalidateTodayAttendanceSummaryCache(workshop.branchId);
       await revalidateFinancialRoutes({
         workshopId: data.workshopId,
         studentId: result.studentId,
@@ -13656,6 +13658,7 @@ export const updateWorkshopParticipant = async (
     });
 
     try {
+      invalidateTodayAttendanceSummaryCache(participant.workshop.branchId);
       await revalidateFinancialRoutes({
         workshopId: participant.workshopId,
         studentId: participant.studentId,
@@ -13736,10 +13739,17 @@ export const deleteWorkshopParticipant = async (
       });
     });
 
+    invalidateTodayAttendanceSummaryCache(participant.workshop.branchId);
     safeRevalidatePath("/list/workshops");
     safeRevalidatePath(`/list/workshops/${participant.workshopId}`);
     safeRevalidatePath("/list/attendance");
     safeRevalidatePath(`/list/attendance/workshop/${participant.workshopId}`);
+    try {
+      revalidatePath(
+        "/[locale]/(dashboard)/list/attendance/workshop/[id]/take/[sessionId]",
+        "page"
+      );
+    } catch {}
     safeRevalidatePath("/admin");
     return { success: true, error: false, message: "Participant supprimé avec succès / تم حذف التلميذ بنجاح." };
   } catch (err) {
@@ -14054,9 +14064,11 @@ export const saveWorkshopAttendance = async (
       }
     });
 
+    invalidateTodayAttendanceSummaryCache(workshopSession.workshop.branchId);
     safeRevalidatePath("/admin");
     safeRevalidatePath("/list/attendance");
     safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}`);
+    safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}/take/${sessionId}`);
     safeRevalidatePath(`/list/workshops/${workshopSession.workshopId}`);
     safeRevalidatePath("/list/payroll");
     safeRevalidatePath("/list/finance");
@@ -14190,9 +14202,11 @@ export const markSingleWorkshopAttendanceAction = async (input: {
       return participant.studentId;
     });
 
+    invalidateTodayAttendanceSummaryCache(workshopSession.workshop.branchId);
     safeRevalidatePath("/admin");
     safeRevalidatePath("/list/attendance");
     safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}`);
+    safeRevalidatePath(`/list/attendance/workshop/${workshopSession.workshopId}/take/${input.sessionId}`);
     safeRevalidatePath(`/list/workshops/${workshopSession.workshopId}`);
     safeRevalidatePath(`/list/students/${studentId}`);
     safeRevalidatePath("/list/payroll");

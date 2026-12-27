@@ -1,15 +1,11 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, useCallback, startTransition } from "react";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
+import { useState, useMemo } from "react";
 import { Link } from "@/i18n/navigation";
 import { useTranslations, useLocale } from "next-intl";
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import WorkshopAttendanceForm from "@/components/forms/WorkshopAttendanceForm";
 import { matchesWorkshopParticipantSearch } from "@/lib/workshopSearch";
-import { ClipboardCheck, CheckCircle2, XCircle, HelpCircle, Search, Users, Check, X } from "lucide-react";
+import { ClipboardCheck, Search, Check, X } from "lucide-react";
 
 export type WorkshopSessionItem = {
   id: number;
@@ -39,7 +35,6 @@ export default function WorkshopAttendanceGrid({
   sessions,
   participants,
   canManageAttendance = true,
-  initialSessionId = null,
 }: {
   workshop: {
     id: number;
@@ -49,129 +44,13 @@ export default function WorkshopAttendanceGrid({
   sessions: WorkshopSessionItem[];
   participants: WorkshopParticipantItem[];
   canManageAttendance?: boolean;
-  initialSessionId?: number | null;
 }) {
   const t = useTranslations("workshops");
   const tAtt = useTranslations("attendance");
   const tCommon = useTranslations("common");
   const locale = useLocale();
-  const router = useRouter();
 
   const [searchQuery, setSearchQuery] = useState("");
-  const [selectedSessionIdForModal, setSelectedSessionIdForModal] = useState<number | null>(() => {
-    if (!canManageAttendance || !initialSessionId) return null;
-    return sessions.some((s) => s.id === initialSessionId) ? initialSessionId : null;
-  });
-  const [optimisticOverrides, setOptimisticOverrides] = useState<
-    Record<number, Record<string, "PRESENT" | "ABSENT" | null>>
-  >({});
-  const hasAutoSavedChangesRef = useRef(false);
-  const handledInitialSessionRef = useRef<number | null>(
-    canManageAttendance && initialSessionId ? initialSessionId : null
-  );
-
-  useEffect(() => {
-    if (!canManageAttendance || !initialSessionId) return;
-    if (handledInitialSessionRef.current !== initialSessionId) {
-      const match = sessions.find((s) => s.id === initialSessionId);
-      if (match) {
-        handledInitialSessionRef.current = initialSessionId;
-        setSelectedSessionIdForModal(match.id);
-      }
-    }
-  }, [initialSessionId, sessions, canManageAttendance]);
-
-  // Prune only settled optimistic overrides whose server status now matches
-  useEffect(() => {
-    setOptimisticOverrides((prev) => {
-      let changed = false;
-      const next: Record<number, Record<string, "PRESENT" | "ABSENT" | null>> = {};
-      for (const [sIdStr, studentMap] of Object.entries(prev)) {
-        const sId = Number(sIdStr);
-        const serverSession = sessions.find((s) => s.id === sId);
-        const remaining: Record<string, "PRESENT" | "ABSENT" | null> = {};
-        for (const [studentId, overrideStatus] of Object.entries(studentMap)) {
-          const serverStatus =
-            serverSession?.attendances.find((a) => a.studentId === studentId)?.status ?? null;
-          if (serverStatus !== overrideStatus) {
-            remaining[studentId] = overrideStatus;
-          } else {
-            changed = true;
-          }
-        }
-        if (Object.keys(remaining).length > 0) {
-          next[sId] = remaining;
-        } else if (Object.keys(studentMap).length > 0) {
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [sessions]);
-
-  const mergedSessions = useMemo(() => {
-    return sessions.map((session) => {
-      const overrides = optimisticOverrides[session.id];
-      if (!overrides || Object.keys(overrides).length === 0) return session;
-
-      const byStudent = new Map(session.attendances.map((a) => [a.studentId, a]));
-      const nextAttendances = [...session.attendances];
-      let syntheticCounter = 1;
-
-      for (const [studentId, overrideStatus] of Object.entries(overrides)) {
-        const existing = byStudent.get(studentId);
-        if (overrideStatus === null) {
-          if (existing) {
-            const idx = nextAttendances.findIndex((a) => a.studentId === studentId);
-            if (idx !== -1) nextAttendances.splice(idx, 1);
-            byStudent.delete(studentId);
-          }
-        } else if (existing) {
-          const idx = nextAttendances.findIndex((a) => a.studentId === studentId);
-          if (idx !== -1) {
-            nextAttendances[idx] = { ...existing, status: overrideStatus };
-          }
-        } else {
-          const synthetic = {
-            id: -(syntheticCounter++),
-            sessionId: session.id,
-            studentId,
-            status: overrideStatus,
-          };
-          nextAttendances.push(synthetic);
-          byStudent.set(studentId, synthetic);
-        }
-      }
-
-      return { ...session, attendances: nextAttendances };
-    });
-  }, [sessions, optimisticOverrides]);
-
-  const selectedSessionForModal = useMemo(() => {
-    if (selectedSessionIdForModal === null) return null;
-    return mergedSessions.find((s) => s.id === selectedSessionIdForModal) ?? null;
-  }, [mergedSessions, selectedSessionIdForModal]);
-
-  const closeModal = useCallback(() => {
-    setSelectedSessionIdForModal(null);
-    if (hasAutoSavedChangesRef.current) {
-      hasAutoSavedChangesRef.current = false;
-      startTransition(() => {
-        router.refresh();
-      });
-    }
-  }, [router]);
-
-  useEffect(() => {
-    if (selectedSessionIdForModal === null) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        closeModal();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedSessionIdForModal, closeModal]);
 
   const dateLocale = locale === "ar" ? "ar-DZ" : "fr-DZ";
 
@@ -185,7 +64,7 @@ export default function WorkshopAttendanceGrid({
 
   // Calculate attendance map: studentId -> sessionId -> status
   const attendanceMap = new Map<string, Map<number, string>>();
-  for (const session of mergedSessions) {
+  for (const session of sessions) {
     for (const att of session.attendances) {
       if (!attendanceMap.has(att.studentId)) {
         attendanceMap.set(att.studentId, new Map());
@@ -195,7 +74,7 @@ export default function WorkshopAttendanceGrid({
   }
 
   // Calculate stats
-  const totalSessions = mergedSessions.length;
+  const totalSessions = sessions.length;
   const totalParticipants = participants.length;
 
   return (
@@ -264,7 +143,7 @@ export default function WorkshopAttendanceGrid({
               </th>
 
               {/* Sessions Headers (sticky top) */}
-              {mergedSessions.map((session, idx) => {
+              {sessions.map((session, idx) => {
                 const sessionDate = new Date(session.startsAt);
                 const sessionEndDate = new Date(session.endsAt);
 
@@ -291,15 +170,15 @@ export default function WorkshopAttendanceGrid({
                       </span>
 
                       {canManageAttendance && (
-                        <button
-                          type="button"
-                          onClick={() => setSelectedSessionIdForModal(session.id)}
-                          className="mt-1 text-[10px] font-bold text-primary hover:underline hover:text-primary-dark inline-flex items-center gap-1 cursor-pointer"
+                        <Link
+                          href={`/list/attendance/workshop/${workshop.id}/take/${session.id}`}
+                          prefetch={false}
+                          className="mt-1 text-[10px] font-bold text-primary hover:underline hover:text-primary-dark inline-flex items-center gap-1"
                           title={t("takeAttendance")}
                         >
                           <ClipboardCheck className="w-3 h-3" />
                           <span>{t("takeAttendance")}</span>
-                        </button>
+                        </Link>
                       )}
                     </div>
                   </th>
@@ -323,7 +202,7 @@ export default function WorkshopAttendanceGrid({
               let attendedCount = 0;
               let recordedCount = 0;
 
-              for (const session of mergedSessions) {
+              for (const session of sessions) {
                 const status = studentRecords ? studentRecords.get(session.id) : undefined;
                 if (status) {
                   recordedCount++;
@@ -388,7 +267,7 @@ export default function WorkshopAttendanceGrid({
                   </td>
 
                   {/* Sessions Cells */}
-                  {mergedSessions.map((session) => {
+                  {sessions.map((session) => {
                     const status = studentRecords ? studentRecords.get(session.id) : undefined;
 
                     if (status === "PRESENT") {
@@ -449,7 +328,7 @@ export default function WorkshopAttendanceGrid({
             {filteredParticipants.length === 0 && (
               <tr>
                 <td
-                  colSpan={mergedSessions.length + 2}
+                  colSpan={sessions.length + 2}
                   className="text-center py-12 text-sm text-muted"
                 >
                   {searchQuery.trim() ? (
@@ -476,74 +355,6 @@ export default function WorkshopAttendanceGrid({
           </tbody>
         </table>
       </div>
-
-      {/* Attendance Taking Modal */}
-      {selectedSessionForModal && (
-        <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex items-center justify-center p-4"
-          onClick={closeModal}
-        >
-          <div
-            className="bg-surface rounded-2xl shadow-xl relative w-full max-w-xl max-h-[90vh] overflow-hidden border border-border"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={closeModal}
-              className="absolute top-4 end-4 text-muted hover:text-gray-900 p-1.5 rounded-lg hover:bg-surface-subtle z-10 transition-colors cursor-pointer"
-            >
-              <Image src="/close.png" alt="close" width={14} height={14} />
-            </button>
-            <WorkshopAttendanceForm
-              key={selectedSessionForModal.id}
-              sessionId={selectedSessionForModal.id}
-              sessionInfo={{
-                startsAt: selectedSessionForModal.startsAt,
-                endsAt: selectedSessionForModal.endsAt,
-                sessionNumber:
-                  mergedSessions.findIndex((s) => s.id === selectedSessionForModal.id) + 1 || undefined,
-              }}
-              participants={participants.map((p) => ({
-                id: p.id,
-                studentId: p.studentId || "",
-                globalNumber: p.globalNumber ?? null,
-                gender: p.gender || "MALE",
-                chairNumber: p.chairNumber ?? null,
-                name: p.name,
-                phone: p.phone ?? null,
-                parentPhones: p.parentPhones || [],
-                workshopId: workshop.id,
-                totalPaid: 0 as any,
-                totalRefunded: 0 as any,
-                isCcpPaid: false,
-                ccpPaidAmount: 0 as any,
-                ccpPaidAt: null,
-                status: "ACTIVE",
-              }))}
-              existingRecords={selectedSessionForModal.attendances as any}
-              onOptimisticAttendanceChange={(studentId, status) => {
-                hasAutoSavedChangesRef.current = true;
-                setOptimisticOverrides((prev) => ({
-                  ...prev,
-                  [selectedSessionForModal.id]: {
-                    ...(prev[selectedSessionForModal.id] || {}),
-                    [studentId]: status,
-                  },
-                }));
-              }}
-              setOpen={(open) => {
-                if (!open) {
-                  hasAutoSavedChangesRef.current = false;
-                  setSelectedSessionIdForModal(null);
-                  startTransition(() => {
-                    router.refresh();
-                  });
-                }
-              }}
-            />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

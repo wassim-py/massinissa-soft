@@ -56,6 +56,8 @@ const WorkshopParticipantForm = ({
   data,
   setOpen,
   onRegisterAndPay,
+  hideExistingSearch = false,
+  onSuccess,
 }: {
   type: "create" | "update";
   workshopId: number;
@@ -65,6 +67,8 @@ const WorkshopParticipantForm = ({
   data?: any;
   setOpen: Dispatch<SetStateAction<boolean>>;
   onRegisterAndPay?: (participant: any) => void;
+  hideExistingSearch?: boolean;
+  onSuccess?: (participant?: any) => void;
 }) => {
   const router = useRouter();
   const locale = useLocale();
@@ -126,7 +130,7 @@ const WorkshopParticipantForm = ({
     type === "create" && Boolean(onRegisterAndPay) && remainingPreview > 0;
 
   useEffect(() => {
-    if (type !== "create" || selectedStudent) return;
+    if (type !== "create" || selectedStudent || hideExistingSearch) return;
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       setSuggestions([]);
@@ -157,7 +161,7 @@ const WorkshopParticipantForm = ({
     }, 220);
 
     return () => clearTimeout(timer);
-  }, [searchQuery, type, selectedStudent, workshopId]);
+  }, [searchQuery, type, selectedStudent, workshopId, hideExistingSearch]);
 
   const handleSelectExistingStudent = (stu: StudentSuggestion) => {
     if (stu.isAlreadyInWorkshop) return;
@@ -214,6 +218,7 @@ const WorkshopParticipantForm = ({
 
       if (res?.success) {
         toast.success(res.message);
+        onSuccess?.(res.participant);
         startTransition(() => {
           router.refresh();
         });
@@ -447,7 +452,7 @@ const WorkshopParticipantForm = ({
         <input type="hidden" {...register("studentId")} />
 
         {/* Existing Student Searchbar (all branches, #ID, Arabic/Latin normalized, reversed names, parent phones) */}
-        {type === "create" && (
+        {type === "create" && !hideExistingSearch && (
           <div className="flex flex-col gap-2 bg-blue-50/70 p-3.5 rounded-xl border border-blue-200">
             <label className="text-xs font-bold text-blue-950">
               {isAr ? "ربط بتلميذ مسجل مسبقاً (اختياري)" : "Lier à un élève existant (optionnel)"}

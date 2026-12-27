@@ -124,6 +124,11 @@ export async function revalidateFinancialRoutes(
   if (validWorkshopId !== null) {
     revalidateLocalizedPath(`/list/workshops/${validWorkshopId}`);
     revalidateLocalizedPath("/list/workshops");
+    revalidateLocalizedPath(`/list/attendance/workshop/${validWorkshopId}`);
+    safeRevalidate(
+      "/[locale]/(dashboard)/list/attendance/workshop/[id]/take/[sessionId]",
+      "page"
+    );
   }
 
   // 6. Branch target check (core routes cover branch ledger views)

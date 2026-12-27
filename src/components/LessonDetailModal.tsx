@@ -110,7 +110,7 @@ const LessonDetailModal = ({
   const getTakeAttendanceHref = () => {
     if (lesson.isWorkshop) {
       const wsId = lesson.workshopSessionId || Math.abs(currentLessonId);
-      return `/list/workshops/${lesson.workshopId}?session=${wsId}`;
+      return `/list/attendance/workshop/${lesson.workshopId}/take/${wsId}`;
     }
     return lessonDateStr
       ? `/list/attendance/take/${currentLessonId}?date=${encodeURIComponent(lessonDateStr)}`

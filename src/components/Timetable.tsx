@@ -332,7 +332,7 @@ const Timetable = ({
   const getTakeAttendanceHref = (lesson: TimetableLesson): string => {
     if (lesson.isWorkshop) {
       const wsId = lesson.workshopSessionId || Math.abs(lesson.id);
-      return `/list/workshops/${lesson.workshopId}?session=${wsId}`;
+      return `/list/attendance/workshop/${lesson.workshopId}/take/${wsId}`;
     }
     const lessonDay = getLessonDay(lesson);
     const dateStr =

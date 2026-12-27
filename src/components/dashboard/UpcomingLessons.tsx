@@ -288,7 +288,7 @@ export default function UpcomingLessons({
               : `lesson_${lesson.id}_${lesson.dateStr || ""}`;
             const takeAttendanceHref =
               isWorkshop && lesson.workshopId
-                ? `/list/attendance/workshop/${lesson.workshopId}?session=${lesson.workshopSessionId ?? Math.abs(lesson.id)}`
+                ? `/list/attendance/workshop/${lesson.workshopId}/take/${lesson.workshopSessionId ?? Math.abs(lesson.id)}`
                 : `/list/attendance/take/${lesson.id}?date=${encodeURIComponent(
                     lesson.dateStr ||
                       new Intl.DateTimeFormat("en-CA", {

@@ -30,6 +30,7 @@ import {
   UserPlus,
   Clock,
   Radio,
+  Sparkles,
 } from "lucide-react";
 
 export type { TodayAttendanceSummary, TodayLessonAttendanceData };
@@ -80,6 +81,7 @@ export default function TodayAttendanceChart({
   branchName,
 }: TodayAttendanceChartProps) {
   const t = useTranslations("dashboard.todayAttendance");
+  const tAtt = useTranslations("attendance");
   const locale = useLocale();
   const isRtl = locale === "ar";
 
@@ -557,13 +559,20 @@ export default function TodayAttendanceChart({
                     const absentHeightPct =
                       yMax > 0 ? Math.min(100, (lesson.absent / yMax) * 100) : 0;
 
-                    const href = `/list/attendance/take/${lesson.lessonId}?date=${encodeURIComponent(
-                      summary.dateStr
-                    )}`;
+                    const href =
+                      lesson.isWorkshop && lesson.workshopId && lesson.workshopSessionId
+                        ? `/list/attendance/workshop/${lesson.workshopId}/take/${lesson.workshopSessionId}`
+                        : `/list/attendance/take/${lesson.lessonId}?date=${encodeURIComponent(
+                            summary.dateStr
+                          )}`;
 
                     return (
                       <Link
-                        key={`${lesson.lessonId}-${lesson.timeSlot}`}
+                        key={
+                          lesson.isWorkshop
+                            ? `ws-${lesson.workshopSessionId}-${lesson.timeSlot}`
+                            : `${lesson.lessonId}-${lesson.timeSlot}`
+                        }
                         href={href}
                         prefetch={false}
                         onMouseEnter={(e) => handleColumnHover(e, lesson)}
@@ -681,6 +690,13 @@ export default function TodayAttendanceChart({
                               {lesson.className}
                             </p>
 
+                            {lesson.isWorkshop && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] leading-4 font-bold rounded-full bg-rose-100 text-rose-800 border border-rose-300 select-none whitespace-nowrap">
+                                <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                                <span>{tAtt("workshopBadge")}</span>
+                              </span>
+                            )}
+
                             <div className="flex flex-wrap items-center justify-center gap-1.5">
                               <span className="inline-flex items-center gap-1 text-xs sm:text-sm font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md tabular-nums">
                                 <Clock className="w-3 h-3 text-slate-500" />
@@ -760,9 +776,17 @@ export default function TodayAttendanceChart({
           className="fixed z-50 pointer-events-none w-64 bg-white/95 backdrop-blur-sm p-3.5 rounded-2xl border border-slate-200 shadow-xl text-xs sm:text-sm space-y-2"
         >
           <div className="border-b border-slate-100 pb-2">
-            <p className="font-extrabold text-slate-900 leading-snug">
-              {hoveredTooltip.lesson.className}
-            </p>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <p className="font-extrabold text-slate-900 leading-snug">
+                {hoveredTooltip.lesson.className}
+              </p>
+              {hoveredTooltip.lesson.isWorkshop && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] leading-3 font-bold rounded-full bg-rose-100 text-rose-800 border border-rose-300 whitespace-nowrap">
+                  <Sparkles className="w-2.5 h-2.5 shrink-0" />
+                  <span>{tAtt("workshopBadge")}</span>
+                </span>
+              )}
+            </div>
             <p className="text-xs text-slate-500 font-semibold mt-0.5">
               {hoveredTooltip.lesson.timeSlot}
             </p>

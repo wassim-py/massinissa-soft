@@ -1,5 +1,5 @@
 import prisma from "@/lib/prisma";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { getAuthSession } from "@/lib/auth";
 import { canUserAccessBranch } from "@/lib/settings";
 import BackButton from "@/components/BackButton";
@@ -103,6 +103,14 @@ export default async function WorkshopAttendancePage(props: {
 
   if (!workshop) {
     notFound();
+  }
+
+  // Redirect legacy ?session=<id> links directly to the full-page taking attendance view
+  if (
+    initialSessionId !== null &&
+    workshop.sessions.some((s) => s.id === initialSessionId)
+  ) {
+    redirect(`/${locale}/list/attendance/workshop/${workshop.id}/take/${initialSessionId}`);
   }
 
   // Assign fallback chair numbers if any participant doesn't have one
@@ -299,7 +307,6 @@ export default async function WorkshopAttendancePage(props: {
           }))}
           participants={processedParticipants}
           canManageAttendance={canManage}
-          initialSessionId={initialSessionId}
         />
       </CardContent>
     </Card>

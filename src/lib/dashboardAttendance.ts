@@ -15,6 +15,9 @@ export interface TodayLessonAttendanceData {
   total: number;
   rate: number;
   isTeacherAbsent?: boolean;
+  isWorkshop?: boolean;
+  workshopId?: number;
+  workshopSessionId?: number;
 }
 
 export interface TodayAttendanceSummary {
@@ -49,6 +52,41 @@ export interface AttendanceLessonInput {
   catchUpVisitsHosted?: Array<{ studentId: string | number }>;
 }
 
+export interface AttendanceWorkshopSessionInput {
+  id: number;
+  workshopId: number;
+  startsAt: Date | string;
+  workshop: {
+    title: string;
+  };
+  activeParticipantStudentIds: string[];
+  attendances?: Array<{ studentId: string; status: string }>;
+}
+
+export function isActiveWorkshopParticipant(p: {
+  status?: string | null;
+  totalPaid?: unknown;
+  totalRefunded?: unknown;
+  isCcpPaid?: boolean | null;
+  ccpPaidAmount?: unknown;
+}): boolean {
+  if (
+    p.status === "SUSPENDED" ||
+    p.status === "REFUNDED" ||
+    p.status === "INACTIVE"
+  ) {
+    return false;
+  }
+  const totalPaid = Number(p.totalPaid || 0);
+  const totalRefunded = Number(p.totalRefunded || 0);
+  const ccpPaid = p.isCcpPaid ? Math.max(0, Number(p.ccpPaidAmount || 0)) : 0;
+  const netPaid = Math.max(0, totalPaid - totalRefunded) + ccpPaid;
+  if (totalRefunded > 0 && netPaid <= 0) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Snapshot each lesson's real DB `startsAt` before `resolveRecurringLessonsForDate`
  * mutates/clones template dates onto today. This allows downstream aggregators to distinguish
@@ -66,20 +104,18 @@ export function tagLessonSourceDates<T extends { startsAt: Date | string }>(
 
 export function buildTodayAttendanceSummary({
   lessons,
+  workshopSessions = [],
   branchId,
   now = new Date(),
 }: {
   lessons: AttendanceLessonInput[];
+  workshopSessions?: AttendanceWorkshopSessionInput[];
   branchId: number;
   now?: Date;
 }): TodayAttendanceSummary {
   const todayDateStr = getAlgiersDateInfo(now).dateStr;
 
-  const sortedLessons = [...lessons].sort(
-    (a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime()
-  );
-
-  const lessonsData: TodayLessonAttendanceData[] = sortedLessons.map((lesson) => {
+  const lessonEntries: Array<{ sortTs: number; data: TodayLessonAttendanceData }> = lessons.map((lesson) => {
     const sourceDateStr = getAlgiersDateInfo(lesson._dbStartsAt ?? lesson.startsAt).dateStr;
     const isRealTodayInstance = sourceDateStr === todayDateStr;
 
@@ -129,20 +165,82 @@ export function buildTodayAttendanceSummary({
     });
 
     return {
-      lessonId: lesson.id,
-      className: lesson.class.name,
-      timeSlot,
-      present,
-      regularPresent,
-      catchUp,
-      absent,
-      excused,
-      enrolled,
-      total,
-      rate,
-      isTeacherAbsent: Boolean(lesson.isTeacherAbsent),
+      sortTs: new Date(lesson.startsAt).getTime(),
+      data: {
+        lessonId: lesson.id,
+        className: lesson.class.name,
+        timeSlot,
+        present,
+        regularPresent,
+        catchUp,
+        absent,
+        excused,
+        enrolled,
+        total,
+        rate,
+        isTeacherAbsent: Boolean(lesson.isTeacherAbsent),
+        isWorkshop: false,
+      },
     };
   });
+
+  const workshopEntries: Array<{ sortTs: number; data: TodayLessonAttendanceData }> = workshopSessions.map((ws) => {
+    const activeIds = new Set(ws.activeParticipantStudentIds);
+    const presentIds = new Set<string>();
+    const absentIds = new Set<string>();
+
+    for (const att of ws.attendances ?? []) {
+      if (!att.studentId) continue;
+      if (activeIds.size > 0 && !activeIds.has(att.studentId)) continue;
+      if (att.status === "PRESENT") {
+        presentIds.add(att.studentId);
+        absentIds.delete(att.studentId);
+      } else if (att.status === "ABSENT" && !presentIds.has(att.studentId)) {
+        absentIds.add(att.studentId);
+      }
+    }
+
+    const present = presentIds.size;
+    const absent = absentIds.size;
+    const total = present + absent;
+    const rate = total > 0 ? (present / total) * 100 : 0;
+    const enrolled = activeIds.size;
+
+    const timeSlot = new Date(ws.startsAt).toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZone: "Africa/Algiers",
+    });
+
+    return {
+      sortTs: new Date(ws.startsAt).getTime(),
+      data: {
+        lessonId: -ws.id,
+        className: ws.workshop.title,
+        timeSlot,
+        present,
+        regularPresent: present,
+        catchUp: 0,
+        absent,
+        excused: 0,
+        enrolled,
+        total,
+        rate,
+        isTeacherAbsent: false,
+        isWorkshop: true,
+        workshopId: ws.workshopId,
+        workshopSessionId: ws.id,
+      },
+    };
+  });
+
+  const lessonsData: TodayLessonAttendanceData[] = [
+    ...lessonEntries,
+    ...workshopEntries,
+  ]
+    .sort((a, b) => a.sortTs - b.sortTs)
+    .map((entry) => entry.data);
 
   const recordedLessons = lessonsData.filter((item) => item.total > 0);
   const totalPresent = lessonsData.reduce((sum, item) => sum + item.present, 0);
@@ -193,6 +291,20 @@ function getTodaySummaryCache(): Map<
   return g.__todayAttendanceSummaryCache;
 }
 
+export function invalidateTodayAttendanceSummaryCache(branchId?: number): void {
+  const cache = getTodaySummaryCache();
+  if (branchId === undefined) {
+    cache.clear();
+    return;
+  }
+  const prefix = `${branchId}:`;
+  for (const key of Array.from(cache.keys())) {
+    if (key.startsWith(prefix)) {
+      cache.delete(key);
+    }
+  }
+}
+
 /**
  * Fetches today's branch-scoped attendance summary using a 2-stage lean Prisma projection
  * (branch-filtered metadata first, then enrollments/attendances/catch-ups ONLY for today's
@@ -218,72 +330,109 @@ export async function getTodayAttendanceSummary(
     Date.UTC(todayInfo.year, todayInfo.month - 1, todayInfo.day, 22, 59, 59, 999)
   );
 
-  // Stage 1: Fetch lightweight lesson metadata filtered to this branch (+ today's single-occurrence overrides)
-  const candidateLessons = await prisma.lesson.findMany({
-    where: {
-      AND: [
-        {
-          OR: [
-            { branchId: activeBranchId },
-            { classroom: { branchId: activeBranchId } },
-            { isSingleOccurrence: true, overridesDate: todayInfo.dateStr },
-          ],
-        },
-        {
-          OR: [
-            {
-              startsAt: {
-                gte: startOfToday,
-                lte: endOfToday,
+  // Stage 1: Fetch lightweight lesson metadata + today's Dawarat sessions filtered to this branch
+  const [candidateLessons, thisBranchTodaysWorkshopSessions] = await Promise.all([
+    prisma.lesson.findMany({
+      where: {
+        AND: [
+          {
+            OR: [
+              { branchId: activeBranchId },
+              { classroom: { branchId: activeBranchId } },
+              { isSingleOccurrence: true, overridesDate: todayInfo.dateStr },
+            ],
+          },
+          {
+            OR: [
+              {
+                startsAt: {
+                  gte: startOfToday,
+                  lte: endOfToday,
+                },
               },
-            },
-            {
-              isExtra: false,
-              isCatchUp: false,
-              isFree: false,
-              isSingleOccurrence: false,
-              class: ACTIVE_CLASS_WHERE,
-            },
-            {
-              isSingleOccurrence: true,
-              overridesDate: todayInfo.dateStr,
-            },
-          ],
-        },
-      ],
-    },
-    select: {
-      id: true,
-      branchId: true,
-      startsAt: true,
-      endsAt: true,
-      isExtra: true,
-      isCatchUp: true,
-      isFree: true,
-      isTeacherAbsent: true,
-      recurrenceStartAt: true,
-      recurrenceEndAt: true,
-      isSingleOccurrence: true,
-      overridesDate: true,
-      overridesSlotKey: true,
-      classId: true,
-      classroom: {
-        select: { branchId: true },
+              {
+                isExtra: false,
+                isCatchUp: false,
+                isFree: false,
+                isSingleOccurrence: false,
+                class: ACTIVE_CLASS_WHERE,
+              },
+              {
+                isSingleOccurrence: true,
+                overridesDate: todayInfo.dateStr,
+              },
+            ],
+          },
+        ],
       },
-      class: {
-        select: {
-          name: true,
-          isCompleted: true,
-          completedAt: true,
-          isPaused: true,
-          pausedAt: true,
+      select: {
+        id: true,
+        branchId: true,
+        startsAt: true,
+        endsAt: true,
+        isExtra: true,
+        isCatchUp: true,
+        isFree: true,
+        isTeacherAbsent: true,
+        recurrenceStartAt: true,
+        recurrenceEndAt: true,
+        isSingleOccurrence: true,
+        overridesDate: true,
+        overridesSlotKey: true,
+        classId: true,
+        classroom: {
+          select: { branchId: true },
+        },
+        class: {
+          select: {
+            name: true,
+            isCompleted: true,
+            completedAt: true,
+            isPaused: true,
+            pausedAt: true,
+          },
         },
       },
-    },
-    orderBy: {
-      startsAt: "asc",
-    },
-  });
+      orderBy: {
+        startsAt: "asc",
+      },
+    }),
+    prisma.workshopSession.findMany({
+      where: {
+        workshop: { branchId: activeBranchId },
+        OR: [
+          {
+            startsAt: {
+              gte: startOfToday,
+              lte: endOfToday,
+            },
+          },
+          {
+            AND: [
+              { startsAt: { lt: startOfToday } },
+              { endsAt: { gt: startOfToday } },
+            ],
+          },
+        ],
+      },
+      select: {
+        id: true,
+        workshopId: true,
+        startsAt: true,
+        endsAt: true,
+        workshop: {
+          select: {
+            id: true,
+            title: true,
+            branchId: true,
+          },
+        },
+      },
+      orderBy: {
+        startsAt: "asc",
+      },
+    }),
+  ]);
 
   const taggedLessons = tagLessonSourceDates(candidateLessons);
   const allTodaysLessons = resolveRecurringLessonsForDate(taggedLessons, now).filter((l) =>
@@ -293,9 +442,13 @@ export async function getTodayAttendanceSummary(
     (l) => l.branchId === activeBranchId || l.classroom?.branchId === activeBranchId
   );
 
-  if (thisBranchTodaysLessons.length === 0) {
+  if (
+    thisBranchTodaysLessons.length === 0 &&
+    thisBranchTodaysWorkshopSessions.length === 0
+  ) {
     const emptySummary = buildTodayAttendanceSummary({
       lessons: [],
+      workshopSessions: [],
       branchId: activeBranchId,
       now,
     });
@@ -306,7 +459,7 @@ export async function getTodayAttendanceSummary(
     return emptySummary;
   }
 
-  // Stage 2: Fetch active enrollment counts + attendances + catch-ups ONLY for today's resolved lessons
+  // Stage 2: Fetch active enrollment counts + attendances + catch-ups + Dawarat participants/attendances
   const classIds = Array.from(
     new Set(thisBranchTodaysLessons.map((l) => l.classId).filter((id): id is number => id != null))
   );
@@ -319,8 +472,18 @@ export async function getTodayAttendanceSummary(
         .map((l) => l.id)
     )
   );
+  const todayWorkshopIds = Array.from(
+    new Set(thisBranchTodaysWorkshopSessions.map((ws) => ws.workshopId))
+  );
+  const todayWorkshopSessionIds = thisBranchTodaysWorkshopSessions.map((ws) => ws.id);
 
-  const [activeEnrollmentCounts, todayAttendances, todayCatchUps] = await Promise.all([
+  const [
+    activeEnrollmentCounts,
+    todayAttendances,
+    todayCatchUps,
+    todayWorkshopParticipants,
+    todayWorkshopAttendances,
+  ] = await Promise.all([
     classIds.length > 0
       ? prisma.enrollment.groupBy({
           by: ["classId"],
@@ -341,6 +504,29 @@ export async function getTodayAttendanceSummary(
       ? prisma.catchUpAttendance.findMany({
           where: { catchUpLessonId: { in: realTodayLessonIds } },
           select: { catchUpLessonId: true, studentId: true },
+        })
+      : Promise.resolve([]),
+    todayWorkshopIds.length > 0
+      ? prisma.workshopParticipant.findMany({
+          where: {
+            workshopId: { in: todayWorkshopIds },
+            status: { notIn: ["SUSPENDED", "REFUNDED", "INACTIVE"] },
+          },
+          select: {
+            workshopId: true,
+            studentId: true,
+            status: true,
+            totalPaid: true,
+            totalRefunded: true,
+            isCcpPaid: true,
+            ccpPaidAmount: true,
+          },
+        })
+      : Promise.resolve([]),
+    todayWorkshopSessionIds.length > 0
+      ? prisma.workshopAttendance.findMany({
+          where: { sessionId: { in: todayWorkshopSessionIds } },
+          select: { sessionId: true, studentId: true, status: true },
         })
       : Promise.resolve([]),
   ]);
@@ -370,6 +556,27 @@ export async function getTodayAttendanceSummary(
     }
   }
 
+  const activeParticipantsByWorkshop = new Map<number, string[]>();
+  for (const p of todayWorkshopParticipants) {
+    if (!isActiveWorkshopParticipant(p)) continue;
+    const arr = activeParticipantsByWorkshop.get(p.workshopId);
+    if (arr) arr.push(p.studentId);
+    else activeParticipantsByWorkshop.set(p.workshopId, [p.studentId]);
+  }
+
+  const attendancesByWorkshopSession = new Map<
+    number,
+    Array<{ studentId: string; status: string }>
+  >();
+  for (const att of todayWorkshopAttendances) {
+    const arr = attendancesByWorkshopSession.get(att.sessionId);
+    if (arr) arr.push({ studentId: att.studentId, status: att.status });
+    else
+      attendancesByWorkshopSession.set(att.sessionId, [
+        { studentId: att.studentId, status: att.status },
+      ]);
+  }
+
   const hydratedLessons: AttendanceLessonInput[] = thisBranchTodaysLessons.map((l) => {
     const activeCount = l.classId != null ? enrolledCountByClass.get(l.classId) ?? 0 : 0;
     return {
@@ -386,8 +593,20 @@ export async function getTodayAttendanceSummary(
     };
   });
 
+  const hydratedWorkshopSessions: AttendanceWorkshopSessionInput[] =
+    thisBranchTodaysWorkshopSessions.map((ws) => ({
+      id: ws.id,
+      workshopId: ws.workshopId,
+      startsAt: ws.startsAt,
+      workshop: { title: ws.workshop.title },
+      activeParticipantStudentIds:
+        activeParticipantsByWorkshop.get(ws.workshopId) ?? [],
+      attendances: attendancesByWorkshopSession.get(ws.id) ?? [],
+    }));
+
   const summary = buildTodayAttendanceSummary({
     lessons: hydratedLessons,
+    workshopSessions: hydratedWorkshopSessions,
     branchId: activeBranchId,
     now,
   });

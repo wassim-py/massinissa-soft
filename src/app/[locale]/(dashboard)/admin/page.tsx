@@ -11,6 +11,7 @@ import StudentsToWatch, {
 import TodayAttendanceChart from "@/components/dashboard/TodayAttendanceChart";
 import {
   buildTodayAttendanceSummary,
+  isActiveWorkshopParticipant,
   tagLessonSourceDates,
 } from "@/lib/dashboardAttendance";
 import { getActiveBranchId, getAuthSession } from "@/lib/auth";
@@ -198,12 +199,15 @@ const AdminPage = async () => {
     isLessonVisibleForClassStatus(l.endsAt, l.class)
   );
 
-  // Today's lessons strictly for THIS branch (hosted in this branch or classroom in this branch)
+  // Today's lessons & Dawarat sessions strictly for THIS branch
   const thisBranchTodaysLessons = allTodaysLessons.filter(
     (l) => l.branchId === activeBranchId || (l.classroom as any)?.branchId === activeBranchId
   );
+  const thisBranchTodaysWorkshopSessions = todaysWorkshopSessions.filter(
+    (ws) => ws.workshop.branchId === activeBranchId
+  );
 
-  // Stage 2: Fetch heavy billing/attendance data ONLY for today's resolved branch classes & teachers
+  // Stage 2: Fetch heavy billing/attendance data ONLY for today's resolved branch classes, workshops & teachers
   const todayTeacherIds = Array.from(
     new Set(
       [
@@ -222,9 +226,21 @@ const AdminPage = async () => {
         .map((l) => l.id)
     )
   );
+  const thisBranchTodayWorkshopIds = Array.from(
+    new Set(thisBranchTodaysWorkshopSessions.map((ws) => ws.workshopId))
+  );
+  const thisBranchTodayWorkshopSessionIds = thisBranchTodaysWorkshopSessions.map(
+    (ws) => ws.id
+  );
 
-  const [teacherLessonBranchPairs, hydratedBranchClasses, todayLessonAttendances, todayLessonCatchUps] =
-    await Promise.all([
+  const [
+    teacherLessonBranchPairs,
+    hydratedBranchClasses,
+    todayLessonAttendances,
+    todayLessonCatchUps,
+    todayWorkshopParticipants,
+    todayWorkshopAttendances,
+  ] = await Promise.all([
       todayTeacherIds.length > 0
         ? prisma.lesson.groupBy({
             by: ["teacherId", "branchId"],
@@ -333,6 +349,29 @@ const AdminPage = async () => {
             select: { catchUpLessonId: true, studentId: true },
           })
         : Promise.resolve([]),
+      thisBranchTodayWorkshopIds.length > 0
+        ? prisma.workshopParticipant.findMany({
+            where: {
+              workshopId: { in: thisBranchTodayWorkshopIds },
+              status: { notIn: ["SUSPENDED", "REFUNDED", "INACTIVE"] },
+            },
+            select: {
+              workshopId: true,
+              studentId: true,
+              status: true,
+              totalPaid: true,
+              totalRefunded: true,
+              isCcpPaid: true,
+              ccpPaidAmount: true,
+            },
+          })
+        : Promise.resolve([]),
+      thisBranchTodayWorkshopSessionIds.length > 0
+        ? prisma.workshopAttendance.findMany({
+            where: { sessionId: { in: thisBranchTodayWorkshopSessionIds } },
+            select: { sessionId: true, studentId: true, status: true },
+          })
+        : Promise.resolve([]),
     ]);
 
   const teacherBranchesMap = new Map<string, Set<number>>();
@@ -360,6 +399,27 @@ const AdminPage = async () => {
     const arr = todayCatchUpByLesson.get(cu.catchUpLessonId);
     if (arr) arr.push({ studentId: cu.studentId });
     else todayCatchUpByLesson.set(cu.catchUpLessonId, [{ studentId: cu.studentId }]);
+  }
+
+  const activeParticipantsByWorkshop = new Map<number, string[]>();
+  for (const p of todayWorkshopParticipants) {
+    if (!isActiveWorkshopParticipant(p)) continue;
+    const arr = activeParticipantsByWorkshop.get(p.workshopId);
+    if (arr) arr.push(p.studentId);
+    else activeParticipantsByWorkshop.set(p.workshopId, [p.studentId]);
+  }
+
+  const todayAttByWorkshopSession = new Map<
+    number,
+    Array<{ studentId: string; status: string }>
+  >();
+  for (const att of todayWorkshopAttendances) {
+    const arr = todayAttByWorkshopSession.get(att.sessionId);
+    if (arr) arr.push({ studentId: att.studentId, status: att.status });
+    else
+      todayAttByWorkshopSession.set(att.sessionId, [
+        { studentId: att.studentId, status: att.status },
+      ]);
   }
 
   // 1. Process Upcoming Lessons data (strictly today's lessons + Dawarat sessions across branches)
@@ -667,7 +727,7 @@ const AdminPage = async () => {
     (a, b) => a.remainingSessions - b.remainingSessions
   );
 
-  // 3. Process Today's Attendance Chart data (scoped strictly to THIS branch)
+  // 3. Process Today's Attendance Chart data (scoped strictly to THIS branch, including Dawarat)
   const todayAttendanceSummary = buildTodayAttendanceSummary({
     lessons: thisBranchTodaysLessons.map((l) => {
       const cls = hydratedClassMap.get(l.classId);
@@ -684,6 +744,15 @@ const AdminPage = async () => {
         catchUpVisitsHosted: todayCatchUpByLesson.get(l.id) ?? [],
       };
     }),
+    workshopSessions: thisBranchTodaysWorkshopSessions.map((ws) => ({
+      id: ws.id,
+      workshopId: ws.workshopId,
+      startsAt: ws.startsAt,
+      workshop: { title: ws.workshop.title },
+      activeParticipantStudentIds:
+        activeParticipantsByWorkshop.get(ws.workshopId) ?? [],
+      attendances: todayAttByWorkshopSession.get(ws.id) ?? [],
+    })),
     branchId: activeBranchId,
     now,
   });
