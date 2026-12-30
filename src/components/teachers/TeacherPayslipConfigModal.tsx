@@ -9,6 +9,7 @@ import {
   Calendar,
   AlertCircle,
   Layers,
+  Presentation,
   Receipt,
   Eye,
   Banknote,
@@ -102,6 +103,7 @@ export default function TeacherPayslipConfigModal({
   // Financial calculation & content checkboxes
   const [includeRegularLessons, setIncludeRegularLessons] = useState(true);
   const [includeFormationCourses, setIncludeFormationCourses] = useState(true);
+  const [includeDawaratCourses, setIncludeDawaratCourses] = useState(true);
   const [includeBooks, setIncludeBooks] = useState(true);
   const [includeAdvances, setIncludeAdvances] = useState(true);
   const [includePhotocopy, setIncludePhotocopy] = useState(true);
@@ -155,15 +157,22 @@ export default function TeacherPayslipConfigModal({
           const hasFormation =
             d.formationCourses.grossAmount > 0 ||
             d.formationCourses.sessionsCount > 0 ||
-            d.formationCourses.groupLines.length > 0;
+            d.formationCourses.groupLines.length > 0 ||
+            d.formationCourses.branchLines.length > 0;
+          const hasDawarat =
+            d.dawaratCourses.grossAmount > 0 ||
+            d.dawaratCourses.sessionsCount > 0 ||
+            d.dawaratCourses.groupLines.length > 0 ||
+            d.dawaratCourses.branchLines.length > 0;
           const hasBooks = d.booksFinance.totalRevenue > 0 || d.booksFinance.vouchersCount > 0;
           const hasAdvances = d.salaryAdvances.total > 0 || d.salaryAdvances.details.length > 0;
           const hasPhotocopy = d.photocopyDeductions.total > 0 || d.photocopyDeductions.details.length > 0;
 
           setIncludeRegularLessons(
-            initialScope === "formation" ? false : hasRegular || (!hasFormation && !hasBooks)
+            initialScope === "formation" ? false : hasRegular || (!hasFormation && !hasDawarat && !hasBooks)
           );
           setIncludeFormationCourses(initialScope === "normal" ? false : hasFormation);
+          setIncludeDawaratCourses(initialScope === "normal" ? false : hasDawarat);
           setIncludeBooks(initialScope === "formation" ? false : hasBooks);
           setIncludeAdvances(hasAdvances);
           setIncludePhotocopy(hasPhotocopy);
@@ -210,6 +219,7 @@ export default function TeacherPayslipConfigModal({
       return {
         hasRegular: false,
         hasFormation: false,
+        hasDawarat: false,
         hasBooks: false,
         hasAdvances: false,
         hasPhotocopy: false,
@@ -226,7 +236,13 @@ export default function TeacherPayslipConfigModal({
       hasFormation:
         reportData.formationCourses.grossAmount > 0 ||
         reportData.formationCourses.sessionsCount > 0 ||
-        reportData.formationCourses.groupLines.length > 0,
+        reportData.formationCourses.groupLines.length > 0 ||
+        reportData.formationCourses.branchLines.length > 0,
+      hasDawarat:
+        reportData.dawaratCourses.grossAmount > 0 ||
+        reportData.dawaratCourses.sessionsCount > 0 ||
+        reportData.dawaratCourses.groupLines.length > 0 ||
+        reportData.dawaratCourses.branchLines.length > 0,
       hasBooks: reportData.booksFinance.totalRevenue > 0 || reportData.booksFinance.vouchersCount > 0,
       hasAdvances: reportData.salaryAdvances.total > 0 || reportData.salaryAdvances.details.length > 0,
       hasPhotocopy:
@@ -234,7 +250,8 @@ export default function TeacherPayslipConfigModal({
       hasBonus: reportData.bonus !== 0,
       hasAbsences:
         reportData.regularLessons.teacherAbsencesCount > 0 ||
-        reportData.formationCourses.teacherAbsencesCount > 0,
+        reportData.formationCourses.teacherAbsencesCount > 0 ||
+        reportData.dawaratCourses.teacherAbsencesCount > 0,
     };
   }, [reportData]);
 
@@ -244,6 +261,7 @@ export default function TeacherPayslipConfigModal({
       return {
         regularAmount: 0,
         formationAmount: 0,
+        dawaratAmount: 0,
         booksAmount: 0,
         appliedBonus: 0,
         totalGross: 0,
@@ -260,11 +278,14 @@ export default function TeacherPayslipConfigModal({
 
     const regularAmount = includeRegularLessons ? reportData.regularLessons.grossAmount : 0;
     const formationAmount = includeFormationCourses ? reportData.formationCourses.grossAmount : 0;
+    const dawaratAmount = includeDawaratCourses ? reportData.dawaratCourses.grossAmount : 0;
     const booksAmount = includeBooks ? reportData.booksFinance.totalRevenue : 0;
     const appliedBonus = includeBonus ? reportData.bonus : 0;
 
-    const hasCourses = includeRegularLessons || includeFormationCourses;
-    const coursesWithBonus = hasCourses ? Math.max(0, round2(regularAmount + formationAmount + appliedBonus)) : 0;
+    const hasCourses = includeRegularLessons || includeFormationCourses || includeDawaratCourses;
+    const coursesWithBonus = hasCourses
+      ? Math.max(0, round2(regularAmount + formationAmount + dawaratAmount + appliedBonus))
+      : 0;
     const totalGross = hasCourses
       ? round2(coursesWithBonus + booksAmount)
       : Math.max(0, round2(booksAmount + appliedBonus));
@@ -277,20 +298,25 @@ export default function TeacherPayslipConfigModal({
 
     const sessionsCount =
       (includeRegularLessons ? reportData.regularLessons.sessionsCount : 0) +
-      (includeFormationCourses ? reportData.formationCourses.sessionsCount : 0);
+      (includeFormationCourses ? reportData.formationCourses.sessionsCount : 0) +
+      (includeDawaratCourses ? reportData.dawaratCourses.sessionsCount : 0);
     const paidSessionsCount =
       (includeRegularLessons ? reportData.regularLessons.paidSessionsCount : 0) +
-      (includeFormationCourses ? reportData.formationCourses.paidSessionsCount : 0);
+      (includeFormationCourses ? reportData.formationCourses.paidSessionsCount : 0) +
+      (includeDawaratCourses ? reportData.dawaratCourses.paidSessionsCount : 0);
     const freeSessionsCount =
       (includeRegularLessons ? reportData.regularLessons.freeSessionsCount : 0) +
-      (includeFormationCourses ? reportData.formationCourses.freeSessionsCount : 0);
+      (includeFormationCourses ? reportData.formationCourses.freeSessionsCount : 0) +
+      (includeDawaratCourses ? reportData.dawaratCourses.freeSessionsCount : 0);
     const teacherAbsencesCount =
       (includeRegularLessons ? reportData.regularLessons.teacherAbsencesCount : 0) +
-      (includeFormationCourses ? reportData.formationCourses.teacherAbsencesCount : 0);
+      (includeFormationCourses ? reportData.formationCourses.teacherAbsencesCount : 0) +
+      (includeDawaratCourses ? reportData.dawaratCourses.teacherAbsencesCount : 0);
 
     return {
       regularAmount,
       formationAmount,
+      dawaratAmount,
       booksAmount,
       appliedBonus,
       totalGross,
@@ -307,6 +333,7 @@ export default function TeacherPayslipConfigModal({
     reportData,
     includeRegularLessons,
     includeFormationCourses,
+    includeDawaratCourses,
     includeBooks,
     includeAdvances,
     includePhotocopy,
@@ -317,17 +344,29 @@ export default function TeacherPayslipConfigModal({
     const parts: string[] = [];
     if (includeRegularLessons) parts.push(isAr ? "الدروس" : "Cours");
     if (includeFormationCourses) parts.push(isAr ? "التكوينات" : "Formations");
+    if (includeDawaratCourses) parts.push(isAr ? "الدورات" : "Dawarat");
     if (includeBooks) parts.push(isAr ? "الكتب" : "Livres");
     if (parts.length === 0) return isAr ? "لم يتم تحديد أي بند" : "Aucune rubrique";
     if (availability.hasBooks && !includeBooks) {
       return `${parts.join(" + ")} (${isAr ? "بدون الكتب" : "sans livres"})`;
     }
     return parts.join(" + ");
-  }, [includeRegularLessons, includeFormationCourses, includeBooks, availability.hasBooks, isAr]);
+  }, [
+    includeRegularLessons,
+    includeFormationCourses,
+    includeDawaratCourses,
+    includeBooks,
+    availability.hasBooks,
+    isAr,
+  ]);
 
   const applyPresetAll = () => {
-    setIncludeRegularLessons(availability.hasRegular || (!availability.hasFormation && !availability.hasBooks));
+    setIncludeRegularLessons(
+      availability.hasRegular ||
+        (!availability.hasFormation && !availability.hasDawarat && !availability.hasBooks)
+    );
     setIncludeFormationCourses(availability.hasFormation);
+    setIncludeDawaratCourses(availability.hasDawarat);
     setIncludeBooks(availability.hasBooks);
     setIncludeAdvances(availability.hasAdvances);
     setIncludePhotocopy(availability.hasPhotocopy);
@@ -335,8 +374,31 @@ export default function TeacherPayslipConfigModal({
   };
 
   const applyPresetWithoutBooks = () => {
-    setIncludeRegularLessons(availability.hasRegular || !availability.hasFormation);
+    setIncludeRegularLessons(
+      availability.hasRegular || (!availability.hasFormation && !availability.hasDawarat)
+    );
     setIncludeFormationCourses(availability.hasFormation);
+    setIncludeDawaratCourses(availability.hasDawarat);
+    setIncludeBooks(false);
+    setIncludeAdvances(availability.hasAdvances);
+    setIncludePhotocopy(availability.hasPhotocopy);
+    setIncludeBonus(availability.hasBonus);
+  };
+
+  const applyPresetFormationsOnly = () => {
+    setIncludeRegularLessons(false);
+    setIncludeFormationCourses(true);
+    setIncludeDawaratCourses(false);
+    setIncludeBooks(false);
+    setIncludeAdvances(availability.hasAdvances);
+    setIncludePhotocopy(availability.hasPhotocopy);
+    setIncludeBonus(availability.hasBonus);
+  };
+
+  const applyPresetDawaratOnly = () => {
+    setIncludeRegularLessons(false);
+    setIncludeFormationCourses(false);
+    setIncludeDawaratCourses(true);
     setIncludeBooks(false);
     setIncludeAdvances(availability.hasAdvances);
     setIncludePhotocopy(availability.hasPhotocopy);
@@ -346,13 +408,18 @@ export default function TeacherPayslipConfigModal({
   const applyPresetBooksOnly = () => {
     setIncludeRegularLessons(false);
     setIncludeFormationCourses(false);
+    setIncludeDawaratCourses(false);
     setIncludeBooks(true);
     setIncludeAdvances(false);
     setIncludePhotocopy(false);
     setIncludeBonus(false);
   };
 
-  const nothingSelected = !includeRegularLessons && !includeFormationCourses && !includeBooks;
+  const nothingSelected =
+    !includeRegularLessons &&
+    !includeFormationCourses &&
+    !includeDawaratCourses &&
+    !includeBooks;
 
   if (!isOpen) return null;
 
@@ -405,6 +472,9 @@ export default function TeacherPayslipConfigModal({
     if (includeFormationCourses) {
       reportData.formationCourses.branchLines.forEach(addBranchLine);
     }
+    if (includeDawaratCourses) {
+      reportData.dawaratCourses.branchLines.forEach(addBranchLine);
+    }
     if (includeBooks) {
       reportData.booksFinance.branchTotals.forEach((bt) => {
         addBranchLine({
@@ -425,12 +495,14 @@ export default function TeacherPayslipConfigModal({
     const mergedGroupLines = [
       ...(includeRegularLessons ? reportData.regularLessons.groupLines : []),
       ...(includeFormationCourses ? reportData.formationCourses.groupLines : []),
+      ...(includeDawaratCourses ? reportData.dawaratCourses.groupLines : []),
     ].sort((a, b) => a.className.localeCompare(b.className));
 
     // Merge sessions from selected course scopes
     const mergedSessions = [
       ...(includeRegularLessons ? reportData.regularLessons.sessions : []),
       ...(includeFormationCourses ? reportData.formationCourses.sessions : []),
+      ...(includeDawaratCourses ? reportData.dawaratCourses.sessions : []),
     ].sort((a, b) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
 
     // Reconcile the current month bar in the 3-month salary growth chart with selected totals
@@ -496,6 +568,7 @@ export default function TeacherPayslipConfigModal({
       displayOptions: {
         includeRegularLessons,
         includeFormationCourses,
+        includeDawaratCourses,
         includeBooks,
         includeAdvances,
         includePhotocopy,
@@ -519,6 +592,23 @@ export default function TeacherPayslipConfigModal({
 
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const safeName = reportData.teacher.name.replace(/[^0-9A-Za-z_-]/g, "_");
+    const isFormationsOnly =
+      includeFormationCourses &&
+      !includeRegularLessons &&
+      !includeDawaratCourses &&
+      !includeBooks;
+    const isDawaratOnly =
+      includeDawaratCourses &&
+      !includeRegularLessons &&
+      !includeFormationCourses &&
+      !includeBooks;
+    const filenameSuffix = isFormationsOnly
+      ? "-formations-uniquement"
+      : isDawaratOnly
+      ? "-dawarat-uniquement"
+      : !includeBooks && availability.hasBooks
+      ? "-sans-livres"
+      : "";
     const html = buildPrintableReportHtml({
       title: `${isAr ? "قسيمة راتب" : "Bulletin de paie"} ${
         reportData.payslipId ? `#${reportData.payslipId} ` : ""
@@ -533,7 +623,7 @@ export default function TeacherPayslipConfigModal({
       origin,
       includeToolbar: true,
       includeDownloadButton: true,
-      downloadFilename: `bulletin-paie-${safeName}${!includeBooks && availability.hasBooks ? "-sans-livres" : ""}.html`,
+      downloadFilename: `bulletin-paie-${safeName}${filenameSuffix}.html`,
       autoPrint: true,
       closeAfterPrint: false,
     });
@@ -634,7 +724,7 @@ export default function TeacherPayslipConfigModal({
                 </div>
 
                 {/* Quick Presets */}
-                {(availability.hasBooks || availability.hasFormation) && (
+                {(availability.hasBooks || availability.hasFormation || availability.hasDawarat) && (
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                       type="button"
@@ -643,12 +733,47 @@ export default function TeacherPayslipConfigModal({
                     >
                       {isAr ? "تضمين الكل" : "Tout inclure"}
                     </button>
+                    {availability.hasFormation &&
+                      (availability.hasRegular || availability.hasDawarat || availability.hasBooks) && (
+                        <button
+                          type="button"
+                          onClick={applyPresetFormationsOnly}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            includeFormationCourses &&
+                            !includeRegularLessons &&
+                            !includeDawaratCourses &&
+                            !includeBooks
+                              ? "bg-primary text-white border-primary shadow-2xs"
+                              : "bg-primary-light/70 border-primary-soft text-primary-hover hover:bg-primary-soft/60"
+                          }`}
+                        >
+                          {isAr ? "التكوينات فقط" : "Formations uniquement"}
+                        </button>
+                      )}
+                    {availability.hasDawarat &&
+                      (availability.hasRegular || availability.hasFormation || availability.hasBooks) && (
+                        <button
+                          type="button"
+                          onClick={applyPresetDawaratOnly}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            includeDawaratCourses &&
+                            !includeRegularLessons &&
+                            !includeFormationCourses &&
+                            !includeBooks
+                              ? "bg-warning text-white border-warning shadow-2xs"
+                              : "bg-warning-light/70 border-warning-soft text-warning-text hover:bg-warning-soft/60"
+                          }`}
+                        >
+                          {isAr ? "الدورات فقط" : "Dawarat uniquement"}
+                        </button>
+                      )}
                     {availability.hasBooks && (
                       <button
                         type="button"
                         onClick={applyPresetWithoutBooks}
                         className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          !includeBooks && (includeRegularLessons || includeFormationCourses)
+                          !includeBooks &&
+                          (includeRegularLessons || includeFormationCourses || includeDawaratCourses)
                             ? "bg-primary text-white border-primary shadow-2xs"
                             : "bg-primary-light/70 border-primary-soft text-primary-hover hover:bg-primary-soft/60"
                         }`}
@@ -656,19 +781,23 @@ export default function TeacherPayslipConfigModal({
                         {isAr ? "بدون الكتب" : "Sans livres"}
                       </button>
                     )}
-                    {availability.hasBooks && (availability.hasRegular || availability.hasFormation) && (
-                      <button
-                        type="button"
-                        onClick={applyPresetBooksOnly}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          includeBooks && !includeRegularLessons && !includeFormationCourses
-                            ? "bg-secondary text-white border-secondary shadow-2xs"
-                            : "bg-secondary-light border-secondary-soft text-secondary-hover hover:bg-secondary-soft/60"
-                        }`}
-                      >
-                        {isAr ? "الكتب فقط" : "Livres uniquement"}
-                      </button>
-                    )}
+                    {availability.hasBooks &&
+                      (availability.hasRegular || availability.hasFormation || availability.hasDawarat) && (
+                        <button
+                          type="button"
+                          onClick={applyPresetBooksOnly}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                            includeBooks &&
+                            !includeRegularLessons &&
+                            !includeFormationCourses &&
+                            !includeDawaratCourses
+                              ? "bg-secondary text-white border-secondary shadow-2xs"
+                              : "bg-secondary-light border-secondary-soft text-secondary-hover hover:bg-secondary-soft/60"
+                          }`}
+                        >
+                          {isAr ? "الكتب فقط" : "Livres uniquement"}
+                        </button>
+                      )}
                   </div>
                 )}
               </div>
@@ -730,7 +859,7 @@ export default function TeacherPayslipConfigModal({
                   </div>
                 </label>
 
-                {/* Formation Courses & Dawarat */}
+                {/* Formation Courses (Class.isFormation) */}
                 <label
                   className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
                     !availability.hasFormation
@@ -751,11 +880,7 @@ export default function TeacherPayslipConfigModal({
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
                         <Layers className="w-4 h-4 text-primary shrink-0" />
-                        <span>
-                          {isAr
-                            ? "دورات التكوين والورشات (Formations / Dawarat)"
-                            : "Formations & Ateliers (Dawarat)"}
-                        </span>
+                        <span>{isAr ? "التكوينات (Formations)" : "Formations"}</span>
                       </span>
                       <span
                         dir="ltr"
@@ -770,8 +895,52 @@ export default function TeacherPayslipConfigModal({
                           ? `${reportData.formationCourses.payableLessonsCount} اشتراك/حصة عبر ${reportData.formationCourses.groupLines.length} أفواج تكوينية`
                           : `${reportData.formationCourses.payableLessonsCount} participation(s) sur ${reportData.formationCourses.groupLines.length} groupe(s) de formation`
                         : isAr
-                        ? "لا توجد دورات تكوين مسجلة في هذه الفترة"
-                        : "Aucune formation ou atelier sur cette période"}
+                        ? "لا توجد تكوينات مسجلة في هذه الفترة"
+                        : "Aucune formation enregistrée sur cette période"}
+                    </p>
+                  </div>
+                </label>
+
+                {/* Dawarat / Ateliers (Workshops) */}
+                <label
+                  className={`flex items-start gap-3 p-3.5 rounded-xl border transition-all ${
+                    !availability.hasDawarat
+                      ? "opacity-55 cursor-not-allowed bg-surface-muted border-border/70"
+                      : includeDawaratCourses
+                      ? "bg-warning-light/70 border-warning-soft ring-1 ring-warning/20 cursor-pointer"
+                      : "bg-surface border-border hover:bg-surface-muted/70 cursor-pointer"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={includeDawaratCourses}
+                    onChange={(e) => setIncludeDawaratCourses(e.target.checked)}
+                    disabled={!availability.hasDawarat}
+                    className="mt-0.5 h-4 w-4 rounded border-border accent-amber-600 focus:ring-warning disabled:opacity-40 cursor-pointer"
+                  />
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-gray-900 flex items-center gap-1.5">
+                        <Presentation className="w-4 h-4 text-warning-hover shrink-0" />
+                        <span>
+                          {isAr ? "الدورات والورشات (Dawarat)" : "Dawarat & Ateliers"}
+                        </span>
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="text-xs font-mono font-bold text-warning-text tabular-nums whitespace-nowrap"
+                      >
+                        +{formatDZD(reportData.dawaratCourses.grossAmount)}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted mt-0.5">
+                      {availability.hasDawarat
+                        ? isAr
+                          ? `${reportData.dawaratCourses.payableLessonsCount} مشترك/مشارك عبر ${reportData.dawaratCourses.groupLines.length} دورات (Dawarat)`
+                          : `${reportData.dawaratCourses.payableLessonsCount} participant(s) sur ${reportData.dawaratCourses.groupLines.length} atelier(s) (Dawarat)`
+                        : isAr
+                        ? "لا توجد دورات (Dawarat) مسجلة في هذه الفترة"
+                        : "Aucune dawra ou atelier sur cette période"}
                     </p>
                   </div>
                 </label>
@@ -1027,7 +1196,7 @@ export default function TeacherPayslipConfigModal({
                   </Badge>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-center">
                   <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden">
                     <p className="text-[11px] font-medium text-muted leading-snug">
                       {isAr ? "الدروس العادية" : "Cours Réguliers"}
@@ -1054,6 +1223,22 @@ export default function TeacherPayslipConfigModal({
                       {formatDZD(calculations.formationAmount)}
                     </p>
                   </div>
+                  <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden col-span-2 sm:col-span-1">
+                    <p className="text-[11px] font-medium text-muted leading-snug">
+                      {isAr ? "الدورات (Dawarat)" : "Dawarat"}
+                    </p>
+                    <p
+                      dir="ltr"
+                      className={`text-xs sm:text-sm font-mono font-bold tabular-nums mt-1 whitespace-nowrap ${
+                        includeDawaratCourses ? "text-warning-text" : "text-muted-light line-through"
+                      }`}
+                    >
+                      {formatDZD(calculations.dawaratAmount)}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 text-center">
                   <div className="p-2.5 rounded-xl bg-surface border border-border/80 shadow-2xs min-w-0 overflow-hidden">
                     <p className="text-[11px] font-medium text-muted leading-snug">
                       {isAr ? "الكتب (100%)" : "Livres (100%)"}

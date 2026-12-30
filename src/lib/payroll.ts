@@ -72,6 +72,48 @@ export interface TeacherPayrollCalculation {
     tuitionGross?: number;
     schoolAmount?: number;
     appliedPercentage?: number;
+    isFormation?: boolean;
+    isWorkshop?: boolean;
+  }>;
+  formationBranchBreakdown?: Array<{
+    branchId: number;
+    branchName: string;
+    sessionsCount: number;
+    freeSessionsCount: number;
+    amount: number;
+  }>;
+  workshopBranchBreakdown?: Array<{
+    branchId: number;
+    branchName: string;
+    sessionsCount: number;
+    freeSessionsCount: number;
+    amount: number;
+  }>;
+  formationGroupBreakdown?: Array<{
+    className: string;
+    branchName: string;
+    courseSessionsCount: number;
+    payableLessonsCount: number;
+    paidSessionsCount: number;
+    freeSessionsCount: number;
+    totalSessionsCount: number;
+    amount: number;
+    tuitionGross?: number;
+    schoolAmount?: number;
+    appliedPercentage?: number;
+  }>;
+  workshopGroupBreakdown?: Array<{
+    className: string;
+    branchName: string;
+    courseSessionsCount: number;
+    payableLessonsCount: number;
+    paidSessionsCount: number;
+    freeSessionsCount: number;
+    totalSessionsCount: number;
+    amount: number;
+    tuitionGross?: number;
+    schoolAmount?: number;
+    appliedPercentage?: number;
   }>;
   sessionDetails?: Array<{
     lessonId: number;
@@ -1499,6 +1541,16 @@ export async function computeTeacherPayrollFromData(params: {
     }
   >();
 
+  // Separate branch maps so callers can isolate Formations (Class.isFormation) from Dawarat (Workshop)
+  const formationBranchMap = new Map<
+    number,
+    { branchName: string; sessionsCount: number; freeSessionsCount: number; amount: number }
+  >();
+  const workshopBranchMap = new Map<
+    number,
+    { branchName: string; sessionsCount: number; freeSessionsCount: number; amount: number }
+  >();
+
   // Initialize with all branches the teacher is associated with
   teacher.TeacherBranch.forEach((tb: any) => {
     branchSessionsMap.set(tb.branchId, {
@@ -1617,6 +1669,18 @@ export async function computeTeacherPayrollFromData(params: {
       const appliedGroupPercentage = classRateMap.has(lesson.classId)
         ? classRateMap.get(lesson.classId)!
         : (percentageOfSessionFee ?? null);
+
+      const fbEntry = formationBranchMap.get(lesson.branchId) || {
+        branchName: lesson.branch.name,
+        sessionsCount: 0,
+        freeSessionsCount: 0,
+        amount: 0,
+      };
+      fbEntry.sessionsCount += 1;
+      if (lesson.isFree) {
+        fbEntry.freeSessionsCount += 1;
+      }
+      formationBranchMap.set(lesson.branchId, fbEntry);
 
       sessionDetails.push({
         lessonId: lesson.id,
@@ -2395,6 +2459,15 @@ export async function computeTeacherPayrollFromData(params: {
       bEntry.totalTuition = (bEntry.totalTuition || 0) + classTuitionGross;
       bEntry.schoolAmount = (bEntry.schoolAmount || 0) + classSchoolGross;
       branchSessionsMap.set(fClass.branchId, bEntry);
+
+      const fbEntry = formationBranchMap.get(fClass.branchId) || {
+        branchName: fClass.branch.name,
+        sessionsCount: 0,
+        freeSessionsCount: 0,
+        amount: 0,
+      };
+      fbEntry.amount += classTeacherGross;
+      formationBranchMap.set(fClass.branchId, fbEntry);
     }
   }
 
@@ -2408,6 +2481,7 @@ export async function computeTeacherPayrollFromData(params: {
   const workshopStudentBreakdown: NonNullable<TeacherPayrollCalculation["workshopStudentBreakdown"]> = [];
   const workshopGroupSummaries: Array<{
     className: string;
+    branchId: number;
     branchName: string;
     courseSessionsCount: number;
     payingCount: number;
@@ -2563,6 +2637,7 @@ export async function computeTeacherPayrollFromData(params: {
 
       workshopGroupSummaries.push({
         className: `${ws.title} (Dawarat)`,
+        branchId: ws.branchId,
         branchName,
         courseSessionsCount: effectiveSessionsInPeriod,
         payingCount: payableStudentCount,
@@ -2591,6 +2666,16 @@ export async function computeTeacherPayrollFromData(params: {
       bEntry.totalTuition = (bEntry.totalTuition || 0) + wsTuitionGross;
       bEntry.schoolAmount = (bEntry.schoolAmount || 0) + wsSchoolGross;
       branchSessionsMap.set(ws.branchId, bEntry);
+
+      const wbEntry = workshopBranchMap.get(ws.branchId) || {
+        branchName,
+        sessionsCount: 0,
+        freeSessionsCount: 0,
+        amount: 0,
+      };
+      wbEntry.sessionsCount += effectiveSessionsInPeriod;
+      wbEntry.amount += wsTeacherGross;
+      workshopBranchMap.set(ws.branchId, wbEntry);
     }
   }
 
@@ -2677,6 +2762,123 @@ export async function computeTeacherPayrollFromData(params: {
   const totalRevisionAmount =
     Math.round(sessionDetails.reduce((sum, s) => sum + Number(s.revisionAmount || 0), 0) * 100) / 100;
 
+  // Build collision-free separated Formation and Dawarat group & branch breakdowns
+  const formationGroupMap = new Map<
+    string,
+    {
+      className: string;
+      branchName: string;
+      courseSessionsCount: number;
+      payableLessonsCount: number;
+      paidSessionsCount: number;
+      freeSessionsCount: number;
+      totalSessionsCount: number;
+      amount: number;
+      tuitionGross: number;
+      schoolAmount: number;
+      appliedPercentage?: number;
+    }
+  >();
+
+  sessionDetails.forEach((s) => {
+    if (s.isTeacherAbsent || !s.isFormation) return;
+    const key = `${s.className}___${s.branchName}`;
+    const g = formationGroupMap.get(key) || {
+      className: s.className,
+      branchName: s.branchName,
+      courseSessionsCount: 0,
+      payableLessonsCount: 0,
+      paidSessionsCount: 0,
+      freeSessionsCount: 0,
+      totalSessionsCount: 0,
+      amount: 0,
+      tuitionGross: 0,
+      schoolAmount: 0,
+      appliedPercentage: s.appliedPercentage,
+    };
+    if (s.appliedPercentage !== undefined) {
+      g.appliedPercentage = s.appliedPercentage;
+    }
+    g.totalSessionsCount += 1;
+    if (s.isFree) {
+      g.freeSessionsCount += 1;
+    } else {
+      g.courseSessionsCount += 1;
+    }
+    formationGroupMap.set(key, g);
+  });
+
+  formationGroupSummaries.forEach((fSum) => {
+    const key = `${fSum.className}___${fSum.branchName}`;
+    const g = formationGroupMap.get(key) || {
+      className: fSum.className,
+      branchName: fSum.branchName,
+      courseSessionsCount: fSum.courseSessionsCount,
+      payableLessonsCount: 0,
+      paidSessionsCount: 0,
+      freeSessionsCount: 0,
+      totalSessionsCount: fSum.courseSessionsCount,
+      amount: 0,
+      tuitionGross: 0,
+      schoolAmount: 0,
+      appliedPercentage: fSum.appliedPercentage,
+    };
+    g.payableLessonsCount = fSum.payingCount;
+    g.paidSessionsCount = fSum.payingCount;
+    g.amount = fSum.teacherAmount;
+    g.tuitionGross = fSum.tuitionGross;
+    g.schoolAmount = fSum.schoolAmount;
+    g.appliedPercentage = fSum.appliedPercentage;
+    formationGroupMap.set(key, g);
+  });
+
+  const formationGroupBreakdown = Array.from(formationGroupMap.values())
+    .map((g) => ({
+      ...g,
+      payableLessonsCount: Math.round(g.payableLessonsCount * 100) / 100,
+      paidSessionsCount: Math.round(g.payableLessonsCount * 100) / 100,
+      amount: Math.round(g.amount * 100) / 100,
+      tuitionGross: Math.round(g.tuitionGross * 100) / 100,
+      schoolAmount: Math.round(g.schoolAmount * 100) / 100,
+    }))
+    .sort((a, b) => a.className.localeCompare(b.className));
+
+  const workshopGroupBreakdown = workshopGroupSummaries
+    .map((wSum) => ({
+      className: wSum.className,
+      branchName: wSum.branchName,
+      courseSessionsCount: wSum.courseSessionsCount,
+      payableLessonsCount: Math.round(wSum.payingCount * 100) / 100,
+      paidSessionsCount: Math.round(wSum.payingCount * 100) / 100,
+      freeSessionsCount: 0,
+      totalSessionsCount: wSum.courseSessionsCount,
+      amount: Math.round(wSum.teacherAmount * 100) / 100,
+      tuitionGross: Math.round(wSum.tuitionGross * 100) / 100,
+      schoolAmount: Math.round(wSum.schoolAmount * 100) / 100,
+      appliedPercentage: wSum.appliedPercentage,
+    }))
+    .sort((a, b) => a.className.localeCompare(b.className));
+
+  const formationBranchBreakdown = Array.from(formationBranchMap.entries())
+    .map(([branchId, data]) => ({
+      branchId,
+      branchName: data.branchName,
+      sessionsCount: data.sessionsCount,
+      freeSessionsCount: data.freeSessionsCount,
+      amount: Math.round(data.amount * 100) / 100,
+    }))
+    .filter((b) => b.sessionsCount > 0 || b.amount > 0);
+
+  const workshopBranchBreakdown = Array.from(workshopBranchMap.entries())
+    .map(([branchId, data]) => ({
+      branchId,
+      branchName: data.branchName,
+      sessionsCount: data.sessionsCount,
+      freeSessionsCount: 0,
+      amount: Math.round(data.amount * 100) / 100,
+    }))
+    .filter((b) => b.sessionsCount > 0 || b.amount > 0);
+
   const groupBreakdownMap = new Map<
     string,
     {
@@ -2693,6 +2895,8 @@ export async function computeTeacherPayrollFromData(params: {
       tuitionGross: number;
       schoolAmount: number;
       appliedPercentage?: number;
+      isFormation?: boolean;
+      isWorkshop?: boolean;
     }
   >();
 
@@ -2790,6 +2994,7 @@ export async function computeTeacherPayrollFromData(params: {
     g.tuitionGross = fSum.tuitionGross;
     g.schoolAmount = fSum.schoolAmount;
     g.appliedPercentage = fSum.appliedPercentage;
+    g.isFormation = true;
     groupBreakdownMap.set(key, g);
   });
 
@@ -2819,6 +3024,7 @@ export async function computeTeacherPayrollFromData(params: {
     g.tuitionGross += wSum.tuitionGross;
     g.schoolAmount += wSum.schoolAmount;
     g.appliedPercentage = wSum.appliedPercentage;
+    g.isWorkshop = true;
     groupBreakdownMap.set(key, g);
   });
 
@@ -2852,6 +3058,10 @@ export async function computeTeacherPayrollFromData(params: {
     totalRevisionLessons,
     totalRevisionAmount,
     groupBreakdown,
+    formationGroupBreakdown,
+    workshopGroupBreakdown,
+    formationBranchBreakdown,
+    workshopBranchBreakdown,
     teacherAbsencesCount,
     absentSessions,
     totalPresentAttendances,

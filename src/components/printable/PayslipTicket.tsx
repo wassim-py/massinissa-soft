@@ -107,6 +107,7 @@ export interface PayslipPrintData {
   displayOptions?: {
     includeRegularLessons?: boolean;
     includeFormationCourses?: boolean;
+    includeDawaratCourses?: boolean;
     includeBooks?: boolean;
     includeAdvances?: boolean;
     includePhotocopy?: boolean;
@@ -227,6 +228,7 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
   const opts = data.displayOptions;
   const includeRegular = opts?.includeRegularLessons !== false;
   const includeFormation = opts?.includeFormationCourses !== false;
+  const includeDawarat = opts?.includeDawaratCourses !== false;
   const includeBooks = opts?.includeBooks !== false;
   const includeAdvances = opts?.includeAdvances !== false;
   const includePhotocopy = opts?.includePhotocopy !== false;
@@ -236,7 +238,7 @@ export function PayslipTicket({ data }: PayslipTicketProps) {
   const showSessionDetails = opts?.showSessionDetails !== false;
   const showFreeSessions = opts?.showFreeSessions !== false;
   const showTeacherAbsences = opts?.showTeacherAbsences !== false;
-  const hasCoursesSelected = includeRegular || includeFormation;
+  const hasCoursesSelected = includeRegular || includeFormation || includeDawarat;
   const effectiveBookRevenue = includeBooks ? Number(data.bookRevenue || 0) : 0;
   const effectiveCoursesGross = Math.max(0, Number(data.grossAmount) - effectiveBookRevenue);
 

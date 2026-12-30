@@ -2011,6 +2011,17 @@ export interface TeacherSelectivePayslipData {
     branchLines: SelectivePayslipBranchLine[];
     sessions: SelectivePayslipSessionItem[];
   };
+  dawaratCourses: {
+    grossAmount: number;
+    sessionsCount: number;
+    paidSessionsCount: number;
+    freeSessionsCount: number;
+    teacherAbsencesCount: number;
+    payableLessonsCount: number;
+    groupLines: SelectivePayslipGroupLine[];
+    branchLines: SelectivePayslipBranchLine[];
+    sessions: SelectivePayslipSessionItem[];
+  };
   booksFinance: {
     totalRevenue: number;
     vouchersCount: number;
@@ -2289,7 +2300,7 @@ export async function getTeacherSelectivePayslipDataAction(params: {
       regularGroupLines.reduce((sum, g) => sum + Number(g.payableLessonsCount || 0), 0)
     );
 
-    // 3. Formation courses & Dawarat (Workshops)
+    // 3. Formation courses (Class.isFormation) — cleanly separated from Dawarat (Workshops)
     const formationSessions: SelectivePayslipSessionItem[] = (formationCalc?.sessionDetails || []).map((s) => ({
       lessonId: s.lessonId,
       startsAt: new Date(s.startsAt).toISOString(),
@@ -2309,7 +2320,10 @@ export async function getTeacherSelectivePayslipDataAction(params: {
       isFormation: s.isFormation ?? true,
     }));
 
-    const formationGroupLines: SelectivePayslipGroupLine[] = (formationCalc?.groupBreakdown || []).map((g) => ({
+    const formationGroupLines: SelectivePayslipGroupLine[] = (
+      formationCalc?.formationGroupBreakdown ??
+      (formationCalc?.groupBreakdown || []).filter((g) => !g.isWorkshop)
+    ).map((g) => ({
       className: g.className,
       branchName: g.branchName,
       courseSessionsCount: g.courseSessionsCount,
@@ -2320,7 +2334,9 @@ export async function getTeacherSelectivePayslipDataAction(params: {
       amount: round2(g.amount),
     }));
 
-    const formationBranchLines: SelectivePayslipBranchLine[] = (formationCalc?.branchBreakdown || [])
+    const formationBranchLines: SelectivePayslipBranchLine[] = (
+      formationCalc?.formationBranchBreakdown || []
+    )
       .map((b) => ({
         branchId: b.branchId,
         branchName: b.branchName,
@@ -2330,18 +2346,60 @@ export async function getTeacherSelectivePayslipDataAction(params: {
       }))
       .filter((b) => b.sessionsCount > 0 || b.amount > 0);
 
-    const formationGrossAmount = round2(formationCalc?.grossAmount || 0);
-    const formationSessionsCount = formationCalc?.totalSessions || 0;
-    const formationFreeCount =
-      formationCalc?.totalFreeSessions ??
-      formationSessions.filter((s) => s.isFree && !s.isTeacherAbsent && !s.isRetroactive).length;
-    const formationPaidCount =
-      formationCalc?.totalPaidSessions ??
-      formationSessions.filter((s) => !s.isFree && !s.isTeacherAbsent && !s.isRetroactive).length;
-    const formationAbsencesCount =
-      formationCalc?.teacherAbsencesCount ?? formationSessions.filter((s) => s.isTeacherAbsent).length;
+    const formationGrossAmount = round2(
+      formationGroupLines.reduce((sum, g) => sum + Number(g.amount || 0), 0)
+    );
+    const formationFreeCount = formationSessions.filter(
+      (s) => s.isFree && !s.isTeacherAbsent && !s.isRetroactive
+    ).length;
+    const formationPaidCount = formationSessions.filter(
+      (s) => !s.isFree && !s.isTeacherAbsent && !s.isRetroactive
+    ).length;
+    const formationSessionsCount = formationFreeCount + formationPaidCount;
+    const formationAbsencesCount = formationSessions.filter((s) => s.isTeacherAbsent).length;
     const formationPayableLessons = round2(
       formationGroupLines.reduce((sum, g) => sum + Number(g.payableLessonsCount || 0), 0)
+    );
+
+    // 3b. Dawarat / Ateliers (Workshops)
+    const dawaratGroupLines: SelectivePayslipGroupLine[] = (
+      formationCalc?.workshopGroupBreakdown ??
+      (formationCalc?.groupBreakdown || []).filter((g) => g.isWorkshop)
+    ).map((g) => ({
+      className: g.className,
+      branchName: g.branchName,
+      courseSessionsCount: g.courseSessionsCount,
+      payableLessonsCount: round2(g.payableLessonsCount),
+      paidSessionsCount: round2(g.paidSessionsCount ?? g.payableLessonsCount),
+      freeSessionsCount: g.freeSessionsCount,
+      totalSessionsCount: g.totalSessionsCount,
+      amount: round2(g.amount),
+    }));
+
+    const dawaratBranchLines: SelectivePayslipBranchLine[] = (
+      formationCalc?.workshopBranchBreakdown || []
+    )
+      .map((b) => ({
+        branchId: b.branchId,
+        branchName: b.branchName,
+        sessionsCount: b.sessionsCount,
+        freeSessionsCount: 0,
+        amount: round2(b.amount),
+      }))
+      .filter((b) => b.sessionsCount > 0 || b.amount > 0);
+
+    const dawaratGrossAmount = round2(
+      dawaratGroupLines.reduce((sum, g) => sum + Number(g.amount || 0), 0)
+    );
+    const dawaratSessionsCount = dawaratGroupLines.reduce(
+      (sum, g) => sum + Number(g.courseSessionsCount || 0),
+      0
+    );
+    const dawaratPaidCount = dawaratSessionsCount;
+    const dawaratFreeCount = 0;
+    const dawaratAbsencesCount = 0;
+    const dawaratPayableLessons = round2(
+      dawaratGroupLines.reduce((sum, g) => sum + Number(g.payableLessonsCount || 0), 0)
     );
 
     // Fallback for legacy saved payslips with no live calculated lines
@@ -2349,8 +2407,10 @@ export async function getTeacherSelectivePayslipDataAction(params: {
       savedPayslip &&
       regularBranchLines.length === 0 &&
       formationBranchLines.length === 0 &&
+      dawaratBranchLines.length === 0 &&
       regularGrossAmount === 0 &&
       formationGrossAmount === 0 &&
+      dawaratGrossAmount === 0 &&
       totalBookRevenue === 0 &&
       (Number(savedPayslip.grossAmount || 0) > 0 || savedPayslip.PayslipBranchLine.length > 0)
     ) {
@@ -2438,6 +2498,17 @@ export async function getTeacherSelectivePayslipDataAction(params: {
           groupLines: formationGroupLines,
           branchLines: formationBranchLines,
           sessions: formationSessions,
+        },
+        dawaratCourses: {
+          grossAmount: dawaratGrossAmount,
+          sessionsCount: dawaratSessionsCount,
+          paidSessionsCount: dawaratPaidCount,
+          freeSessionsCount: dawaratFreeCount,
+          teacherAbsencesCount: dawaratAbsencesCount,
+          payableLessonsCount: dawaratPayableLessons,
+          groupLines: dawaratGroupLines,
+          branchLines: dawaratBranchLines,
+          sessions: [],
         },
         booksFinance: {
           totalRevenue: totalBookRevenue,
